@@ -6,15 +6,17 @@ using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
-using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.App.Tests.Endpoints;
+using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using static ClaudeCodeAccountRotation.App.Tests.Accounts.CiFailoverArrangement;
+using static ClaudeCodeAccountRotation.App.Tests.Quota.WeeklyUsage;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Accounts;
 
@@ -31,11 +33,7 @@ public sealed class CiFailoverAndRequeueTests
         await using var factory = new AppFactory();
         var reader = new ScriptedGhApiReader();
         var store = new InMemorySecretStore();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
-        };
+        InstallCiFakes(factory, reader, store);
 
         await factory.WriteStateFileAsync("live@example.com", TestContext.Current.CancellationToken);
         reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
@@ -66,11 +64,7 @@ public sealed class CiFailoverAndRequeueTests
         await using var factory = new AppFactory();
         var reader = new ScriptedGhApiReader();
         var store = new InMemorySecretStore();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
-        };
+        InstallCiFakes(factory, reader, store);
 
         reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
 
@@ -98,8 +92,7 @@ public sealed class CiFailoverAndRequeueTests
             new Uri("/api/accounts/second%40example.com/assign", UriKind.Relative),
             new { role = new { prefix = "REVIEWS", organization = "octo" }, halves = "token", expectedCurrentAccount = "wrong@example.com" },
             TestContext.Current.CancellationToken);
-        casFail.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonNode.Parse(await casFail.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("CurrentAccountMismatch");
+        await ShouldRefuseAsync(casFail, "CurrentAccountMismatch");
 
         using HttpResponseMessage casOk = await client.PostAsJsonAsync(
             new Uri("/api/accounts/second%40example.com/assign", UriKind.Relative),
@@ -112,32 +105,18 @@ public sealed class CiFailoverAndRequeueTests
     public async Task SmartRotateCiRotatesExhaustedRoleToNextNonLocalAccountAndRequeuesFailedRuns()
     {
         await using var factory = new AppFactory();
-        JsonObject cfg = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, TestContext.Current.CancellationToken))!.AsObject();
-        cfg["laneRepositories"] = new JsonArray("octo/repo");
-        cfg["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" };
-        await File.WriteAllTextAsync(factory.ConfigPath, cfg.ToJsonString(), TestContext.Current.CancellationToken);
+        factory.EditConfiguration(static cfg =>
+        {
+            cfg["laneRepositories"] = new JsonArray("octo/repo");
+            cfg["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" };
+        });
 
         var reader = new ScriptedGhApiReader();
         var store = new InMemorySecretStore();
         var rerunClient = new RecordingRerunClient();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
-            services.Replace(ServiceDescriptor.Singleton<IGhActionsRerunClient>(rerunClient));
-        };
+        InstallCiFakes(factory, reader, store, rerunClient);
 
-        reader.Respond("repos/octo/lanes/contents/lane-funding.json", new JsonObject
-        {
-            ["type"] = "file",
-            ["encoding"] = "base64",
-            ["content"] = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("""
-                { "version": 1, "org": "octo", "roles": [
-                  { "id": "reviews", "secretPrefix": "REVIEWS", "tokenSecret": "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "keySecret": "REVIEWS_CLAUDE_API_KEY",
-                    "keyed": false, "category": "review", "lanes": [ { "id": "pr", "workflow": "claude-review.yml", "launcher": "claude-code-action", "currentSecrets": [] } ] }
-                ] }
-                """)),
-        });
+        reader.Respond("repos/octo/lanes/contents/lane-funding.json", SpyReader.RepositoryFile(ReviewsCatalogJson).Value);
         reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
         reader.Respond("repos/octo/repo/actions/runs?status=failure&per_page=30", new JsonObject
         {
@@ -184,14 +163,11 @@ public sealed class CiFailoverAndRequeueTests
 
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
         DateTimeOffset now = factory.Clock.GetUtcNow();
-        quota.RecordSnapshot(new UsageSnapshot(exhausted, now, QuotaSource.OnDemandRefresh, [Weekly(99.0, now.AddDays(2))], null));
-        quota.RecordSnapshot(new UsageSnapshot(liveLocal, now, QuotaSource.OnDemandRefresh, [Weekly(5.0, now.AddDays(1))], null));
-        quota.RecordSnapshot(new UsageSnapshot(spareBest, now, QuotaSource.OnDemandRefresh, [Weekly(12.0, now.AddDays(2))], null));
+        quota.RecordSnapshot(WeeklySnapshot(exhausted, now, 99.0, now.AddDays(2)));
+        quota.RecordSnapshot(WeeklySnapshot(liveLocal, now, 5.0, now.AddDays(1)));
+        quota.RecordSnapshot(WeeklySnapshot(spareBest, now, 12.0, now.AddDays(2)));
 
-        using HttpResponseMessage response = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { avoidLiveHolders = true, requeueFailedRuns = true },
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await SmartRotateAsync(client, new { avoidLiveHolders = true, requeueFailedRuns = true });
         string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         response.StatusCode.ShouldBe(HttpStatusCode.OK, body);
 
@@ -208,11 +184,7 @@ public sealed class CiFailoverAndRequeueTests
         await using var factory = new AppFactory();
         var reader = new ScriptedGhApiReader();
         var store = new InMemorySecretStore();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
-        };
+        InstallCiFakes(factory, reader, store);
 
         reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
         reader.Respond("orgs/octo/actions/secrets/EVALS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
@@ -236,27 +208,17 @@ public sealed class CiFailoverAndRequeueTests
             TestContext.Current.CancellationToken);
 
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
-        quota.RecordSnapshot(new UsageSnapshot(source, now, QuotaSource.OnDemandRefresh, [Weekly(25.0, now.AddDays(3))], null));
-        quota.RecordSnapshot(new UsageSnapshot(otherHigh, now, QuotaSource.OnDemandRefresh, [Weekly(99.0, now.AddDays(4))], null));
-        quota.RecordSnapshot(new UsageSnapshot(spare, now, QuotaSource.OnDemandRefresh, [Weekly(10.0, now.AddDays(1))], null));
+        quota.RecordSnapshot(WeeklySnapshot(source, now, 25.0, now.AddDays(3)));
+        quota.RecordSnapshot(WeeklySnapshot(otherHigh, now, 99.0, now.AddDays(4)));
+        quota.RecordSnapshot(WeeklySnapshot(spare, now, 10.0, now.AddDays(1)));
 
-        using HttpResponseMessage invalid = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { sourceAccount = "not-an-email" },
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage invalid = await SmartRotateAsync(client, new { sourceAccount = "not-an-email" });
         invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
-        using HttpResponseMessage mismatch = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { sourceAccount = "source@example.com", expectedCurrentAccount = "other-high@example.com", requeueFailedRuns = false },
-            TestContext.Current.CancellationToken);
-        mismatch.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonNode.Parse(await mismatch.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("CurrentAccountMismatch");
+        using HttpResponseMessage mismatch = await SmartRotateAsync(client, new { sourceAccount = "source@example.com", expectedCurrentAccount = "other-high@example.com", requeueFailedRuns = false });
+        await ShouldRefuseAsync(mismatch, "CurrentAccountMismatch");
 
-        using HttpResponseMessage rotated = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { sourceAccount = "source@example.com", expectedCurrentAccount = "source@example.com", requeueFailedRuns = false },
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage rotated = await SmartRotateAsync(client, new { sourceAccount = "source@example.com", expectedCurrentAccount = "source@example.com", requeueFailedRuns = false });
         string body = await rotated.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         rotated.StatusCode.ShouldBe(HttpStatusCode.OK, body);
 
@@ -276,11 +238,7 @@ public sealed class CiFailoverAndRequeueTests
         await using var factory = new AppFactory();
         var reader = new ScriptedGhApiReader();
         var store = new InMemorySecretStore();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
-        };
+        InstallCiFakes(factory, reader, store);
 
         reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
 
@@ -299,12 +257,12 @@ public sealed class CiFailoverAndRequeueTests
             TestContext.Current.CancellationToken);
 
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
-        quota.RecordSnapshot(new UsageSnapshot(next, now, QuotaSource.OnDemandRefresh, [Weekly(10.0, now.AddDays(3))], null));
+        quota.RecordSnapshot(WeeklySnapshot(next, now, 10.0, now.AddDays(3)));
 
         AppEventBus eventBus = factory.Services.GetRequiredService<AppEventBus>();
         CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
 
-        UsageSnapshot thresholdHit = new(curr, now, QuotaSource.OnDemandRefresh, [Weekly(96.0, now.AddDays(2))], null);
+        UsageSnapshot thresholdHit = WeeklySnapshot(curr, now, 96.0, now.AddDays(2));
         SmartRotateResult? offResult = await failover.EvaluateAccountAsync(curr, thresholdHit, TestContext.Current.CancellationToken);
         offResult.ShouldBeNull();
         factory.Secrets.Sets.ShouldBeEmpty();
@@ -317,7 +275,7 @@ public sealed class CiFailoverAndRequeueTests
             runtimeConfig.CiAutomation with { OAuthCiAutoRotationEnabled = true },
             TestContext.Current.CancellationToken);
 
-        UsageSnapshot exhaustedSnap = new(curr, now.AddMinutes(5), QuotaSource.OnDemandRefresh, [Weekly(100.0, now.AddDays(2))], null);
+        UsageSnapshot exhaustedSnap = WeeklySnapshot(curr, now.AddMinutes(5), 100.0, now.AddDays(2));
         SmartRotateResult? onResult = await failover.EvaluateAccountAsync(curr, exhaustedSnap, TestContext.Current.CancellationToken);
         onResult.ShouldNotBeNull();
         onResult.TargetAccount.ShouldBe("ci-next@example.com");
@@ -333,11 +291,7 @@ public sealed class CiFailoverAndRequeueTests
         await using var factory = new AppFactory();
         var reader = new ScriptedGhApiReader();
         var store = new InMemorySecretStore();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
-        };
+        InstallCiFakes(factory, reader, store);
 
         reader.Respond("orgs/octo/actions/secrets/EVALS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
         reader.Respond("orgs/octo/actions/secrets/EVALS_CLAUDE_API_KEY", new JsonObject { ["visibility"] = "all" });
@@ -376,42 +330,24 @@ public sealed class CiFailoverAndRequeueTests
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
         ExtraUsageState extraOff = new(IsEnabled: false, DisabledReason: null, SpendLimitReached: false);
         ExtraUsageState extraEnabled = new(IsEnabled: true, DisabledReason: null, SpendLimitReached: false);
-        quota.RecordSnapshot(new UsageSnapshot(exhausted, now, QuotaSource.OnDemandRefresh, [Weekly(99.0, now.AddDays(2))], extraOff));
-        quota.RecordSnapshot(new UsageSnapshot(unconfirmed, now, QuotaSource.OnDemandRefresh, [Weekly(5.0, now.AddDays(1))], extraOff));
-        quota.RecordSnapshot(new UsageSnapshot(extraOn, now, QuotaSource.OnDemandRefresh, [Weekly(6.0, now.AddDays(1))], extraEnabled));
-        quota.RecordSnapshot(new UsageSnapshot(unverified, now, QuotaSource.OnDemandRefresh, [Weekly(7.0, now.AddDays(1))], null));
-        quota.RecordSnapshot(new UsageSnapshot(safeConfirmed, now, QuotaSource.OnDemandRefresh, [Weekly(20.0, now.AddDays(2))], extraOff));
+        quota.RecordSnapshot(WeeklySnapshot(exhausted, now, 99.0, now.AddDays(2), extraOff));
+        quota.RecordSnapshot(WeeklySnapshot(unconfirmed, now, 5.0, now.AddDays(1), extraOff));
+        quota.RecordSnapshot(WeeklySnapshot(extraOn, now, 6.0, now.AddDays(1), extraEnabled));
+        quota.RecordSnapshot(WeeklySnapshot(unverified, now, 7.0, now.AddDays(1)));
+        quota.RecordSnapshot(WeeklySnapshot(safeConfirmed, now, 20.0, now.AddDays(2), extraOff));
 
-        using HttpResponseMessage unconfirmedRes = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { targetAccount = "unconfirmed@example.com", requeueFailedRuns = false },
-            TestContext.Current.CancellationToken);
-        unconfirmedRes.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonNode.Parse(await unconfirmedRes.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>()
-            .ShouldBe(CostGate.Unconfirmed);
+        using HttpResponseMessage unconfirmedRes = await SmartRotateAsync(client, new { targetAccount = "unconfirmed@example.com", requeueFailedRuns = false });
+        await ShouldRefuseAsync(unconfirmedRes, CostGate.Unconfirmed);
 
-        using HttpResponseMessage extraOnRes = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { targetAccount = "extra-on@example.com", requeueFailedRuns = false },
-            TestContext.Current.CancellationToken);
-        extraOnRes.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonNode.Parse(await extraOnRes.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>()
-            .ShouldBe(CostGate.ExtraUsageRead);
+        using HttpResponseMessage extraOnRes = await SmartRotateAsync(client, new { targetAccount = "extra-on@example.com", requeueFailedRuns = false });
+        await ShouldRefuseAsync(extraOnRes, CostGate.ExtraUsageRead);
 
-        using HttpResponseMessage unverifiedRes = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { targetAccount = "unverified@example.com", requeueFailedRuns = false },
-            TestContext.Current.CancellationToken);
-        unverifiedRes.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        JsonNode.Parse(await unverifiedRes.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>()
-            .ShouldBe(CostGate.Unconfirmed);
+        using HttpResponseMessage unverifiedRes = await SmartRotateAsync(client, new { targetAccount = "unverified@example.com", requeueFailedRuns = false });
+        await ShouldRefuseAsync(unverifiedRes, CostGate.Unconfirmed);
 
         factory.Secrets.Sets.ShouldBeEmpty();
 
-        using HttpResponseMessage autoRes = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { requeueFailedRuns = false },
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage autoRes = await SmartRotateAsync(client, new { requeueFailedRuns = false });
         string autoBody = await autoRes.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         autoRes.StatusCode.ShouldBe(HttpStatusCode.OK, autoBody);
         JsonNode autoJson = JsonNode.Parse(autoBody)!;
@@ -424,17 +360,11 @@ public sealed class CiFailoverAndRequeueTests
     public async Task SmartRotateCiRefusesWhenLaneCatalogUnreadableOrKeyHalfRefusalSet()
     {
         await using var factory = new AppFactory();
-        JsonObject cfg = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, TestContext.Current.CancellationToken))!.AsObject();
-        cfg["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" };
-        await File.WriteAllTextAsync(factory.ConfigPath, cfg.ToJsonString(), TestContext.Current.CancellationToken);
+        factory.EditConfiguration(static cfg => cfg["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" });
 
         var reader = new ScriptedGhApiReader();
         var store = new InMemorySecretStore();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
-        };
+        InstallCiFakes(factory, reader, store);
 
         const string catalogPath = "repos/octo/lanes/contents/lane-funding.json";
         reader.Fail(catalogPath, new GhApiFailure("GitHub answered HTTP 502", RateLimited: false, 502));
@@ -463,52 +393,38 @@ public sealed class CiFailoverAndRequeueTests
 
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
         ExtraUsageState extraOff = new(IsEnabled: false, DisabledReason: null, SpendLimitReached: false);
-        quota.RecordSnapshot(new UsageSnapshot(holder, now, QuotaSource.OnDemandRefresh, [Weekly(99.0, now.AddDays(2))], extraOff));
-        quota.RecordSnapshot(new UsageSnapshot(spare, now, QuotaSource.OnDemandRefresh, [Weekly(10.0, now.AddDays(2))], extraOff));
+        quota.RecordSnapshot(WeeklySnapshot(holder, now, 99.0, now.AddDays(2), extraOff));
+        quota.RecordSnapshot(WeeklySnapshot(spare, now, 10.0, now.AddDays(2), extraOff));
 
-        using HttpResponseMessage unreadRes = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { roles = _reviewsOnly, requeueFailedRuns = false },
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage unreadRes = await SmartRotateAsync(client, new { roles = _reviewsOnly, requeueFailedRuns = false });
         unreadRes.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonNode unreadJson = JsonNode.Parse(await unreadRes.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
         unreadJson["refusal"]!.GetValue<string>().ShouldBe("CatalogUnreadable");
         unreadJson["message"]!.GetValue<string>().ShouldContain("HTTP 502");
         factory.Secrets.Sets.ShouldBeEmpty();
 
-        reader.Respond(catalogPath, new JsonObject
-        {
-            ["type"] = "file",
-            ["encoding"] = "base64",
-            ["content"] = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("""
-                { "version": 1, "org": "octo", "roles": [
-                  { "id": "reviews", "secretPrefix": "REVIEWS", "tokenSecret": "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "keySecret": "REVIEWS_CLAUDE_API_KEY",
-                    "keyed": false, "category": "review", "lanes": [ { "id": "pr", "workflow": "r.yml", "launcher": "claude-code-action", "currentSecrets": [] } ] },
-                  { "id": "evals", "secretPrefix": "EVALS", "tokenSecret": "EVALS_CLAUDE_CODE_OAUTH_TOKEN", "keySecret": "EVALS_CLAUDE_API_KEY",
-                    "keyed": true, "category": "maintenance", "lanes": [ { "id": "judge", "workflow": "e.yml", "launcher": "run-claude-cli", "currentSecrets": [] } ] }
-                ] }
-                """)),
-        });
+        reader.Respond(catalogPath, SpyReader.RepositoryFile("""
+            { "version": 1, "org": "octo", "roles": [
+              { "id": "reviews", "secretPrefix": "REVIEWS", "tokenSecret": "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "keySecret": "REVIEWS_CLAUDE_API_KEY",
+                "keyed": false, "category": "review", "lanes": [ { "id": "pr", "workflow": "r.yml", "launcher": "claude-code-action", "currentSecrets": [] } ] },
+              { "id": "evals", "secretPrefix": "EVALS", "tokenSecret": "EVALS_CLAUDE_CODE_OAUTH_TOKEN", "keySecret": "EVALS_CLAUDE_API_KEY",
+                "keyed": true, "category": "maintenance", "lanes": [ { "id": "judge", "workflow": "e.yml", "launcher": "run-claude-cli", "currentSecrets": [] } ] }
+            ] }
+            """).Value);
         LaneCatalogStore catalogStore = factory.Services.GetRequiredService<LaneCatalogStore>();
         (await catalogStore.RefreshAsync(TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
 
         factory.Clock.Advance(TimeSpan.FromMinutes(11));
         reader.Fail(catalogPath, new GhApiFailure("GitHub answered HTTP 503", RateLimited: false, 503));
 
-        using HttpResponseMessage keyedRefused = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { roles = _evalsOnly, requeueFailedRuns = false },
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage keyedRefused = await SmartRotateAsync(client, new { roles = _evalsOnly, requeueFailedRuns = false });
         keyedRefused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         JsonNode keyedJson = JsonNode.Parse(await keyedRefused.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
         keyedJson["refusal"]!.GetValue<string>().ShouldBe("CatalogUnreadable");
         keyedJson["message"]!.GetValue<string>().ShouldContain("HTTP 503");
         factory.Secrets.Sets.ShouldBeEmpty();
 
-        using HttpResponseMessage tokenAllowed = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { roles = _reviewsOnly, requeueFailedRuns = false },
-            TestContext.Current.CancellationToken);
+        using HttpResponseMessage tokenAllowed = await SmartRotateAsync(client, new { roles = _reviewsOnly, requeueFailedRuns = false });
         string tokenBody = await tokenAllowed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         tokenAllowed.StatusCode.ShouldBe(HttpStatusCode.OK, tokenBody);
         JsonNode.Parse(tokenBody)!["rotatedCount"]!.GetValue<int>().ShouldBe(1);
@@ -533,72 +449,4 @@ public sealed class CiFailoverAndRequeueTests
         summary.RequeuedRuns.ShouldBeEmpty();
         rerun.Requeued.ShouldBeEmpty();
     }
-
-    private static async Task AddAndStoreTokenAsync(HttpClient client, string email, string token)
-    {
-        using HttpResponseMessage add = await client.PostAsJsonAsync(
-            new Uri("/api/accounts", UriKind.Relative),
-            new { email },
-            TestContext.Current.CancellationToken);
-        add.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-        using HttpResponseMessage put = await client.PutAsJsonAsync(
-            new Uri("/api/accounts/" + Uri.EscapeDataString(email) + "/ci-token-value", UriKind.Relative),
-            new { token },
-            TestContext.Current.CancellationToken);
-        put.StatusCode.ShouldBe(HttpStatusCode.OK);
-    }
-
-    private sealed class ScriptedGhApiReader : IGhApiReader
-    {
-        private readonly Dictionary<string, Result<JsonNode, GhApiFailure>> _responses = new(StringComparer.Ordinal);
-
-        public void Respond(string path, JsonNode node) =>
-            _responses[path] = Result<JsonNode, GhApiFailure>.Success(node);
-
-        public void Fail(string path, GhApiFailure failure) =>
-            _responses[path] = Result<JsonNode, GhApiFailure>.Failure(failure);
-
-        public Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken) =>
-            Task.FromResult(_responses.TryGetValue(path, out Result<JsonNode, GhApiFailure> res)
-                ? res
-                : Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("not scripted: " + path, RateLimited: false, 404)));
-    }
-
-    private sealed class RecordingRerunClient : IGhActionsRerunClient
-    {
-        public List<(string Repo, long RunId)> Requeued { get; } = [];
-
-        public Task<Result<Unit, GhApiFailure>> RerunFailedJobsAsync(string repository, long runId, CancellationToken cancellationToken)
-        {
-            Requeued.Add((repository, runId));
-            return Task.FromResult(Result<Unit, GhApiFailure>.Success(Unit.Value));
-        }
-    }
-
-    private sealed class InMemorySecretStore : ISecretStore
-    {
-        private readonly Dictionary<(SecretKind Kind, string Email), string> _values = [];
-
-        public Task<Result<Unit, string>> ProbeAsync(CancellationToken cancellationToken) =>
-            Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-
-        public Task<Result<Unit, string>> WriteAsync(SecretKind kind, AccountEmail email, string value, CancellationToken cancellationToken)
-        {
-            _values[(kind, email.Value)] = value;
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-        }
-
-        public Task<Result<string?, string>> ReadAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken) =>
-            Task.FromResult(Result<string?, string>.Success(_values.GetValueOrDefault((kind, email.Value))));
-
-        public Task<Result<Unit, string>> DeleteAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
-        {
-            _values.Remove((kind, email.Value));
-            return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
-        }
-    }
-
-    private static UsageLimit Weekly(double percent, DateTimeOffset resetsAt) =>
-        new("seven_day", LimitKind.WeeklyAll, null, percent, null, resetsAt, null, IsActive: true);
 }

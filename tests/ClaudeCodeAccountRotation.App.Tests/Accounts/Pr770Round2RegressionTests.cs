@@ -14,6 +14,7 @@ using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Endpoints;
 using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -27,6 +28,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using static ClaudeCodeAccountRotation.App.Tests.Accounts.CiFailoverArrangement;
+using static ClaudeCodeAccountRotation.App.Tests.Quota.WeeklyUsage;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Accounts;
 
@@ -44,11 +47,7 @@ public sealed class Pr770Round2RegressionTests
         await using var factory = new AppFactory();
         var reader = new ScriptedGhApiReader();
         var store = new InMemorySecretStore();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
-        };
+        InstallCiFakes(factory, reader, store);
 
         reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
         reader.Fail("orgs/octo/actions/secrets/TRIAGE_CLAUDE_CODE_OAUTH_TOKEN", new GhApiFailure("transient 502", RateLimited: false, 502));
@@ -70,7 +69,7 @@ public sealed class Pr770Round2RegressionTests
             Token);
 
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
-        quota.RecordSnapshot(new UsageSnapshot(spare, now, QuotaSource.OnDemandRefresh, [Weekly(10.0, now.AddDays(3))], null));
+        quota.RecordSnapshot(WeeklySnapshot(spare, now, 10.0, now.AddDays(3)));
 
         FleetRuntimeConfig runtimeConfig = factory.Services.GetRequiredService<FleetRuntimeConfig>();
         _ = await runtimeConfig.UpdateCiAutomationAsync(
@@ -78,7 +77,7 @@ public sealed class Pr770Round2RegressionTests
             Token);
 
         CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
-        UsageSnapshot hot = new(curr, now, QuotaSource.OnDemandRefresh, [Weekly(98.0, now.AddDays(2))], null);
+        UsageSnapshot hot = WeeklySnapshot(curr, now, 98.0, now.AddDays(2));
 
         SmartRotateResult? first = await failover.EvaluateAccountAsync(curr, hot, Token);
         first.ShouldNotBeNull();
@@ -101,10 +100,11 @@ public sealed class Pr770Round2RegressionTests
     public async Task UnrelatedAutomationPutPreservesLegacyApiKeyOptInAndFleetToggleEnableDoesNotArmCiAutomationAcrossRestart()
     {
         await using var factory = new AppFactory();
-        JsonObject cfg = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, Token))!.AsObject();
-        cfg["apiKeyAutoRotation"] = new JsonObject { ["enabled"] = true, ["pollIntervalMinutes"] = 15 };
-        cfg.Remove("ciAutomation");
-        await File.WriteAllTextAsync(factory.ConfigPath, cfg.ToJsonString(), Token);
+        factory.EditConfiguration(static cfg =>
+        {
+            cfg["apiKeyAutoRotation"] = new JsonObject { ["enabled"] = true, ["pollIntervalMinutes"] = 15 };
+            cfg.Remove("ciAutomation");
+        });
 
         using HttpClient client = factory.CreateMutatingClient();
         FleetRuntimeConfig runtime = factory.Services.GetRequiredService<FleetRuntimeConfig>();
@@ -147,29 +147,13 @@ public sealed class Pr770Round2RegressionTests
     public async Task SmartRotateSkipsUnlistedRosterRoleAndAutoFailoverRefusesToCreateMissingOrgSecret()
     {
         await using var factory = new AppFactory();
-        JsonObject cfg = JsonNode.Parse(await File.ReadAllTextAsync(factory.ConfigPath, Token))!.AsObject();
-        cfg["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" };
-        await File.WriteAllTextAsync(factory.ConfigPath, cfg.ToJsonString(), Token);
+        factory.EditConfiguration(static cfg => cfg["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" });
 
         var reader = new ScriptedGhApiReader();
         var store = new InMemorySecretStore();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
-        };
+        InstallCiFakes(factory, reader, store);
 
-        reader.Respond("repos/octo/lanes/contents/lane-funding.json", new JsonObject
-        {
-            ["type"] = "file",
-            ["encoding"] = "base64",
-            ["content"] = Convert.ToBase64String(Encoding.UTF8.GetBytes("""
-                { "version": 1, "org": "octo", "roles": [
-                  { "id": "reviews", "secretPrefix": "REVIEWS", "tokenSecret": "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "keySecret": "REVIEWS_CLAUDE_API_KEY",
-                    "keyed": false, "category": "review", "lanes": [ { "id": "pr", "workflow": "claude-review.yml", "launcher": "claude-code-action", "currentSecrets": [] } ] }
-                ] }
-                """)),
-        });
+        reader.Respond("repos/octo/lanes/contents/lane-funding.json", SpyReader.RepositoryFile(ReviewsCatalogJson).Value);
         reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
 
         using HttpClient client = factory.CreateMutatingClient();
@@ -193,13 +177,10 @@ public sealed class Pr770Round2RegressionTests
             Token);
 
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
-        quota.RecordSnapshot(new UsageSnapshot(holder, now, QuotaSource.OnDemandRefresh, [Weekly(99.0, now.AddDays(2))], null));
-        quota.RecordSnapshot(new UsageSnapshot(spare, now, QuotaSource.OnDemandRefresh, [Weekly(5.0, now.AddDays(2))], null));
+        quota.RecordSnapshot(WeeklySnapshot(holder, now, 99.0, now.AddDays(2)));
+        quota.RecordSnapshot(WeeklySnapshot(spare, now, 5.0, now.AddDays(2)));
 
-        using HttpResponseMessage res = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { requeueFailedRuns = false },
-            Token);
+        using HttpResponseMessage res = await SmartRotateAsync(client, new { requeueFailedRuns = false });
         string body = await res.Content.ReadAsStringAsync(Token);
         res.StatusCode.ShouldBe(HttpStatusCode.OK, body);
         JsonNode json = JsonNode.Parse(body)!;
@@ -230,31 +211,13 @@ public sealed class Pr770Round2RegressionTests
         var rerun = new RecordingRerunClient();
         using var telemetry = new AppTelemetry();
 
+        JsonObject deployRun = FailedRun(201, "claude-review.yml", "push", recentStamp);
+        deployRun["path"] = ".github/workflows/deploy.yml";
+        JsonObject releaseRun = FailedRun(202, "Release", "push", recentStamp);
+        releaseRun["path"] = ".github/workflows/release.yml";
         reader.Respond("repos/octo/repo/actions/runs?status=failure&per_page=30", new JsonObject
         {
-            ["workflow_runs"] = new JsonArray(
-                new JsonObject
-                {
-                    ["id"] = 201,
-                    ["name"] = "claude-review.yml",
-                    ["path"] = ".github/workflows/deploy.yml",
-                    ["event"] = "push",
-                    ["run_attempt"] = 1,
-                    ["repository"] = new JsonObject { ["id"] = 500 },
-                    ["head_repository"] = new JsonObject { ["id"] = 500 },
-                    ["updated_at"] = recentStamp,
-                },
-                new JsonObject
-                {
-                    ["id"] = 202,
-                    ["name"] = "Release",
-                    ["path"] = ".github/workflows/release.yml",
-                    ["event"] = "push",
-                    ["run_attempt"] = 1,
-                    ["repository"] = new JsonObject { ["id"] = 500 },
-                    ["head_repository"] = new JsonObject { ["id"] = 500 },
-                    ["updated_at"] = recentStamp,
-                }),
+            ["workflow_runs"] = new JsonArray(deployRun, releaseRun),
         });
         reader.Respond("repos/octo/repo/actions/runs/201/jobs?per_page=50", new JsonObject
         {
@@ -283,17 +246,7 @@ public sealed class Pr770Round2RegressionTests
         {
             LaneCatalog = new LaneCatalogSource("octo/lanes", "lane-funding.json", null),
         };
-        reader.Respond("repos/octo/lanes/contents/lane-funding.json", new JsonObject
-        {
-            ["type"] = "file",
-            ["encoding"] = "base64",
-            ["content"] = Convert.ToBase64String(Encoding.UTF8.GetBytes("""
-                { "version": 1, "org": "octo", "roles": [
-                  { "id": "reviews", "secretPrefix": "REVIEWS", "tokenSecret": "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", "keySecret": "REVIEWS_CLAUDE_API_KEY",
-                    "keyed": false, "category": "review", "lanes": [ { "id": "pr", "workflow": "claude-review.yml", "launcher": "claude-code-action", "currentSecrets": [] } ] }
-                ] }
-                """)),
-        });
+        reader.Respond("repos/octo/lanes/contents/lane-funding.json", SpyReader.RepositoryFile(ReviewsCatalogJson).Value);
         using var catalogStore = new LaneCatalogStore(catConfig, reader, clock);
         (await catalogStore.RefreshAsync(Token)).IsSuccess.ShouldBeTrue();
 
@@ -341,20 +294,19 @@ public sealed class Pr770Round2RegressionTests
         AccountEmail acct = AccountEmail.Parse("delegated@example.com").Value;
         await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(r => r.With(new RosterEntry(acct)), Token);
         PeerTelemetryCache desktopTelemetry = mesh.Desktop.Services.GetRequiredService<PeerTelemetryCache>();
-        await desktopTelemetry.UpsertAsync(
-            new PeerTelemetrySnapshot(
-                InProcessPeerMesh.LaptopId,
-                "Laptop",
-                Online: true,
-                mesh.Desktop.Clock.GetUtcNow(),
-                mesh.Desktop.Clock.GetUtcNow(),
-                LastSyncError: null,
-                AppVersion: "0.1.0",
-                Sides: [],
-                LoggedInAccounts: [],
-                StoredSecretAccounts: [new PeerStoredSecretSummary(acct.Value, HasConsoleApiKey: false, HasAdminKey: false, HasCiToken: true)],
-                ApiKeyAutoRotation: null),
-            Token);
+        PeerTelemetrySnapshot LaptopTelemetry(string appVersion) => new(
+            InProcessPeerMesh.LaptopId,
+            "Laptop",
+            Online: true,
+            mesh.Desktop.Clock.GetUtcNow(),
+            mesh.Desktop.Clock.GetUtcNow(),
+            LastSyncError: null,
+            AppVersion: appVersion,
+            Sides: [],
+            LoggedInAccounts: [],
+            StoredSecretAccounts: [new PeerStoredSecretSummary(acct.Value, HasConsoleApiKey: false, HasAdminKey: false, HasCiToken: true)],
+            ApiKeyAutoRotation: null);
+        await desktopTelemetry.UpsertAsync(LaptopTelemetry("0.1.0"), Token);
 
         FleetCiDelegationService delegation = mesh.Desktop.Services.GetRequiredService<FleetCiDelegationService>();
         LocalCiAccess localAccess = new(
@@ -362,41 +314,23 @@ public sealed class Pr770Round2RegressionTests
             mesh.Desktop.Services.GetRequiredService<ISecretStore>(),
             mesh.Desktop.Services.GetRequiredService<ICiSecretWriter>(),
             mesh.Desktop.Services.GetRequiredService<IGhApiReader>());
-        IResult? unsupported = await delegation.TryDelegateSingleAssignAsync(
+        Task<IResult?> DelegateDryRunAsync() => delegation.TryDelegateSingleAssignAsync(
             acct,
             wantToken: true,
             wantKey: false,
             new JsonObject { ["dryRun"] = true, ["halves"] = "token", ["role"] = new JsonObject { ["prefix"] = "REVIEWS", ["organization"] = "octo" } },
             localAccess,
             Token);
+        IResult? unsupported = await DelegateDryRunAsync();
         unsupported.ShouldNotBeNull();
         (unsupported as IStatusCodeHttpResult)!.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
         mesh.SentRequests.ShouldNotContain(static req => req.Operation.Contains("/assign", StringComparison.Ordinal));
 
-        await desktopTelemetry.UpsertAsync(
-            new PeerTelemetrySnapshot(
-                InProcessPeerMesh.LaptopId,
-                "Laptop",
-                Online: true,
-                mesh.Desktop.Clock.GetUtcNow(),
-                mesh.Desktop.Clock.GetUtcNow(),
-                LastSyncError: null,
-                AppVersion: AppComposition.Version,
-                Sides: [],
-                LoggedInAccounts: [],
-                StoredSecretAccounts: [new PeerStoredSecretSummary(acct.Value, HasConsoleApiKey: false, HasAdminKey: false, HasCiToken: true)],
-                ApiKeyAutoRotation: null),
-            Token);
+        await desktopTelemetry.UpsertAsync(LaptopTelemetry(AppComposition.Version), Token);
         mesh.InterceptOperation = (_, op) => op.Contains("/assign", StringComparison.Ordinal)
             ? new PeerTransportResponse(200, Encoding.UTF8.GetBytes("""{"message":"wrote secrets"}"""))
             : null;
-        IResult? unconfirmed = await delegation.TryDelegateSingleAssignAsync(
-            acct,
-            wantToken: true,
-            wantKey: false,
-            new JsonObject { ["dryRun"] = true, ["halves"] = "token", ["role"] = new JsonObject { ["prefix"] = "REVIEWS", ["organization"] = "octo" } },
-            localAccess,
-            Token);
+        IResult? unconfirmed = await DelegateDryRunAsync();
         unconfirmed.ShouldNotBeNull();
         (unconfirmed as IStatusCodeHttpResult)!.StatusCode.ShouldBe(StatusCodes.Status502BadGateway);
     }
@@ -432,11 +366,7 @@ public sealed class Pr770Round2RegressionTests
         await using var factory = new AppFactory();
         var reader = new ScriptedGhApiReader();
         var store = new InMemorySecretStore();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
-        };
+        InstallCiFakes(factory, reader, store);
         reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
 
         using HttpClient client = factory.CreateMutatingClient();
@@ -452,8 +382,8 @@ public sealed class Pr770Round2RegressionTests
             r => r.With(r.Find(hot)!.ClaimingToken(reviews, new DateOnly(2026, 9, 1), now)),
             Token);
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
-        quota.RecordSnapshot(new UsageSnapshot(hot, now, QuotaSource.OnDemandRefresh, [Weekly(99.0, now.AddDays(2))], null));
-        quota.RecordSnapshot(new UsageSnapshot(spare, now, QuotaSource.OnDemandRefresh, [Weekly(5.0, now.AddDays(2))], null));
+        quota.RecordSnapshot(WeeklySnapshot(hot, now, 99.0, now.AddDays(2)));
+        quota.RecordSnapshot(WeeklySnapshot(spare, now, 5.0, now.AddDays(2)));
 
         string baseUrl = client.BaseAddress!.ToString().TrimEnd('/');
         string loopbackToken = factory.Services.GetRequiredService<InstanceLock>().Token;
@@ -667,11 +597,7 @@ public sealed class Pr770Round2RegressionTests
         await using var factory = new AppFactory();
         var reader = new ScriptedGhApiReader();
         var store = new InMemorySecretStore();
-        factory.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
-        };
+        InstallCiFakes(factory, reader, store);
 
         reader.Respond("orgs/octo/actions/secrets/EVALS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
         reader.Respond("orgs/octo/actions/secrets/EVALS_CLAUDE_API_KEY", new JsonObject { ["visibility"] = "all" });
@@ -704,9 +630,9 @@ public sealed class Pr770Round2RegressionTests
 
         ExtraUsageState extraOff = new(IsEnabled: false, DisabledReason: null, SpendLimitReached: false);
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
-        quota.RecordSnapshot(new UsageSnapshot(tokenHolder, now, QuotaSource.OnDemandRefresh, [Weekly(15.0, now.AddDays(4))], extraOff));
-        quota.RecordSnapshot(new UsageSnapshot(spareKey, now, QuotaSource.OnDemandRefresh, [Weekly(5.0, now.AddDays(2))], extraOff));
-        quota.RecordSnapshot(new UsageSnapshot(spareToken, now, QuotaSource.OnDemandRefresh, [Weekly(10.0, now.AddDays(3))], extraOff));
+        quota.RecordSnapshot(WeeklySnapshot(tokenHolder, now, 15.0, now.AddDays(4), extraOff));
+        quota.RecordSnapshot(WeeklySnapshot(spareKey, now, 5.0, now.AddDays(2), extraOff));
+        quota.RecordSnapshot(WeeklySnapshot(spareToken, now, 10.0, now.AddDays(3), extraOff));
 
         FleetRuntimeConfig runtimeConfig = factory.Services.GetRequiredService<FleetRuntimeConfig>();
         _ = await runtimeConfig.UpdateCiAutomationAsync(
@@ -717,7 +643,7 @@ public sealed class Pr770Round2RegressionTests
 
         SmartRotateResult? oauthOnlyForKeyHolder = await failover.EvaluateAccountAsync(
             keyHolder,
-            new UsageSnapshot(keyHolder, now, QuotaSource.OnDemandRefresh, [Weekly(98.0, now.AddDays(2))], extraOff),
+            WeeklySnapshot(keyHolder, now, 98.0, now.AddDays(2), extraOff),
             Token);
         oauthOnlyForKeyHolder.ShouldBeNull();
         factory.Secrets.Sets.ShouldBeEmpty();
@@ -728,7 +654,7 @@ public sealed class Pr770Round2RegressionTests
 
         SmartRotateResult? keyOnlyResult = await failover.EvaluateAccountAsync(
             keyHolder,
-            new UsageSnapshot(keyHolder, now.AddMinutes(1), QuotaSource.OnDemandRefresh, [Weekly(99.0, now.AddDays(2))], extraOff),
+            WeeklySnapshot(keyHolder, now.AddMinutes(1), 99.0, now.AddDays(2), extraOff),
             Token);
         keyOnlyResult.ShouldNotBeNull();
         keyOnlyResult.RotatedRoles.ShouldBe(["EVALS"]);
@@ -742,12 +668,12 @@ public sealed class Pr770Round2RegressionTests
         afterKeyRotate.Find(spareKey)!.CiRoles.Single(r => r.Role == evals).HasToken.ShouldBeFalse();
 
         factory.Secrets.Sets.Clear();
-        quota.RecordSnapshot(new UsageSnapshot(spareKey, now.AddMinutes(2), QuotaSource.OnDemandRefresh, [Weekly(20.0, now.AddDays(4))], extraOff));
-        quota.RecordSnapshot(new UsageSnapshot(spareToken, now.AddMinutes(2), QuotaSource.OnDemandRefresh, [Weekly(5.0, now.AddDays(2))], extraOff));
+        quota.RecordSnapshot(WeeklySnapshot(spareKey, now.AddMinutes(2), 20.0, now.AddDays(4), extraOff));
+        quota.RecordSnapshot(WeeklySnapshot(spareToken, now.AddMinutes(2), 5.0, now.AddDays(2), extraOff));
 
         SmartRotateResult? tokenOnlyResult = await failover.EvaluateAccountAsync(
             tokenHolder,
-            new UsageSnapshot(tokenHolder, now.AddMinutes(2), QuotaSource.OnDemandRefresh, [Weekly(99.0, now.AddDays(2))], extraOff),
+            WeeklySnapshot(tokenHolder, now.AddMinutes(2), 99.0, now.AddDays(2), extraOff),
             Token);
         tokenOnlyResult.ShouldNotBeNull();
         tokenOnlyResult.RotatedRoles.ShouldBe(["EVALS"]);
@@ -767,12 +693,9 @@ public sealed class Pr770Round2RegressionTests
             r => r.With(r.Find(combinedTarget)! with { ConsoleApiKeySetOn = today, CostSettingsConfirmedOn = today }),
             Token);
         await store.WriteAsync(SecretKind.ConsoleApiKey, combinedTarget, "sk-ant-api03-combined", Token);
-        quota.RecordSnapshot(new UsageSnapshot(combinedTarget, now.AddMinutes(3), QuotaSource.OnDemandRefresh, [Weekly(1.0, now.AddDays(1))], extraOff));
+        quota.RecordSnapshot(WeeklySnapshot(combinedTarget, now.AddMinutes(3), 1.0, now.AddDays(1), extraOff));
 
-        using HttpResponseMessage splitDedup = await client.PostAsJsonAsync(
-            new Uri("/api/ci/smart-rotate", UriKind.Relative),
-            new { roles = _evalsOnly, force = true, requeueFailedRuns = false },
-            Token);
+        using HttpResponseMessage splitDedup = await SmartRotateAsync(client, new { roles = _evalsOnly, force = true, requeueFailedRuns = false });
         string splitBody = await splitDedup.Content.ReadAsStringAsync(Token);
         splitDedup.StatusCode.ShouldBe(HttpStatusCode.OK, splitBody);
         JsonNode splitJson = JsonNode.Parse(splitBody)!;
@@ -821,35 +744,6 @@ public sealed class Pr770Round2RegressionTests
         diagBody.ShouldNotContain("super-secret");
     }
 
-    private static async Task AddAndStoreTokenAsync(HttpClient client, string email, string token)
-    {
-        using HttpResponseMessage add = await client.PostAsJsonAsync(
-            new Uri("/api/accounts", UriKind.Relative),
-            new { email },
-            Token);
-        add.StatusCode.ShouldBe(HttpStatusCode.OK);
-
-        using HttpResponseMessage store = await client.PutAsJsonAsync(
-            new Uri("/api/accounts/" + Uri.EscapeDataString(email) + "/ci-token-value", UriKind.Relative),
-            new { token },
-            Token);
-        store.StatusCode.ShouldBe(HttpStatusCode.OK);
-    }
-
-    private static UsageLimit Weekly(double percent, DateTimeOffset resetsAt) =>
-        new("seven_day", LimitKind.WeeklyAll, null, percent, null, resetsAt, null, IsActive: true);
-
-    private sealed class RecordingRerunClient : IGhActionsRerunClient
-    {
-        public List<(string Repo, long RunId)> Requeued { get; } = [];
-
-        public Task<Result<Unit, GhApiFailure>> RerunFailedJobsAsync(string repository, long runId, CancellationToken cancellationToken)
-        {
-            Requeued.Add((repository, runId));
-            return Task.FromResult(Result<Unit, GhApiFailure>.Success(Unit.Value));
-        }
-    }
-
     private sealed class CapturingHttpHandler(Action<string> onPost) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -857,29 +751,6 @@ public sealed class Pr770Round2RegressionTests
             string body = request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync(cancellationToken);
             onPost(body);
             return new HttpResponseMessage(HttpStatusCode.OK);
-        }
-    }
-
-    private sealed class ScriptedGhApiReader : IGhApiReader
-    {
-        private readonly Dictionary<string, Result<JsonNode, GhApiFailure>> _responses = new(StringComparer.Ordinal);
-
-        public void Respond(string path, JsonNode body) =>
-            _responses[path] = Result<JsonNode, GhApiFailure>.Success(body);
-
-        public void Fail(string path, GhApiFailure failure) =>
-            _responses[path] = Result<JsonNode, GhApiFailure>.Failure(failure);
-
-        public Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
-        {
-            if (_responses.TryGetValue(path, out Result<JsonNode, GhApiFailure> result))
-            {
-                return Task.FromResult(result.IsSuccess
-                    ? Result<JsonNode, GhApiFailure>.Success(result.Value.DeepClone())
-                    : result);
-            }
-
-            return Task.FromResult(Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("Not Found: " + path, RateLimited: false, 404)));
         }
     }
 }
