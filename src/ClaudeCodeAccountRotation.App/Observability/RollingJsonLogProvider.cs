@@ -172,8 +172,8 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
 
         DateTimeOffset now = _clock.GetUtcNow();
         Activity? current = Activity.Current;
-        string? traceId = current is not null && current.TraceId != default ? current.TraceId.ToString() : null;
-        string? spanId = current is not null && current.SpanId != default ? current.SpanId.ToString() : null;
+        string? traceId = ActivityIds.TraceIdOf(current);
+        string? spanId = ActivityIds.SpanIdOf(current);
         string redactedMessage = RedactSecrets(message);
 
         JsonObject record = new()

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -47,8 +48,7 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(roster);
 
-        UsageLimit? weekly = snapshot.Limits.FirstOrDefault(limit =>
-            limit.Kind == LimitKind.WeeklyAll && !limit.HasResetBy(snapshot.CapturedAt));
+        UsageLimit? weekly = OpenUsageLimits.Weekly(snapshot.Limits, snapshot.CapturedAt);
         if (weekly is null)
         {
             return;
@@ -133,8 +133,7 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
             foreach ((AccountEmail account, List<string> beforeRoles, List<string> afterRoles) in transitions)
             {
                 UsageSnapshot? current = currentSnapshotFor(account);
-                UsageLimit? weekly = current?.Limits.FirstOrDefault(limit =>
-                    limit.Kind == LimitKind.WeeklyAll && !limit.HasResetBy(current.CapturedAt));
+                UsageLimit? weekly = current is null ? null : OpenUsageLimits.Weekly(current.Limits, current.CapturedAt);
 
                 if (current is not null && weekly is not null)
                 {
@@ -178,9 +177,7 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
 
         lock (_stateLock)
         {
-            (DateOnly, string) key = (day, normalized);
-            DailyBucket current = _buckets.GetValueOrDefault(key) ?? new DailyBucket(0.0, 0);
-            _buckets[key] = current with { Runs = current.Runs + runs };
+            AddToBucketLocked(day, normalized, 0.0, runs);
             _ = PruneOldBucketsLocked(day);
         }
 
@@ -339,19 +336,16 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
 
         lock (_stateLock)
         {
-            if (root["buckets"] is JsonArray buckets)
+            foreach (JsonObject item in JsonText.Objects(root["buckets"]))
             {
-                foreach (JsonObject item in buckets.OfType<JsonObject>())
+                if (item["day"]?.GetValue<string>() is string dayText
+                    && DateOnly.TryParseExact(dayText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly day)
+                    && item["role"]?.GetValue<string>() is string role
+                    && !string.IsNullOrWhiteSpace(role))
                 {
-                    if (item["day"]?.GetValue<string>() is string dayText
-                        && DateOnly.TryParseExact(dayText, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly day)
-                        && item["role"]?.GetValue<string>() is string role
-                        && !string.IsNullOrWhiteSpace(role))
-                    {
-                        double delta = item["deltaPercent"]?.GetValue<double>() ?? 0.0;
-                        int runs = item["runs"]?.GetValue<int>() ?? 0;
-                        _buckets[(day, NormalizeRole(role))] = new DailyBucket(delta, runs);
-                    }
+                    double delta = item["deltaPercent"]?.GetValue<double>() ?? 0.0;
+                    int runs = item["runs"]?.GetValue<int>() ?? 0;
+                    _buckets[(day, NormalizeRole(role))] = new DailyBucket(delta, runs);
                 }
             }
 
@@ -365,8 +359,8 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
                     }
 
                     double percent = mark["weeklyPercent"]?.GetValue<double>() ?? 0.0;
-                    DateTimeOffset? resetsAt = ParseInstant(mark["weeklyResetsAt"]?.GetValue<string>());
-                    DateTimeOffset capturedAt = ParseInstant(mark["capturedAt"]?.GetValue<string>()) ?? DateTimeOffset.MinValue;
+                    DateTimeOffset? resetsAt = PeerSyncJson.ParseInstant(mark["weeklyResetsAt"]?.GetValue<string>());
+                    DateTimeOffset capturedAt = PeerSyncJson.ParseInstant(mark["capturedAt"]?.GetValue<string>()) ?? DateTimeOffset.MinValue;
                     IReadOnlyList<string>? roles = mark["roles"] is JsonArray rolesArray
                         ? [.. rolesArray.Select(static n => n?.GetValue<string>()).Where(static r => !string.IsNullOrWhiteSpace(r)).Select(static r => NormalizeRole(r!))]
                         : null;
@@ -420,8 +414,8 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
                 JsonObject markObj = new()
                 {
                     ["weeklyPercent"] = mark.WeeklyPercent,
-                    ["weeklyResetsAt"] = mark.WeeklyResetsAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-                    ["capturedAt"] = mark.CapturedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+                    ["weeklyResetsAt"] = PeerSyncJson.FormatInstant(mark.WeeklyResetsAt),
+                    ["capturedAt"] = PeerSyncJson.FormatInstant(mark.CapturedAt),
                 };
                 if (mark.Roles is not null)
                 {
@@ -471,10 +465,15 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
         double perRole = delta / roles.Count;
         foreach (string role in roles)
         {
-            (DateOnly, string) key = (day, NormalizeRole(role));
-            DailyBucket current = _buckets.GetValueOrDefault(key) ?? new DailyBucket(0.0, 0);
-            _buckets[key] = current with { DeltaPercent = current.DeltaPercent + perRole };
+            AddToBucketLocked(day, role, perRole, 0);
         }
+    }
+
+    private void AddToBucketLocked(DateOnly day, string normalizedRole, double delta, int runs)
+    {
+        (DateOnly, string) key = (day, normalizedRole);
+        DailyBucket current = _buckets.GetValueOrDefault(key) ?? new DailyBucket(0.0, 0);
+        _buckets[key] = new DailyBucket(current.DeltaPercent + delta, current.Runs + runs);
     }
 
     private static List<string> RolesOf(RosterEntry? entry) => entry is null
@@ -505,17 +504,11 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
             return true;
         }
 
-        HashSet<string> leftSet = new(left.Select(NormalizeRole), StringComparer.OrdinalIgnoreCase);
-        return right.All(role => leftSet.Contains(NormalizeRole(role)));
+        HashSet<string> leftSet = new(left, StringComparer.OrdinalIgnoreCase);
+        return right.All(leftSet.Contains);
     }
 
     private static string NormalizeRole(string role) => role.Trim().ToLowerInvariant();
-
-    private static DateTimeOffset? ParseInstant(string? text) =>
-        !string.IsNullOrWhiteSpace(text)
-        && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed)
-            ? parsed
-            : null;
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not load CI lane attribution store ({ExceptionType})")]
     private partial void LogLoadFailed(string exceptionType);

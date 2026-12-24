@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
 
@@ -71,16 +73,12 @@ internal sealed class UiTelemetryStore
     };
 
     private readonly Lock _mutex = new();
-    private readonly UiTelemetryEvent[] _events;
-    private readonly UiErrorEntry[] _errors;
+    private readonly RingBuffer<UiTelemetryEvent> _events = new(DefaultEventCapacity);
+    private readonly RingBuffer<UiErrorEntry> _errors = new(DefaultErrorCapacity);
     private readonly TimeProvider _clock;
     private readonly OperatorActionRing? _actionRing;
     private readonly LocalSpanRingBuffer? _spanRing;
     private OtlpJsonExporter? _otlpExporter;
-    private int _eventHead;
-    private int _eventCount;
-    private int _errorHead;
-    private int _errorCount;
     private string? _activeTab;
     private IReadOnlyList<string> _renderedAlerts = [];
     private UiToastSnapshot? _lastToast;
@@ -96,11 +94,7 @@ internal sealed class UiTelemetryStore
         _actionRing = actionRing;
         _spanRing = spanRing;
         _otlpExporter = otlpExporter;
-        _events = new UiTelemetryEvent[DefaultEventCapacity];
-        _errors = new UiErrorEntry[DefaultErrorCapacity];
     }
-
-    public static IReadOnlySet<string> AllowedKinds => _allowedKinds;
 
     public static bool IsAllowedKind(string? kind) =>
         !string.IsNullOrWhiteSpace(kind) && _allowedKinds.Contains(kind.Trim());
@@ -121,10 +115,9 @@ internal sealed class UiTelemetryStore
         }
 
         DateTimeOffset now = _clock.GetUtcNow();
-        Activity? current = Activity.Current;
-        string? traceId = NormalizeHexId(ReadRawString(rawEvent, "traceId"), HexTraceIdLength)
-            ?? (current is not null && current.TraceId != default ? current.TraceId.ToString() : null);
-        string? spanId = NormalizeHexId(ReadRawString(rawEvent, "spanId"), HexSpanIdLength);
+        string? traceId = NormalizeHexId(JsonText.NonBlank(rawEvent, "traceId"), HexTraceIdLength)
+            ?? ActivityIds.TraceIdOf(Activity.Current);
+        string? spanId = NormalizeHexId(JsonText.NonBlank(rawEvent, "spanId"), HexSpanIdLength);
 
         string? action = ReadCleanString(rawEvent, "action");
         string? target = ReadCleanString(rawEvent, "target");
@@ -149,7 +142,7 @@ internal sealed class UiTelemetryStore
             Attributes = attributes,
         };
 
-        UpdateState(recorded, rawEvent, now);
+        UpdateState(recorded, rawEvent);
         ForwardToActionRing(recorded);
         ForwardToSpanRing(recorded);
         ForwardToOtlpLogs(recorded);
@@ -160,47 +153,27 @@ internal sealed class UiTelemetryStore
     {
         lock (_mutex)
         {
-            var recentEvents = new UiTelemetryEvent[_eventCount];
-            for (int index = 0; index < _eventCount; index++)
-            {
-                int slot = (_eventHead - 1 - index + _events.Length) % _events.Length;
-                recentEvents[index] = _events[slot];
-            }
-
-            var recentErrors = new UiErrorEntry[_errorCount];
-            for (int index = 0; index < _errorCount; index++)
-            {
-                int slot = (_errorHead - 1 - index + _errors.Length) % _errors.Length;
-                recentErrors[index] = _errors[slot];
-            }
-
             return new UiStateSnapshot(
                 _activeTab,
                 _renderedAlerts,
                 _lastToast,
-                recentErrors,
+                _errors.Newest(),
                 _updatedAt,
-                recentEvents);
+                _events.Newest());
         }
     }
 
-    private void UpdateState(UiTelemetryEvent recorded, JsonObject rawEvent, DateTimeOffset now)
+    private void UpdateState(UiTelemetryEvent recorded, JsonObject rawEvent)
     {
         lock (_mutex)
         {
-            _events[_eventHead] = recorded;
-            _eventHead = (_eventHead + 1) % _events.Length;
-            if (_eventCount < _events.Length)
-            {
-                _eventCount++;
-            }
-
-            _updatedAt = now;
-            ApplyKindStateLocked(recorded, rawEvent, now);
+            _events.Add(recorded);
+            _updatedAt = recorded.Timestamp;
+            ApplyKindStateLocked(recorded, rawEvent);
         }
     }
 
-    private void ApplyKindStateLocked(UiTelemetryEvent recorded, JsonObject rawEvent, DateTimeOffset now)
+    private void ApplyKindStateLocked(UiTelemetryEvent recorded, JsonObject rawEvent)
     {
         switch (recorded.Kind)
         {
@@ -216,7 +189,7 @@ internal sealed class UiTelemetryStore
             case "ui.toast":
                 if (!string.IsNullOrWhiteSpace(recorded.Summary))
                 {
-                    _lastToast = new UiToastSnapshot(recorded.Level ?? "info", recorded.Summary, now);
+                    _lastToast = new UiToastSnapshot(recorded.Level ?? "info", recorded.Summary, recorded.Timestamp);
                 }
 
                 break;
@@ -224,17 +197,11 @@ internal sealed class UiTelemetryStore
             case "ui.error":
                 string message = recorded.Summary ?? "Unhandled UI error";
                 string? source = ReadCleanString(rawEvent, "source") ?? recorded.Target;
-                _errors[_errorHead] = new UiErrorEntry(now, message, source, recorded.TraceId);
-                _errorHead = (_errorHead + 1) % _errors.Length;
-                if (_errorCount < _errors.Length)
-                {
-                    _errorCount++;
-                }
-
+                _errors.Add(new UiErrorEntry(recorded.Timestamp, message, source, recorded.TraceId));
                 break;
 
             case "ui.state":
-                ApplyUiStateLocked(recorded, rawEvent, now);
+                ApplyUiStateLocked(recorded, rawEvent);
                 break;
 
             default:
@@ -247,7 +214,7 @@ internal sealed class UiTelemetryStore
         }
     }
 
-    private void ApplyUiStateLocked(UiTelemetryEvent recorded, JsonObject rawEvent, DateTimeOffset now)
+    private void ApplyUiStateLocked(UiTelemetryEvent recorded, JsonObject rawEvent)
     {
         if (!string.IsNullOrWhiteSpace(recorded.Tab))
         {
@@ -274,7 +241,7 @@ internal sealed class UiTelemetryStore
             _renderedAlerts = scrubbedAlerts;
         }
 
-        UiToastSnapshot? toastFromState = ExtractToast(rawEvent["lastToast"], now);
+        UiToastSnapshot? toastFromState = ExtractToast(rawEvent["lastToast"], recorded.Timestamp);
         if (toastFromState is not null)
         {
             _lastToast = toastFromState;
@@ -421,7 +388,7 @@ internal sealed class UiTelemetryStore
 
             string text = value is JsonValue scalar
                 ? scalar.ToString()
-                : SanitizeJsonNode(value)!.ToJsonString();
+                : SanitizeJsonNode(value).ToJsonString();
             result[key] = ScrubAndTruncate(text);
         }
 
@@ -440,49 +407,32 @@ internal sealed class UiTelemetryStore
             return ScrubAndTruncate(text);
         }
 
-        return ScrubAndTruncate(SanitizeJsonNode(node)!.ToJsonString());
+        return ScrubAndTruncate(SanitizeJsonNode(node).ToJsonString());
     }
 
+    [return: NotNullIfNotNull(nameof(node))]
     private static JsonNode? SanitizeJsonNode(JsonNode? node)
     {
-        if (node is null)
+        switch (node)
         {
-            return null;
-        }
-
-        if (node is JsonValue)
-        {
-            return node.DeepClone();
-        }
-
-        if (node is JsonObject obj)
-        {
-            JsonObject sanitized = [];
-            foreach ((string key, JsonNode? value) in obj)
-            {
-                if (OtlpJsonExporter.IsSensitiveAttributeKey(key))
+            case JsonObject obj:
+                JsonObject sanitizedObject = [];
+                foreach ((string key, JsonNode? value) in obj)
                 {
-                    continue;
+                    if (!OtlpJsonExporter.IsSensitiveAttributeKey(key))
+                    {
+                        sanitizedObject[key] = SanitizeJsonNode(value);
+                    }
                 }
 
-                sanitized[key] = SanitizeJsonNode(value);
-            }
+                return sanitizedObject;
 
-            return sanitized;
+            case JsonArray items:
+                return new JsonArray([.. items.Select(SanitizeJsonNode)]);
+
+            default:
+                return node?.DeepClone();
         }
-
-        if (node is JsonArray arr)
-        {
-            JsonArray sanitized = [];
-            foreach (JsonNode? item in arr)
-            {
-                sanitized.Add(SanitizeJsonNode(item));
-            }
-
-            return sanitized;
-        }
-
-        return node.DeepClone();
     }
 
     private static UiToastSnapshot? ExtractToast(JsonNode? node, DateTimeOffset now)
@@ -510,13 +460,10 @@ internal sealed class UiTelemetryStore
         return null;
     }
 
-    private static string? ReadRawString(JsonObject obj, string key) =>
-        obj[key] is JsonValue val && val.TryGetValue(out string? text) ? text : null;
-
     private static string? ReadCleanString(JsonObject obj, string key)
     {
-        string? raw = ReadRawString(obj, key);
-        return string.IsNullOrWhiteSpace(raw) ? null : ScrubAndTruncate(raw.Trim());
+        string? raw = JsonText.NonBlank(obj, key);
+        return raw is null ? null : ScrubAndTruncate(raw.Trim());
     }
 
     private static double? ReadDouble(JsonObject obj, string key)
