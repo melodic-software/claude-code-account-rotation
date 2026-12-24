@@ -527,7 +527,7 @@ internal static class PeerSyncJson
     public static bool? NullableBool(JsonObject obj, string key) =>
         obj[key] is JsonValue value && value.TryGetValue(out bool parsed) ? parsed : null;
 
-    private static List<string> ParseStringList(JsonNode? node)
+    internal static List<string> ParseStringList(JsonNode? node)
     {
         List<string> results = [];
         if (node is not JsonArray array)

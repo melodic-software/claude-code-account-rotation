@@ -377,7 +377,7 @@ internal sealed partial class RequestTelemetryMiddleware(
             return "mcp";
         }
 
-        if (userAgent.Contains("cli", StringComparison.OrdinalIgnoreCase))
+        if (userAgent.Replace("client", string.Empty, StringComparison.OrdinalIgnoreCase).Contains("cli", StringComparison.OrdinalIgnoreCase))
         {
             return "cli";
         }

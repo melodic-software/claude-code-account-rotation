@@ -32,7 +32,6 @@ public sealed class ImportCrashInjectionTests
         RefreshTokenFingerprint fa = await roots.WriteLiveAsync(OutgoingEmail, "refresh-a", Token);
         RefreshTokenFingerprint fb = await roots.WriteClaimedAsync(IncomingEmail, "refresh-b", Token);
         string configPath = WriteFollowerConfig(roots);
-
         JsonObject request = new()
         {
             ["email"] = IncomingEmail,
@@ -41,7 +40,8 @@ public sealed class ImportCrashInjectionTests
             ["account"] = FollowerRoots.AccountJson(IncomingEmail),
             ["exportPath"] = roots.ExportPath(OutgoingEmail),
         };
-        bool killed = await FollowerProcess.CrashDuringImportAsync(configPath, injection, request, Token);
+
+        bool killed = await FollowerProcess.RunUntilTheCrashAsync(configPath, injection, request, Token);
         killed.ShouldBeTrue("the injected step never killed the process");
 
         await using FollowerProcess restarted = await FollowerProcess.StartAsync(configPath, FollowerProcess.FreePort(), failAfterStep: null, Token);
