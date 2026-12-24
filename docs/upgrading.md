@@ -27,9 +27,10 @@ has to stop the other side.
    or an Assign roles job is still sending, so the leader was left running: try again once it
    finishes. If a scheduled task starts the
    leader at logon, disable it before the stop and enable it after the start.
-3. **WSL side.** Replace the Linux binary and the wrapper while the follower runs. Rename a new
-   file over each one, as chezmoi does. Do not copy over the running binary: Linux refuses that
-   with "Text file busy". Leave the follower running.
+3. **WSL side.** Run `chmod +x` on the downloaded Linux binary and wrapper: a release download does
+   not keep the executable bit, and neither starts without it. Then replace both while the follower
+   runs. Rename a new file over each one, as chezmoi does. Do not copy over the running binary:
+   Linux refuses that with "Text file busy". Leave the follower running.
 
 What happens after each order:
 
