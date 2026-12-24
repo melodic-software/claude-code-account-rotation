@@ -10,11 +10,16 @@ using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Routing;
+using ClaudeCodeAccountRotation.App.Switching;
+using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -40,19 +45,69 @@ internal static partial class AutomationEndpoints
         MapSettingsRoutes(routes, mutations);
     }
 
+    internal sealed record StatusServices(
+        DashboardAssembler Assembler,
+        FleetRuntimeConfig RuntimeConfig,
+        QuotaState Quota,
+        RosterFile RosterFile,
+        CiLaneAttributionStore Attribution,
+        DiagnosticsRingBuffer Diagnostics,
+        CiFailoverCoordinator Failover,
+        FleetHolderReader HolderReader,
+        TimeProvider Clock,
+        RemotePeerRegistry RemotePeers,
+        IPeerTransport PeerTransport);
+
+    internal sealed record DiagnosticsServices(
+        DiagnosticsRingBuffer Diagnostics,
+        HealthCheckService HealthChecks,
+        RollingJsonLogProvider? LogProvider,
+        FleetRuntimeConfig RuntimeConfig,
+        RemotePeerRegistry RemotePeers,
+        IPeerTransport PeerTransport,
+        TimeProvider Clock);
+
     private static async Task<IResult> HandleStatusAsync(
         HttpContext http,
-        DashboardAssembler assembler,
-        FleetRuntimeConfig runtimeConfig,
-        QuotaState quota,
-        RosterFile rosterFile,
-        CiLaneAttributionStore attribution,
-        DiagnosticsRingBuffer diagnostics,
-        CiFailoverCoordinator failover,
-        FleetHolderReader holderReader,
-        TimeProvider clock,
+        string? machine,
+        [AsParameters] StatusServices services,
         CancellationToken cancellationToken)
     {
+        if (ResolveRemotePeer(machine, services.RuntimeConfig, services.RemotePeers, out RemotePeerConfiguration? peer, out IResult? errorResult))
+        {
+            return errorResult!;
+        }
+
+        if (peer is not null)
+        {
+            return await ProxyPeerStatusAsync(http, peer, services.PeerTransport, services.Clock, cancellationToken);
+        }
+
+        (string etag, string json) = await BuildLocalStatusAsync(services, cancellationToken);
+
+        http.Response.Headers.ETag = etag;
+        http.Response.Headers.CacheControl = "no-store";
+        if (MatchesIfNoneMatch(http.Request, etag))
+        {
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+
+        return Results.Content(json, "application/json; charset=utf-8", Encoding.UTF8);
+    }
+
+    internal static async Task<(string Etag, string Json)> BuildLocalStatusAsync(
+        StatusServices services,
+        CancellationToken cancellationToken)
+    {
+        DashboardAssembler assembler = services.Assembler;
+        FleetRuntimeConfig runtimeConfig = services.RuntimeConfig;
+        QuotaState quota = services.Quota;
+        RosterFile rosterFile = services.RosterFile;
+        CiLaneAttributionStore attribution = services.Attribution;
+        DiagnosticsRingBuffer diagnostics = services.Diagnostics;
+        CiFailoverCoordinator failover = services.Failover;
+        FleetHolderReader holderReader = services.HolderReader;
+        TimeProvider clock = services.Clock;
         DashboardView dash = await assembler.AssembleAsync(cancellationToken);
         DateTimeOffset now = clock.GetUtcNow();
         CiAutomationOptions policy = runtimeConfig.CiAutomation;
@@ -259,13 +314,6 @@ internal static partial class AutomationEndpoints
 
         string etag = ComputeStrongEtag(JsonSerializer.Serialize(stableForEtag, JsonSerializerOptions.Web));
 
-        http.Response.Headers.ETag = etag;
-        http.Response.Headers.CacheControl = "no-store";
-        if (MatchesIfNoneMatch(http.Request, etag))
-        {
-            return Results.StatusCode(StatusCodes.Status304NotModified);
-        }
-
         object payload = new
         {
             machineId = localMachineId,
@@ -285,7 +333,7 @@ internal static partial class AutomationEndpoints
         };
 
         string json = JsonSerializer.Serialize(payload, JsonSerializerOptions.Web);
-        return Results.Content(json, "application/json; charset=utf-8", Encoding.UTF8);
+        return (etag, json);
     }
 
     private static async Task<IResult> HandleRecommendationsAsync(
@@ -353,12 +401,41 @@ internal static partial class AutomationEndpoints
 
     private static async Task<IResult> HandleDiagnosticsAsync(
         int? limit,
-        DiagnosticsRingBuffer diagnostics,
-        HealthCheckService healthChecks,
-        RollingJsonLogProvider? logProvider,
-        FleetRuntimeConfig? runtimeConfig,
+        string? machine,
+        [AsParameters] DiagnosticsServices services,
         CancellationToken cancellationToken)
     {
+        if (ResolveRemotePeer(machine, services.RuntimeConfig, services.RemotePeers, out RemotePeerConfiguration? peer, out IResult? errorResult))
+        {
+            return errorResult!;
+        }
+
+        if (peer is not null)
+        {
+            int? bounded = limit is int requested && requested > 0
+                ? Math.Min(requested, services.Diagnostics.Capacity)
+                : null;
+            string operation = bounded is int lim
+                ? "GET /api/peer/diagnostics?limit=" + lim.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                : "GET /api/peer/diagnostics";
+            return await ProxyPeerJsonAsync(peer, operation, services.PeerTransport, services.Clock, cancellationToken);
+        }
+
+        object payload = await BuildLocalDiagnosticsAsync(limit, services, sanitizeForPeer: false, cancellationToken);
+        return Results.Ok(payload);
+    }
+
+    internal static async Task<object> BuildLocalDiagnosticsAsync(
+        int? limit,
+        DiagnosticsServices services,
+        bool sanitizeForPeer,
+        CancellationToken cancellationToken)
+    {
+        DiagnosticsRingBuffer diagnostics = services.Diagnostics;
+        HealthCheckService healthChecks = services.HealthChecks;
+        RollingJsonLogProvider? logProvider = services.LogProvider;
+        FleetRuntimeConfig? runtimeConfig = services.RuntimeConfig;
+
         HealthReport health = await healthChecks.CheckHealthAsync(cancellationToken);
         int boundedLimit = limit is int requested && requested > 0 ? Math.Min(requested, diagnostics.Capacity) : diagnostics.Capacity;
         IReadOnlyList<DiagnosticEntry> entries = diagnostics.Snapshot(boundedLimit);
@@ -367,8 +444,23 @@ internal static partial class AutomationEndpoints
             runtimeConfig?.CiAutomation,
             Environment.GetEnvironmentVariable);
 
-        return Results.Ok(new
+        object? logsPayload = logs;
+        if (logs is not null && sanitizeForPeer)
         {
+            logsPayload = new
+            {
+                fileCount = logs.FileCount,
+                totalBytes = logs.TotalBytes,
+                maxFileBytes = logs.MaxFileBytes,
+                maxFiles = logs.MaxFiles,
+                maxTotalBytes = logs.MaxTotalBytes,
+                otlpConfigured = !string.IsNullOrWhiteSpace(logs.OtlpEndpoint),
+            };
+        }
+
+        return new
+        {
+            machineId = runtimeConfig?.Machine.Id.Value ?? "local",
             health = new
             {
                 status = health.Status.ToString(),
@@ -379,11 +471,163 @@ internal static partial class AutomationEndpoints
             },
             capacity = diagnostics.Capacity,
             totalRecorded = diagnostics.TotalRecorded,
-            logs,
+            logs = logsPayload,
             webhookConfigured = webhookEndpoint is not null,
             webhookSource,
             entries,
-        });
+        };
+    }
+
+    private static bool ResolveRemotePeer(
+        string? machine,
+        FleetRuntimeConfig runtimeConfig,
+        RemotePeerRegistry remotePeers,
+        out RemotePeerConfiguration? peer,
+        out IResult? errorResult)
+    {
+        peer = null;
+        errorResult = null;
+        if (string.IsNullOrWhiteSpace(machine))
+        {
+            return false;
+        }
+
+        string normalized = machine.Trim();
+        string localId = runtimeConfig.Machine.Id.Value;
+        if (string.Equals(normalized, "local", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalized, localId, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        peer = remotePeers.All.FirstOrDefault(p =>
+            string.Equals(p.Machine.Value, normalized, StringComparison.OrdinalIgnoreCase));
+        if (peer is null)
+        {
+            errorResult = Results.NotFound(new { error = "unknown machine '" + normalized + "'" });
+            return true;
+        }
+
+        if (peer.Paused)
+        {
+            errorResult = Results.Json(
+                new { error = "sync is paused for peer " + peer.Machine.Value, paused = true },
+                statusCode: StatusCodes.Status409Conflict);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static async Task<IResult> ProxyPeerStatusAsync(
+        HttpContext http,
+        RemotePeerConfiguration peer,
+        IPeerTransport peerTransport,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        Result<PeerTransportResponse, string> response = await peerTransport.SendAsync(
+            new PeerTransportRequest(
+                new TargetId(peer.Machine, PeerV2ImportHandler.LocalSideName),
+                "GET /api/peer/status",
+                ReadOnlyMemory<byte>.Empty,
+                clock.GetUtcNow()),
+            cancellationToken);
+        if (response.IsFailure)
+        {
+            return Refused("PeerUnreachable", PeerPayloadSanitizer.SanitizeErrorMessage(response.Error) ?? "peer unreachable");
+        }
+
+        string text = Encoding.UTF8.GetString(response.Value.Payload.Span);
+        if (response.Value.StatusCode is < 200 or >= 300)
+        {
+            return Results.Content(
+                string.IsNullOrWhiteSpace(text) ? "{}" : text,
+                "application/json; charset=utf-8",
+                Encoding.UTF8,
+                response.Value.StatusCode);
+        }
+
+        if (!TryValidatePeerJson(text, out string? safeJson))
+        {
+            return Results.Json(
+                new { error = "peer status payload failed sanitization check" },
+                statusCode: StatusCodes.Status502BadGateway);
+        }
+
+        string etag = ComputeStrongEtag(safeJson!);
+        http.Response.Headers.ETag = etag;
+        http.Response.Headers.CacheControl = "no-store";
+        if (MatchesIfNoneMatch(http.Request, etag))
+        {
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+
+        return Results.Content(safeJson!, "application/json; charset=utf-8", Encoding.UTF8);
+    }
+
+    private static async Task<IResult> ProxyPeerJsonAsync(
+        RemotePeerConfiguration peer,
+        string operation,
+        IPeerTransport peerTransport,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        Result<PeerTransportResponse, string> response = await peerTransport.SendAsync(
+            new PeerTransportRequest(
+                new TargetId(peer.Machine, PeerV2ImportHandler.LocalSideName),
+                operation,
+                ReadOnlyMemory<byte>.Empty,
+                clock.GetUtcNow()),
+            cancellationToken);
+        if (response.IsFailure)
+        {
+            return Refused("PeerUnreachable", PeerPayloadSanitizer.SanitizeErrorMessage(response.Error) ?? "peer unreachable");
+        }
+
+        string text = Encoding.UTF8.GetString(response.Value.Payload.Span);
+        if (response.Value.StatusCode is < 200 or >= 300)
+        {
+            return Results.Content(
+                string.IsNullOrWhiteSpace(text) ? "{}" : text,
+                "application/json; charset=utf-8",
+                Encoding.UTF8,
+                response.Value.StatusCode);
+        }
+
+        if (!TryValidatePeerJson(text, out string? safeJson))
+        {
+            return Results.Json(
+                new { error = "peer payload failed sanitization check" },
+                statusCode: StatusCodes.Status502BadGateway);
+        }
+
+        return Results.Content(safeJson!, "application/json; charset=utf-8", Encoding.UTF8);
+    }
+
+    private static bool TryValidatePeerJson(string text, out string? safeJson)
+    {
+        safeJson = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        try
+        {
+            var parsed = JsonNode.Parse(text);
+            if (parsed is not JsonObject obj || PeerPayloadSanitizer.ContainsForbiddenSecretKey(obj))
+            {
+                return false;
+            }
+
+            safeJson = text;
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static string ComputeStrongEtag(string json)

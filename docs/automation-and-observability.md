@@ -6,7 +6,8 @@ background usage-polling timers or switch local Claude Code logins on their own.
 
 ## CLI subcommands
 
-- `claude-code-account-rotation status [--json]` — reads `GET /api/status` and prints fleet health,
+- `claude-code-account-rotation status [--machine <id>] [--json]` — reads `GET /api/status`
+  (optionally proxying on demand to a paired peer via `?machine=<id>`) and prints fleet health,
   active sides, alerts, burn-now candidates, stale accounts, and recent errors.
 - `claude-code-account-rotation refresh [--account <email>] [--machine <id>] [--wait]` — triggers a
   bounded on-demand usage refresh pass locally or through a paired peer.
@@ -14,10 +15,12 @@ background usage-polling timers or switch local Claude Code logins on their own.
   single-source-of-truth `BurnOrderPlanner` ranking.
 - `claude-code-account-rotation rotate-ci [--account <email>] [--roles <csv>] [--role <name>] [--dry-run] [--force] [--requeue|--no-requeue] [--allow-overlap]`
   — calls `POST /api/ci/smart-rotate` to preview or execute burn-order CI role failover. Unknown options fail with exit code `2`.
-- `claude-code-account-rotation diagnostics [--limit <n>] [--json]` — reads `GET /api/diagnostics`
-  from the in-memory structured ring buffer.
+- `claude-code-account-rotation diagnostics [--machine <id>] [--limit <n>] [--json]` — reads
+  `GET /api/diagnostics` (optionally proxying on demand to a paired peer via `?machine=<id>`) from
+  the in-memory structured ring buffer.
 - `claude-code-account-rotation mcp [--config <path>]` — runs an embedded stdio JSON-RPC 2.0 MCP
-  server exposing `get_status` (supports `ifNoneMatch` for `304`), `get_diagnostics`,
+  server exposing `get_status` (supports optional `machine` and `ifNoneMatch` for `304`),
+  `get_diagnostics` (supports optional `machine` and `limit`),
   `get_burn_plan`, `refresh_account`, and `smart_rotate_ci`.
 
 ## HTTP endpoints
@@ -26,11 +29,14 @@ All `/api/*` routes require the loopback `Bearer` token from `instance.url` (or 
 session cookie), and mutating routes require `X-Claude-Code-Account-Rotation: 1` (same-origin
 guard):
 
-- `GET /api/status` — compact fleet health, active sides (`activeSides`, including local native and
-  WSL sides plus paired remote peers), alerts, burn-now, stale, and error counts with strong `ETag`
-  and `If-None-Match` `304 Not Modified` support.
+- `GET /api/status` (optional `?machine=<id>`) — compact fleet health, active sides
+  (`activeSides`, including local native and WSL sides plus paired remote peers), alerts, burn-now,
+  stale, and error counts with strong `ETag` and `If-None-Match` `304 Not Modified` support;
+  proxies on demand to `GET /api/peer/status` when `machine` names a paired peer.
 - `GET /api/recommendations` — `BurnOrderPlanner` ranking for local sides and CI roles.
-- `GET /api/diagnostics` — recent structured diagnostic entries from `DiagnosticsRingBuffer`.
+- `GET /api/diagnostics` (optional `?machine=<id>&limit=<n>`) — recent structured diagnostic
+  entries from `DiagnosticsRingBuffer`; proxies on demand to `GET /api/peer/diagnostics` when
+  `machine` names a paired peer.
 - `GET /api/events` — Server-Sent Events stream of `burn_now`, `ci_threshold_hit`, `ci_exhausted`,
   `refresh_failed`, `peer_offline`, `ci_rotated`, `account_switched`, and `stop_failure` events.
 - `POST /api/events/stop-failure` — records a local Claude Code `StopFailure` hook notification and
@@ -43,6 +49,9 @@ guard):
   `config.json`.
 - `POST /api/ci/smart-rotate` — previews (`dryRun`) or executes burn-order CI role failover while
   avoiding active local holders.
+- `GET /api/peer/status` and `GET /api/peer/diagnostics` — signed, sanitized peer-to-peer read
+  endpoints (`SyncRead` capability, `X-Ccar-Protocol-Version: 2`) for on-demand remote status and
+  diagnostics queries with zero background polling.
 - `POST /api/peer/refresh` — signed peer-to-peer refresh proxy (`X-Ccar-Protocol-Version: 2`) for
   accounts held on a paired machine.
 - `GET /healthz?format=json` — loopback health summary in JSON format.

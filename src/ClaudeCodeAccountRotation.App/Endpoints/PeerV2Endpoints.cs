@@ -80,6 +80,44 @@ internal static class PeerV2Endpoints
             CancellationToken cancellationToken) =>
                 Results.Ok(await assembler.AssembleAsync(cancellationToken)))
             .WithMetadata(new RequiredPeerCapability(PeerCapability.ReadRoster));
+
+        peer.MapGet("/status", static async (
+            HttpContext http,
+            [AsParameters] AutomationEndpoints.StatusServices services,
+            CancellationToken cancellationToken) =>
+        {
+            AuthenticatedPeerContext caller = Caller(http);
+            if (RefusalIfPaused(services.RuntimeConfig, caller) is IResult pausedRefusal)
+            {
+                return pausedRefusal;
+            }
+
+            (_, string json) = await AutomationEndpoints.BuildLocalStatusAsync(services, cancellationToken);
+            var parsed = JsonNode.Parse(json);
+            return parsed is not JsonObject obj || PeerPayloadSanitizer.ContainsForbiddenSecretKey(obj)
+                ? Results.Json(new { error = "status payload failed sanitization check" }, statusCode: StatusCodes.Status500InternalServerError)
+                : Results.Content(json, "application/json; charset=utf-8", System.Text.Encoding.UTF8);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.SyncRead));
+
+        peer.MapGet("/diagnostics", static async (
+            HttpContext http,
+            int? limit,
+            [AsParameters] AutomationEndpoints.DiagnosticsServices services,
+            CancellationToken cancellationToken) =>
+        {
+            AuthenticatedPeerContext caller = Caller(http);
+            if (RefusalIfPaused(services.RuntimeConfig, caller) is IResult pausedRefusal)
+            {
+                return pausedRefusal;
+            }
+
+            object payload = await AutomationEndpoints.BuildLocalDiagnosticsAsync(limit, services, sanitizeForPeer: true, cancellationToken);
+            string json = JsonSerializer.Serialize(payload, JsonSerializerOptions.Web);
+            var parsed = JsonNode.Parse(json);
+            return parsed is not JsonObject obj || PeerPayloadSanitizer.ContainsForbiddenSecretKey(obj)
+                ? Results.Json(new { error = "diagnostics payload failed sanitization check" }, statusCode: StatusCodes.Status500InternalServerError)
+                : Results.Content(json, "application/json; charset=utf-8", System.Text.Encoding.UTF8);
+        }).WithMetadata(new RequiredPeerCapability(PeerCapability.SyncRead));
     }
 
     private static void MapSyncAndHandoffRoutes(RouteGroupBuilder peer)

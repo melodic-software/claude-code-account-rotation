@@ -129,11 +129,15 @@ internal sealed class McpStdioServer(
         toolName switch
         {
             "get_status" => Result<CliCommands.CliRequest, string>.Success(
-                new CliCommands.CliRequest(HttpMethod.Get, "/api/status", null, ReadString(args, "ifNoneMatch"))),
+                new CliCommands.CliRequest(
+                    HttpMethod.Get,
+                    CliCommands.BuildStatusPath(ReadString(args, "machine")),
+                    null,
+                    ReadString(args, "ifNoneMatch"))),
             "get_diagnostics" => Result<CliCommands.CliRequest, string>.Success(
                 new CliCommands.CliRequest(
                     HttpMethod.Get,
-                    ReadInt(args, "limit") is int lim && lim > 0 ? "/api/diagnostics?limit=" + lim : "/api/diagnostics",
+                    CliCommands.BuildDiagnosticsPath(ReadString(args, "machine"), ReadInt(args, "limit")),
                     null)),
             "get_burn_plan" => Result<CliCommands.CliRequest, string>.Success(
                 new CliCommands.CliRequest(HttpMethod.Get, "/api/recommendations", null)),
@@ -214,23 +218,25 @@ internal sealed class McpStdioServer(
     [
         ToolDef(
             "get_status",
-            "Returns compact high-signal fleet status (active lanes, peers, alerts, burnNow, stale accounts, nextCiPick, 7d attribution).",
+            "Returns compact high-signal fleet status (active lanes, peers, alerts, burnNow, stale accounts, nextCiPick, 7d attribution). Pass machine to query a remote peer on demand.",
             new JsonObject
             {
                 ["type"] = "object",
                 ["properties"] = new JsonObject
                 {
+                    ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Optional machine id (local or peer id) to query on demand." },
                     ["ifNoneMatch"] = new JsonObject { ["type"] = "string", ["description"] = "Optional ETag for 304 Not Modified conditional check." },
                 },
             }),
         ToolDef(
             "get_diagnostics",
-            "Returns recent warning/error/409 refusal ring-buffer entries, rolling JSONL log retention stats, and health status.",
+            "Returns recent warning/error/409 refusal ring-buffer entries, rolling JSONL log retention stats, and health status. Pass machine to query a remote peer on demand.",
             new JsonObject
             {
                 ["type"] = "object",
                 ["properties"] = new JsonObject
                 {
+                    ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Optional machine id (local or peer id) to query on demand." },
                     ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum diagnostic entries to return." },
                 },
             }),

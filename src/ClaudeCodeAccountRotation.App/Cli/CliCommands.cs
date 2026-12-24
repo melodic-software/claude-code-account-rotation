@@ -55,7 +55,7 @@ internal static class CliCommands
     internal static Result<CliRequest, string> BuildRequest(string command, IReadOnlyList<string> args) =>
         command switch
         {
-            "status" => Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, "/api/status", null)),
+            "status" => BuildStatusRequest(args),
             "plan" => Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, "/api/recommendations", null)),
             "diagnostics" => BuildDiagnosticsRequest(args),
             "refresh" => BuildRefreshRequest(args),
@@ -106,9 +106,48 @@ internal static class CliCommands
         }
     }
 
+    private static Result<CliRequest, string> BuildStatusRequest(IReadOnlyList<string> args)
+    {
+        string? machine = null;
+        int index = 0;
+        while (index < args.Count)
+        {
+            if (args[index] == "--machine" && index + 1 < args.Count)
+            {
+                machine = args[++index];
+            }
+
+            index++;
+        }
+
+        return Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, BuildStatusPath(machine), null));
+    }
+
+    internal static string BuildStatusPath(string? machine) =>
+        string.IsNullOrWhiteSpace(machine)
+            ? "/api/status"
+            : "/api/status?machine=" + Uri.EscapeDataString(machine.Trim());
+
+    internal static string BuildDiagnosticsPath(string? machine, int? limit)
+    {
+        List<string> parts = [];
+        if (limit is int lim && lim > 0)
+        {
+            parts.Add("limit=" + lim.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        if (!string.IsNullOrWhiteSpace(machine))
+        {
+            parts.Add("machine=" + Uri.EscapeDataString(machine.Trim()));
+        }
+
+        return parts.Count == 0 ? "/api/diagnostics" : "/api/diagnostics?" + string.Join('&', parts);
+    }
+
     private static Result<CliRequest, string> BuildDiagnosticsRequest(IReadOnlyList<string> args)
     {
         string? limit = null;
+        string? machine = null;
         int index = 0;
         while (index < args.Count)
         {
@@ -116,13 +155,26 @@ internal static class CliCommands
             {
                 limit = args[++index];
             }
+            else if (args[index] == "--machine" && index + 1 < args.Count)
+            {
+                machine = args[++index];
+            }
 
             index++;
         }
 
-        string path = string.IsNullOrWhiteSpace(limit)
-            ? "/api/diagnostics"
-            : "/api/diagnostics?limit=" + Uri.EscapeDataString(limit);
+        List<string> parts = [];
+        if (!string.IsNullOrWhiteSpace(limit))
+        {
+            parts.Add("limit=" + Uri.EscapeDataString(limit));
+        }
+
+        if (!string.IsNullOrWhiteSpace(machine))
+        {
+            parts.Add("machine=" + Uri.EscapeDataString(machine.Trim()));
+        }
+
+        string path = parts.Count == 0 ? "/api/diagnostics" : "/api/diagnostics?" + string.Join('&', parts);
         return Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, path, null));
     }
 
