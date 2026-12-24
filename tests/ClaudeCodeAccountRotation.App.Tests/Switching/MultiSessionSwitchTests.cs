@@ -175,6 +175,17 @@ public sealed class MultiSessionSwitchTests
 
         refused.IsFailure.ShouldBeTrue();
         refused.Error.ShouldBe(SwitchRefusal.ForeignFamily);
+
+        Result<WslSwitchOutcome, SwitchRefusal> resolved = await wslSwitch.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Bob), quarantineForeignFamily: true, Token);
+
+        resolved.IsSuccess.ShouldBeTrue(resolved.IsFailure ? resolved.Error.ToString() : string.Empty);
+        resolved.Value.ParkedAs.ShouldBeNull();
+        resolved.Value.QuarantinedAt.ShouldNotBeNull();
+        (await CredentialFiles.FingerprintAsync(Path.GetDirectoryName(resolved.Value.QuarantinedAt)!, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-alice-wsl-foreign").Fingerprint);
+        (await SupersededFamilyFile.ReadAsync(s2Folder, Token)).ShouldBeNull();
+        (await CredentialFiles.FingerprintAsync(s2Folder, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-alice-s2-parked").Fingerprint);
         File.Exists(Path.Combine(harness.FolderFor(Alice), CredentialFiles.FileName)).ShouldBeFalse();
         (await HolderRecordFile.ReadAsync(harness.FolderFor(Alice), Token))!.Side.ShouldBe(SideName.Windows);
     }

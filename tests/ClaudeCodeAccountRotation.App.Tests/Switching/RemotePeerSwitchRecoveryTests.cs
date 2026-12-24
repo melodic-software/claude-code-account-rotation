@@ -210,7 +210,7 @@ public sealed class RemotePeerSwitchRecoveryTests
                 await desktop.Coordinator.SwitchToAsync(new TargetId(_laptopMachine, SideName.Wsl), new AccountEmail(Incoming), Token);
 
             outcome.IsSuccess.ShouldBeTrue(outcome.IsFailure ? outcome.Error.ToString() : null);
-            outcome.Value.ParkedAs?.Value.ShouldBe(ActualOutgoing);
+            outcome.Value.ParkedAs.ShouldBe(new AccountEmail(ActualOutgoing));
 
             string actualFolder = desktop.Profiles.FolderPathFor(new AccountEmail(ActualOutgoing));
             OAuthAccountBlock? parkedProfile = await desktop.Profiles.ReadAccountAsync(actualFolder, Token);

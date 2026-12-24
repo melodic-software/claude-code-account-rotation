@@ -269,7 +269,6 @@ start_follower() {
     "cd '$wsl_root' && echo \$\$ > follower.pid; exec env CCAR_FAIL_AFTER_STEP='$fail_after' '$follower_exe' --config '$win_root_wsl/follower-config.json'" \
     >"$log" 2>&1 &
   follower_wrapper_pid=$!
-  cp -f "$log" "$log_dir/follower-latest.log" 2>/dev/null || true
   wait_for_follower_dashboard || {
     fail "the follower did not come up; see $log"
     return 1
@@ -294,21 +293,18 @@ start_leader() {
   }
 }
 
-wsl_side_post() {
-  local code
-  code="$(curl_with_token "$(leader_token)" -sS -o /dev/null -w '%{http_code}' --max-time 180 -X POST -H "$header" \
-    "$leader_url/api/sides/wsl/$1" 2>/dev/null || echo "000")"
+leader_post() {
+  local path="$1" max_seconds="$2" code
+  code="$(curl_with_token "$(leader_token)" -sS -o /dev/null -w '%{http_code}' --max-time "$max_seconds" -X POST -H "$header" \
+    "$leader_url/api/$path" 2>/dev/null || echo "000")"
   printf '%s' "${code: -3}"
 }
 
-wsl_switch() { wsl_side_post "accounts/$1/switch"; }
+wsl_switch() { leader_post "sides/wsl/accounts/$1/switch" 180; }
 
-windows_switch() {
-  curl_with_token "$(leader_token)" -sS -o /dev/null -w '%{http_code}' --max-time 120 -X POST -H "$header" \
-    "$leader_url/api/accounts/$1/switch" 2>/dev/null || echo "000"
-}
+windows_switch() { leader_post "accounts/$1/switch" 120; }
 
-wsl_release() { wsl_side_post "release"; }
+wsl_release() { leader_post "sides/wsl/release" 180; }
 
 side_online() {
   curl_with_token "$(leader_token)" -fsS --max-time 5 "$leader_url/api/sides/wsl" 2>/dev/null |
@@ -405,6 +401,20 @@ check_release_row() {
       "$(present_or_absent "$store_here/$held/holder.json")"
   else
     fail "$label left the follower holding '$after', which is neither side of the release"
+  fi
+}
+
+leader_release_row() {
+  local held="$1"
+  stop_leader
+  start_leader "Imported:before-journal" || exit 1
+  say "  Imported:before-journal: the release answered $(wsl_release) with the leader killed mid-hand-off"
+  stop_leader
+  start_leader || exit 1
+  if settle 90; then
+    check_release_row "Imported:before-journal" "$held"
+  else
+    fail "the leader's release row did not settle"
   fi
 }
 
@@ -546,18 +556,14 @@ else
 
   say "the leader's release crash row"
   held="$(follower_live_account)"
-  if [[ "$held" == "none" ]]; then
-    held="$(next_parked none)" && wsl_switch "$held" >/dev/null && { settle 90 || fail "the switch before the leader release row did not settle"; }
-  fi
-  stop_leader
-  start_leader "Imported:before-journal" || exit 1
-  say "  Imported:before-journal: the release answered $(wsl_release) with the leader killed mid-hand-off"
-  stop_leader
-  start_leader || exit 1
-  if settle 90; then
-    check_release_row "Imported:before-journal" "$held"
+  if [[ "$held" != "none" ]]; then
+    leader_release_row "$held"
+  elif held="$(next_parked none)"; then
+    wsl_switch "$held" >/dev/null
+    settle 90 || fail "the switch before the leader release row did not settle"
+    leader_release_row "$held"
   else
-    fail "the leader's release row did not settle"
+    fail "no parked account left for the leader release row"
   fi
 fi
 

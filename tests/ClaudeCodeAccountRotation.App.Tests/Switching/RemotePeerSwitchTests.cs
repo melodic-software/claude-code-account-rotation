@@ -48,7 +48,7 @@ public sealed class RemotePeerSwitchTests
 
         outcome.IsSuccess.ShouldBeTrue(outcome.IsFailure ? outcome.Error.ToString() : null);
         outcome.Value.Now.Value.ShouldBe(Incoming);
-        outcome.Value.ParkedAs?.Value.ShouldBe(Outgoing);
+        outcome.Value.ParkedAs.ShouldBe(new AccountEmail(Outgoing));
 
         CredentialPair? laptopLive = await StagedImportCredentialPairStore.ReadFreshAsync(
             Path.Combine(laptop.LiveDirectory, FileSystemCredentialPairStore.FileName), Token);
@@ -223,7 +223,7 @@ public sealed class RemotePeerSwitchTests
 
         outcome.IsSuccess.ShouldBeTrue(outcome.IsFailure ? outcome.Error.ToString() : null);
         outcome.Value.Now.Value.ShouldBe(Incoming);
-        outcome.Value.ParkedAs?.Value.ShouldBe(Outgoing);
+        outcome.Value.ParkedAs.ShouldBe(new AccountEmail(Outgoing));
 
         CredentialPair? wslLive = await StagedImportCredentialPairStore.ReadFreshAsync(
             Path.Combine(laptopWsl.Roots.LiveDirectory, FileSystemCredentialPairStore.FileName), Token);

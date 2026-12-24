@@ -716,7 +716,7 @@ public sealed partial class ApiKeyAutoRotationTests
             }
 
             JsonObject written = JsonNode.Parse(await File.ReadAllTextAsync(statePath, Token))!.AsObject();
-            written["costGate"]?.GetValue<string>().ShouldBe("METERED_API_KEYS_ENABLED");
+            written["costGate"]!.GetValue<string>().ShouldBe("METERED_API_KEYS_ENABLED");
             written.ContainsKey("disabledVariables").ShouldBeFalse();
 
             using (ApiKeyAutoRotationStateFile reloaded = new(options))

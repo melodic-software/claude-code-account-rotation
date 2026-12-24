@@ -41,7 +41,7 @@ public sealed class FollowerImportTests : IDisposable
 
         answer.IsSuccess.ShouldBeTrue(answer.IsFailure ? answer.Error : null);
         answer.Value.ExportedFingerprint.ShouldBe(fa);
-        answer.Value.Outgoing?.Value.ShouldBe(OutgoingEmail);
+        answer.Value.Outgoing.ShouldBe(new AccountEmail(OutgoingEmail));
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fa);
         (await FollowerRoots.FingerprintOfAsync(_roots.ExportPath(OutgoingEmail), Token)).ShouldBe(fa);
         (await FollowerRoots.FingerprintOfAsync(_roots.StagingPath, Token)).ShouldBe(fb);
@@ -58,7 +58,7 @@ public sealed class FollowerImportTests : IDisposable
         Result<ImportResult, string> result = await follower.CommitAsync(new AccountEmail(IncomingEmail), Token);
 
         result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error : null);
-        result.Value.Outgoing?.Value.ShouldBe(OutgoingEmail);
+        result.Value.Outgoing.ShouldBe(new AccountEmail(OutgoingEmail));
         result.Value.OutgoingFingerprint.ShouldBe(fa);
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fb);
         File.Exists(_roots.StagingPath).ShouldBeFalse();
@@ -116,7 +116,7 @@ public sealed class FollowerImportTests : IDisposable
         Result<ImportAnswer, string> answer = await follower.ImportAsync(_roots.Request("c@example.com", fc, IncomingEmail), Token);
 
         answer.IsSuccess.ShouldBeTrue(answer.IsFailure ? answer.Error : null);
-        answer.Value.Outgoing?.Value.ShouldBe(IncomingEmail);
+        answer.Value.Outgoing.ShouldBe(new AccountEmail(IncomingEmail));
         answer.Value.ExportedFingerprint.ShouldBe(fb);
     }
 
@@ -198,7 +198,7 @@ public sealed class FollowerImportTests : IDisposable
     }
 
     [Fact]
-    public async Task ACommitIsRefusedInEveryJournalStateButExported()
+    public async Task ACommitIsRefusedBeforeAnyImportAndAnsweredAlreadyImportedAfterOne()
     {
         (_, RefreshTokenFingerprint fb) = await SeedAsync();
         using FollowerImport follower = _roots.Follower();
@@ -213,6 +213,24 @@ public sealed class FollowerImportTests : IDisposable
         Result<ImportResult, string> afterTheImport = await follower.CommitAsync(new AccountEmail(IncomingEmail), Token);
         afterTheImport.IsSuccess.ShouldBeTrue();
         afterTheImport.Value.AlreadyImported.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(nameof(ImportStep.Planned))]
+    [InlineData(nameof(ImportStep.Staged))]
+    public async Task ACommitIsRefusedWhileTheJournalReadsAStepBeforeTheExport(string step)
+    {
+        (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedAsync();
+        using FollowerImport follower = _roots.Follower();
+        await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
+        ImportJournalEntry exported = (await _roots.Journal().ReadOpenAsync(Token))!;
+        await _roots.Journal().WriteAsync(exported with { StepReached = Enum.Parse<ImportStep>(step) }, Token);
+
+        Result<ImportResult, string> refused = await follower.CommitAsync(new AccountEmail(IncomingEmail), Token);
+
+        refused.IsFailure.ShouldBeTrue();
+        refused.Error.ShouldContain("the journal reads " + step);
+        (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fa);
     }
 
     [Fact]
@@ -427,7 +445,7 @@ public sealed class FollowerImportTests : IDisposable
 
         again.IsSuccess.ShouldBeTrue(again.IsFailure ? again.Error : null);
         again.Value.AlreadyImported.ShouldBeTrue();
-        again.Value.Result!.Outgoing?.Value.ShouldBe(OutgoingEmail);
+        again.Value.Result!.Outgoing.ShouldBe(new AccountEmail(OutgoingEmail));
         again.Value.Result.OutgoingFingerprint.ShouldBe(fa);
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fb);
         (await _roots.NonStagingFilesHoldingAsync(fa, Token)).Count.ShouldBe(1);
@@ -535,7 +553,7 @@ public sealed class FollowerImportTests : IDisposable
         Result<ImportResult, string> retried = await follower.CommitAsync(new AccountEmail(IncomingEmail), Token);
 
         retried.IsSuccess.ShouldBeTrue(retried.IsFailure ? retried.Error : null);
-        retried.Value.Outgoing?.Value.ShouldBe(OutgoingEmail);
+        retried.Value.Outgoing.ShouldBe(new AccountEmail(OutgoingEmail));
         retried.Value.OutgoingFingerprint.ShouldBe(fa);
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fb);
         (await FollowerRoots.FingerprintOfAsync(_roots.ExportPath(OutgoingEmail), Token)).ShouldBe(fa);
@@ -567,11 +585,11 @@ public sealed class FollowerImportTests : IDisposable
         Result<ImportResult, string> retried = await follower.CommitAsync(new AccountEmail(IncomingEmail), Token);
 
         retried.IsSuccess.ShouldBeTrue(retried.IsFailure ? retried.Error : null);
-        retried.Value.Outgoing?.Value.ShouldBe(OutgoingEmail);
+        retried.Value.Outgoing.ShouldBe(new AccountEmail(OutgoingEmail));
         retried.Value.OutgoingFingerprint.ShouldBe(fa);
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fb);
         (await FollowerRoots.FingerprintOfAsync(_roots.ExportPath(OutgoingEmail), Token)).ShouldBe(fa);
-        (await _roots.StateFile().ReadAccountBlockAsync(Token))!.Email?.Value.ShouldBe(IncomingEmail);
+        (await _roots.StateFile().ReadAccountBlockAsync(Token))!.Email.ShouldBe(new AccountEmail(IncomingEmail));
         (await _roots.Journal().ReadOpenAsync(Token)).ShouldBeNull();
         Directory.Exists(_roots.RefreshLockDirectory).ShouldBeFalse();
     }
@@ -623,9 +641,9 @@ public sealed class FollowerImportTests : IDisposable
         ImportStatus snapshot = await during!;
 
         held.LiveFingerprint.ShouldBe(fa);
-        held.LiveAccount?.Email?.Value.ShouldBe(OutgoingEmail);
+        held.LiveAccount!.Email.ShouldBe(new AccountEmail(OutgoingEmail));
         snapshot.LiveFingerprint.ShouldBe(fb);
-        snapshot.LiveAccount?.Email?.Value.ShouldBe(IncomingEmail);
+        snapshot.LiveAccount!.Email.ShouldBe(new AccountEmail(IncomingEmail));
     }
 
     [Fact]

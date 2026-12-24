@@ -113,6 +113,8 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
     public async Task AFreshAnswerComesBackInTheEndpointsShapeFromACleanChild()
     {
         DateTimeOffset asOf = TimeProvider.System.GetUtcNow();
+        string? trafficFlag = Environment.GetEnvironmentVariable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC");
+        string? oauthToken = Environment.GetEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN");
         Environment.SetEnvironmentVariable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
         Environment.SetEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN", "not-the-live-login");
         try
@@ -127,8 +129,8 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
         }
         finally
         {
-            Environment.SetEnvironmentVariable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", null);
-            Environment.SetEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN", null);
+            Environment.SetEnvironmentVariable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", trafficFlag);
+            Environment.SetEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN", oauthToken);
         }
 
         JsonObject record = Record();

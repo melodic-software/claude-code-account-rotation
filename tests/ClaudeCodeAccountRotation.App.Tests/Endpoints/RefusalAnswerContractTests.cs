@@ -197,7 +197,7 @@ public sealed class RefusalAnswerContractTests
         JsonObject body = await BodyAsync(response);
         body["email"]!.GetValue<string>().ShouldBe(Account);
         body["signInUrl"]!.GetValue<string>().ShouldStartWith("https://");
-        body["sessionFamily"]?.GetValue<string>().ShouldBe(family);
+        (body["sessionFamily"]?.GetValue<string>()).ShouldBe(family);
         body["browserError"]!.GetValue<string>()
             .ShouldBe("no browser is mapped to this account; open the sign-in URL yourself, or map one with Edit.");
     }

@@ -89,7 +89,7 @@ public sealed class ImportReconcilerTests : IDisposable
 
         done.Imported.ShouldBeFalse();
         (await File.ReadAllTextAsync(_roots.LivePath, Token)).ShouldBe(live);
-        (await _roots.StateFile().ReadAccountBlockAsync(Token))?.Email?.Value.ShouldBe(OutgoingEmail);
+        (await _roots.StateFile().ReadAccountBlockAsync(Token))!.Email.ShouldBe(new AccountEmail(OutgoingEmail));
         (await _roots.Journal().ReadOpenAsync(Token)).ShouldBeNull();
         File.Exists(_roots.ExportPath(OutgoingEmail)).ShouldBeFalse();
     }
@@ -157,7 +157,7 @@ public sealed class ImportReconcilerTests : IDisposable
         ImportReconciliation done = await _roots.Reconciler().ReconcileAsync(Token);
 
         done.Imported.ShouldBeTrue();
-        done.Outgoing?.Value.ShouldBe(OutgoingEmail);
+        done.Outgoing.ShouldBe(new AccountEmail(OutgoingEmail));
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fb);
         File.Exists(_roots.ClaimedPath(IncomingEmail)).ShouldBeFalse();
         (await FollowerRoots.FingerprintOfAsync(_roots.ExportPath(OutgoingEmail), Token)).ShouldBe(fa);
@@ -205,10 +205,10 @@ public sealed class ImportReconcilerTests : IDisposable
         ImportReconciliation done = await _roots.Reconciler().ReconcileAsync(Token);
 
         done.Imported.ShouldBeTrue();
-        done.Outgoing?.Value.ShouldBe(OutgoingEmail);
+        done.Outgoing.ShouldBe(new AccountEmail(OutgoingEmail));
         LastImportEntry? last = await _roots.Journal().ReadLastImportAsync(Token);
         last.ShouldNotBeNull();
-        last.Outgoing?.Value.ShouldBe(OutgoingEmail);
+        last.Outgoing.ShouldBe(new AccountEmail(OutgoingEmail));
         last.OutgoingFingerprint.ShouldBe(fa);
         (await _roots.Journal().ReadOpenAsync(Token)).ShouldBeNull();
     }

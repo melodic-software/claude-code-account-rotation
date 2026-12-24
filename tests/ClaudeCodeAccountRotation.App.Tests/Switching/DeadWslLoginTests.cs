@@ -68,7 +68,7 @@ public sealed class DeadWslLoginTests : IDisposable
 
         status.LiveLoginDead.ShouldBeTrue();
         status.LiveFingerprint.ShouldBeNull();
-        status.LiveAccount?.Email?.Value.ShouldBe(Dead);
+        status.LiveAccount!.Email.ShouldBe(new AccountEmail(Dead));
     }
 
     [Theory]
@@ -87,7 +87,7 @@ public sealed class DeadWslLoginTests : IDisposable
 
         committed.IsSuccess.ShouldBeTrue(committed.IsFailure ? committed.Error : null);
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(incoming);
-        (await _roots.StateFile().ReadAccountBlockAsync(Token))?.Email?.Value.ShouldBe(Target);
+        (await _roots.StateFile().ReadAccountBlockAsync(Token))!.Email.ShouldBe(new AccountEmail(Target));
     }
 
     [Theory]

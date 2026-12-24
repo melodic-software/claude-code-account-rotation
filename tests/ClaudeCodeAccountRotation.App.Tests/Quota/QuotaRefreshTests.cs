@@ -527,13 +527,13 @@ public sealed class QuotaRefreshTests
     [Fact]
     public async Task ThePassWaitsForAGateHeldBrieflyAndReadsTheLiveAccount()
     {
-        using RefreshHarness harness = new();
+        using RefreshHarness harness = new(gateWait: TimeSpan.FromSeconds(30));
         await harness.WriteLiveIdentityAsync("live@example.com", Token);
         await harness.WriteLivePairAsync("refresh-live", harness.Valid, Token);
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
         IDisposable held = await harness.Gate.AcquireAsync(TimeSpan.Zero, Token);
-
         Task pass = harness.Engine.RunAsync(RefreshRequest.All, Token);
+        (await Task.WhenAny(pass, Task.Delay(100, Token))).ShouldNotBe(pass);
         held.Dispose();
         await pass;
 
