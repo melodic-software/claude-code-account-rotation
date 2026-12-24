@@ -4,13 +4,9 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>ClaudeCodeAccountRotation.App</RootNamespace>
     <AssemblyName>claude-code-account-rotation</AssemblyName>
-    <!-- Declared, not passed to publish: a runtime identifier change rewrites packages.lock.json.
-         https://github.com/NuGet/Home/wiki/Enable-repeatable-package-restore-using-lock-file -->
     <RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
-    <!-- The LibraryImport source generator requires AllowUnsafeBlocks (SYSLIB1062).
-         https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation -->
+    <!-- LibraryImport: https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- IDE0005 on build: https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/style-rules/ide0005 -->
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PublishDocumentationFile>false</PublishDocumentationFile>
     <WarningsAsErrors>$(WarningsAsErrors);IDE0005</WarningsAsErrors>
