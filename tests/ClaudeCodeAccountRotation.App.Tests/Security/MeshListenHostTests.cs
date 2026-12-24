@@ -60,14 +60,7 @@ public sealed class MeshListenHostTests
         await using WebApplication kestrelApp = kestrelBuilder.Build();
         Should.NotThrow(() => kestrelApp.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value);
 
-        string tempRoot = Path.GetTempPath();
-        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(
-            Path.Combine(tempRoot, "home"),
-            Path.Combine(tempRoot, "appdata"),
-            Path.Combine(tempRoot, "live")) with
-        {
-            Machine = new MachineConfiguration(_serverMachine, "Desktop", MachineRole.Primary, "[fd7a:115c:a1e0::1]:48212"),
-        };
+        ClaudeCodeAccountRotationConfiguration config = ServerConfiguration("[fd7a:115c:a1e0::1]:48212");
         IReadOnlyList<string> allowedHosts = MeshListenEndpoint.BuildAllowedHosts(config);
         allowedHosts.ShouldContain("localhost");
         allowedHosts.ShouldContain("127.0.0.1");
@@ -103,17 +96,14 @@ public sealed class MeshListenHostTests
         using var callerKeys = PeerKeyMaterial.Generate();
         await using AppFactory server = CreateMeshServer(serverKeys, callerKeys, "100.64.0.10:48212");
         using HttpClient client = server.CreateAnonymousClient();
-        EcdsaEcdhPeerCrypto callerCrypto = new(callerKeys, new Dictionary<MachineId, PeerPublicKeyBundle>
-        {
-            [_serverMachine] = serverKeys.PublicBundle,
-        });
+        EcdsaEcdhPeerCrypto callerCrypto = PeerRequestAuthTests.CallerCrypto(callerKeys, serverKeys);
 
-        using HttpRequestMessage meshPeer = BuildSignedGet(
+        using HttpRequestMessage meshPeer = PeerRequestAuthTests.BuildSignedGet(
             "/api/peer/dashboard",
-            "100.64.0.10:48212",
             callerCrypto,
             server.Clock.GetUtcNow().ToUnixTimeSeconds(),
             "mesh-host-ok");
+        meshPeer.Headers.Host = "100.64.0.10:48212";
         using HttpResponseMessage meshPeerResponse = await client.SendAsync(meshPeer, Token);
         meshPeerResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
 
@@ -127,12 +117,12 @@ public sealed class MeshListenHostTests
         using HttpResponseMessage meshDashboardResponse = await client.SendAsync(meshDashboard, Token);
         meshDashboardResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
-        using HttpRequestMessage evilPeer = BuildSignedGet(
+        using HttpRequestMessage evilPeer = PeerRequestAuthTests.BuildSignedGet(
             "/api/peer/dashboard",
-            "evil.invalid:48212",
             callerCrypto,
             server.Clock.GetUtcNow().ToUnixTimeSeconds(),
             "evil-host-denied");
+        evilPeer.Headers.Host = "evil.invalid:48212";
         using HttpResponseMessage evilPeerResponse = await client.SendAsync(evilPeer, Token);
         evilPeerResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
@@ -150,14 +140,7 @@ public sealed class MeshListenHostTests
             return Task.CompletedTask;
         });
 
-        string tempRoot = Path.GetTempPath();
-        ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(
-            Path.Combine(tempRoot, "home"),
-            Path.Combine(tempRoot, "appdata"),
-            Path.Combine(tempRoot, "live")) with
-        {
-            Machine = new MachineConfiguration(_serverMachine, "Desktop", MachineRole.Primary, "100.64.0.10:48212"),
-        };
+        ClaudeCodeAccountRotationConfiguration config = ServerConfiguration("100.64.0.10:48212");
 
         DefaultHttpContext dashboardOnMesh = new();
         dashboardOnMesh.Connection.LocalIpAddress = IPAddress.Parse("100.64.0.10");
@@ -231,41 +214,12 @@ public sealed class MeshListenHostTests
                 .Single(static address => address.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
             Uri baseUri = new(boundHttps.TrimEnd('/') + "/");
 
-            TargetId target = new(_serverMachine, SideName.Windows);
-            using SocketsHttpHandler matchingHandler = DirectMeshHttpsTransport.CreatePrimaryHandler(
-                Convert.FromBase64String(serverKeys.PublicBundle.SigningSpkiBase64));
-            using HttpClient matchingClient = new(matchingHandler);
-            RemotePeerConfiguration matchingPeer = new(
-                _serverMachine,
-                "Desktop",
-                new RemotePeerEndpoint(PeerTransportKind.DirectMesh, baseUri, serverKeys.PublicBundle.ToPinnedString()),
-                new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows], RemotePeerPolicy.DefaultCommitBudget));
-            RemotePeerRegistry matchingRegistry = new([matchingPeer]);
-            EcdsaEcdhPeerCrypto matchingCrypto = new(callerKeys, matchingRegistry.PinnedBundles());
-            DirectMeshHttpsTransport matchingTransport = new(matchingCrypto, matchingClient, matchingRegistry, TimeProvider.System);
-
-            Result<PeerTransportResponse, string> ok = await matchingTransport.SendAsync(
-                new PeerTransportRequest(target, "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, now),
-                Token);
+            Result<PeerTransportResponse, string> ok = await SendPinnedAsync(callerKeys, serverKeys, baseUri);
             ok.IsSuccess.ShouldBeTrue(ok.IsFailure ? ok.Error : null);
             ok.Value.StatusCode.ShouldBe(200);
             capturedProtocolVersion.ShouldBe(ProtocolVersion.Current.Value.ToString(CultureInfo.InvariantCulture));
 
-            using SocketsHttpHandler mismatchedHandler = DirectMeshHttpsTransport.CreatePrimaryHandler(
-                Convert.FromBase64String(wrongKeys.PublicBundle.SigningSpkiBase64));
-            using HttpClient mismatchedClient = new(mismatchedHandler);
-            RemotePeerConfiguration mismatchedPeer = new(
-                _serverMachine,
-                "Desktop",
-                new RemotePeerEndpoint(PeerTransportKind.DirectMesh, baseUri, wrongKeys.PublicBundle.ToPinnedString()),
-                new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows], RemotePeerPolicy.DefaultCommitBudget));
-            RemotePeerRegistry mismatchedRegistry = new([mismatchedPeer]);
-            EcdsaEcdhPeerCrypto mismatchedCrypto = new(callerKeys, mismatchedRegistry.PinnedBundles());
-            DirectMeshHttpsTransport mismatchedTransport = new(mismatchedCrypto, mismatchedClient, mismatchedRegistry, TimeProvider.System);
-
-            Result<PeerTransportResponse, string> rejected = await mismatchedTransport.SendAsync(
-                new PeerTransportRequest(target, "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, now),
-                Token);
+            Result<PeerTransportResponse, string> rejected = await SendPinnedAsync(callerKeys, wrongKeys, baseUri);
             rejected.IsFailure.ShouldBeTrue();
         }
         finally
@@ -274,31 +228,58 @@ public sealed class MeshListenHostTests
         }
     }
 
+    internal static ClaudeCodeAccountRotationConfiguration ServerConfiguration(string? meshListenAddress = null)
+    {
+        string tempRoot = Path.GetTempPath();
+        return ConfigurationDefaults.ForUser(
+            Path.Combine(tempRoot, "home"),
+            Path.Combine(tempRoot, "appdata"),
+            Path.Combine(tempRoot, "live")) with
+        {
+            Machine = new MachineConfiguration(_serverMachine, "Desktop", MachineRole.Primary, meshListenAddress),
+        };
+    }
+
+    private static async Task<Result<PeerTransportResponse, string>> SendPinnedAsync(
+        PeerKeyMaterial callerKeys,
+        PeerKeyMaterial pinnedKeys,
+        Uri baseUri)
+    {
+        using SocketsHttpHandler handler = DirectMeshHttpsTransport.CreatePrimaryHandler(
+            Convert.FromBase64String(pinnedKeys.PublicBundle.SigningSpkiBase64));
+        using HttpClient client = new(handler) { BaseAddress = baseUri };
+        DirectMeshHttpsTransport transport = PeerRequestAuthTests.CreateTransport(callerKeys, pinnedKeys, client, TimeProvider.System);
+        return await transport.SendAsync(
+            new PeerTransportRequest(new TargetId(_serverMachine, SideName.Windows), "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, TimeProvider.System.GetUtcNow()),
+            Token);
+    }
+
     private static AppFactory CreateMeshServer(
         PeerKeyMaterial serverKeys,
         PeerKeyMaterial callerKeys,
         string meshListenAddress)
     {
         AppFactory server = new();
-        JsonObject raw = JsonNode.Parse(File.ReadAllText(server.ConfigPath))!.AsObject();
-        raw["machine"] = new JsonObject
+        server.EditConfiguration(raw =>
         {
-            ["id"] = _serverMachine.Value,
-            ["label"] = "Desktop",
-            ["role"] = "primary",
-            ["meshListenAddress"] = meshListenAddress,
-        };
-        raw["remotePeers"] = new JsonArray(new JsonObject
-        {
-            ["machine"] = _callerMachine.Value,
-            ["label"] = "Laptop",
-            ["transport"] = "directMesh",
-            ["baseUrl"] = "https://laptop.local/",
-            ["pinnedPublicKey"] = callerKeys.PublicBundle.ToPinnedString(),
-            ["scope"] = "singleSlotLeased",
-            ["sides"] = new JsonArray(SideName.Windows.Value, SideName.Wsl.Value),
+            raw["machine"] = new JsonObject
+            {
+                ["id"] = _serverMachine.Value,
+                ["label"] = "Desktop",
+                ["role"] = "primary",
+                ["meshListenAddress"] = meshListenAddress,
+            };
+            raw["remotePeers"] = new JsonArray(new JsonObject
+            {
+                ["machine"] = _callerMachine.Value,
+                ["label"] = "Laptop",
+                ["transport"] = "directMesh",
+                ["baseUrl"] = "https://laptop.local/",
+                ["pinnedPublicKey"] = callerKeys.PublicBundle.ToPinnedString(),
+                ["scope"] = "singleSlotLeased",
+                ["sides"] = new JsonArray(SideName.Windows.Value, SideName.Wsl.Value),
+            });
         });
-        File.WriteAllText(server.ConfigPath, raw.ToJsonString());
 
         RemotePeerConfiguration peer = new(
             _callerMachine,
@@ -311,35 +292,5 @@ public sealed class MeshListenHostTests
             services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([peer])));
         };
         return server;
-    }
-
-    private static HttpRequestMessage BuildSignedGet(
-        string path,
-        string hostHeader,
-        EcdsaEcdhPeerCrypto crypto,
-        long timestampUnixSeconds,
-        string nonce)
-    {
-        string bodyHash = SignedRequestCanonicalizer.HashBodySha256Hex([]);
-        ReadOnlyMemory<byte> canonical = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
-        {
-            Method = "GET",
-            PathAndQuery = path,
-            BodySha256Hex = bodyHash,
-            TimestampUnixSeconds = timestampUnixSeconds,
-            Nonce = nonce,
-            TargetMachine = _serverMachine.Value,
-        }).Value;
-        PeerSignature signature = crypto.Sign(canonical).Value;
-
-        HttpRequestMessage request = new(HttpMethod.Get, new Uri(path, UriKind.Relative));
-        request.Headers.Host = hostHeader;
-        request.Headers.Add(PeerAuthHeaders.PeerKey, signature.KeyId);
-        request.Headers.Add(PeerAuthHeaders.Timestamp, timestampUnixSeconds.ToString(CultureInfo.InvariantCulture));
-        request.Headers.Add(PeerAuthHeaders.Nonce, nonce);
-        request.Headers.Add(PeerAuthHeaders.Target, _serverMachine.Value);
-        request.Headers.Add(PeerAuthHeaders.Signature, Convert.ToBase64String(signature.Signature.Span));
-        request.Headers.Add(PeerAuthHeaders.ProtocolVersionHeader, ProtocolVersion.Current.Value.ToString(CultureInfo.InvariantCulture));
-        return request;
     }
 }

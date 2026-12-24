@@ -98,11 +98,9 @@ public sealed class SideSupervisorTests
     {
         using var side = Side.Offline(installed: Leader);
         using SideSupervisor supervisor = side.Supervisor();
-        await supervisor.StartAsync(TestContext.Current.CancellationToken);
-        await EventuallyAsync(() => side.Host.Starts == 1);
+        await StartedAsync(supervisor, side);
 
-        side.Host.DistributionRunning = false;
-        side.Instance.DashboardError = "connection refused";
+        side.GoDown();
         side.Host.Exit(0);
         side.Host.Exit(1);
         side.Host.Exit(137);
@@ -118,11 +116,9 @@ public sealed class SideSupervisorTests
     {
         using var side = Side.Offline(installed: Leader);
         using SideSupervisor supervisor = side.Supervisor();
-        await supervisor.StartAsync(TestContext.Current.CancellationToken);
-        await EventuallyAsync(() => side.Host.Starts == 1);
+        await StartedAsync(supervisor, side);
 
-        side.Host.DistributionRunning = false;
-        side.Instance.DashboardError = "connection refused";
+        side.GoDown();
         side.Host.Exit(1);
         await Task.Delay(50, TestContext.Current.CancellationToken);
         side.Host.DistributionRunning = true;
@@ -136,11 +132,9 @@ public sealed class SideSupervisorTests
     {
         using var side = Side.Offline(installed: Leader);
         using SideSupervisor supervisor = side.Supervisor();
-        await supervisor.StartAsync(TestContext.Current.CancellationToken);
-        await EventuallyAsync(() => side.Host.Starts == 1);
+        await StartedAsync(supervisor, side);
 
-        side.Host.DistributionRunning = false;
-        side.Instance.DashboardError = "connection refused";
+        side.GoDown();
         side.Host.Exit(1);
 
         await EventuallyAsync(() => side.Host.DistributionChecks >= 3);
@@ -152,11 +146,9 @@ public sealed class SideSupervisorTests
     {
         using var side = Side.Offline(installed: Leader);
         using SideSupervisor supervisor = side.Supervisor();
-        await supervisor.StartAsync(TestContext.Current.CancellationToken);
-        await EventuallyAsync(() => side.Host.Starts == 1);
+        await StartedAsync(supervisor, side);
 
-        side.Host.DistributionRunning = false;
-        side.Instance.DashboardError = "connection refused";
+        side.GoDown();
         side.Host.Exit(0);
         side.Host.Exit(1);
         side.Host.Exit(137);
@@ -175,10 +167,8 @@ public sealed class SideSupervisorTests
     {
         using var side = Side.Offline(installed: Leader);
         using SideSupervisor supervisor = side.Supervisor();
-        await supervisor.StartAsync(TestContext.Current.CancellationToken);
-        await EventuallyAsync(() => side.Host.Starts == 1);
-        side.Host.DistributionRunning = false;
-        side.Instance.DashboardError = "connection refused";
+        await StartedAsync(supervisor, side);
+        side.GoDown();
         side.Host.ExitOnNextStart = 1;
 
         Result<string, string> outcome = await supervisor.BringUpAsync(SideName.Wsl, TestContext.Current.CancellationToken);
@@ -194,10 +184,8 @@ public sealed class SideSupervisorTests
     {
         using var side = Side.Offline(installed: Leader);
         using SideSupervisor supervisor = side.Supervisor();
-        await supervisor.StartAsync(TestContext.Current.CancellationToken);
-        await EventuallyAsync(() => side.Host.Starts == 1);
-        side.Host.DistributionRunning = false;
-        side.Instance.DashboardError = "connection refused";
+        await StartedAsync(supervisor, side);
+        side.GoDown();
         side.Host.Exit(1);
         await EventuallyAsync(() => side.Host.DistributionChecks >= 1);
 
@@ -215,10 +203,8 @@ public sealed class SideSupervisorTests
     {
         using var side = Side.Offline(installed: Leader);
         using SideSupervisor supervisor = side.Supervisor();
-        await supervisor.StartAsync(TestContext.Current.CancellationToken);
-        await EventuallyAsync(() => side.Host.Starts == 1);
-        side.Host.DistributionRunning = false;
-        side.Instance.DashboardError = "connection refused";
+        await StartedAsync(supervisor, side);
+        side.GoDown();
         side.Host.Exit(1);
         await EventuallyAsync(() => side.Host.DistributionChecks >= 1);
 
@@ -276,6 +262,12 @@ public sealed class SideSupervisorTests
         side.Host.DistributionChecks.ShouldBe(0);
     }
 
+    private static async Task StartedAsync(SideSupervisor supervisor, Side side)
+    {
+        await supervisor.StartAsync(TestContext.Current.CancellationToken);
+        await EventuallyAsync(() => side.Host.Starts == 1);
+    }
+
     private static async Task EventuallyAsync(Func<bool> condition)
     {
         DateTimeOffset deadline = TimeProvider.System.GetUtcNow().AddSeconds(5);
@@ -324,6 +316,12 @@ public sealed class SideSupervisorTests
             TimeSpan.FromMilliseconds(100),
             Logger,
             CancellationToken.None);
+
+        public void GoDown()
+        {
+            Host.DistributionRunning = false;
+            Instance.DashboardError = "connection refused";
+        }
 
         public void Dispose() => _registry.Dispose();
     }

@@ -13,32 +13,32 @@ public sealed class SharedStoreRefreshTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private static async Task HeldByWslAsync(RefreshHarness harness, string email, CancellationToken cancellationToken)
+    private static async Task HeldByWslAsync(RefreshHarness harness, string email)
     {
-        string folder = Path.Combine(harness.ProfilesRoot, email);
+        string folder = harness.FolderFor(email);
         Directory.CreateDirectory(folder);
-        await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AppFactory.AccountJson(email).ToJsonString(), cancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(folder, "profile.json"), AppFactory.AccountJson(email).ToJsonString(), Token);
         await HolderRecordFile.WriteAsync(
             folder,
             new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-" + email).Fingerprint, DateTimeOffset.UnixEpoch),
-            cancellationToken);
+            Token);
     }
 
-    private static async Task InTransitAsync(RefreshHarness harness, string email, CancellationToken cancellationToken)
+    private static async Task InTransitAsync(RefreshHarness harness, string email)
     {
         string mailbox = FileSystemCredentialPairStore.MailboxPath(harness.ProfilesRoot, SideName.Wsl);
         Directory.CreateDirectory(mailbox);
         await File.WriteAllTextAsync(
             Path.Combine(mailbox, FileSystemCredentialPairStore.ClaimedFileName(email)),
             string.Empty,
-            cancellationToken);
+            Token);
     }
 
     [Fact]
     public async Task AHeldSlotIsRecordedAsHeldElsewhereAndCostsNoRequest()
     {
         using RefreshHarness harness = new(sharedStore: true);
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -52,7 +52,7 @@ public sealed class SharedStoreRefreshTests
     {
         using RefreshHarness harness = new(sharedStore: true);
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
-        await InTransitAsync(harness, "a@example.com", Token);
+        await InTransitAsync(harness, "a@example.com");
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -65,7 +65,7 @@ public sealed class SharedStoreRefreshTests
     public async Task APausedAccountTheOtherSideHoldsSendsNothing()
     {
         using RefreshHarness harness = new(sharedStore: true);
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
         await harness.PauseAsync("a@example.com", Token);
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
@@ -78,7 +78,7 @@ public sealed class SharedStoreRefreshTests
     public async Task WithTheStoreNotSharedTheSameRecordIsIgnoredAndTheSlotReportsItNeedsALogin()
     {
         using RefreshHarness harness = new();
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -89,7 +89,7 @@ public sealed class SharedStoreRefreshTests
     public async Task AParkedSlotBesideAHeldOneIsStillRead()
     {
         using RefreshHarness harness = new(sharedStore: true);
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
         await harness.ParkAsync("b@example.com", "refresh-b", harness.Valid, Token);
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
 
@@ -111,7 +111,7 @@ public sealed class SharedStoreRefreshTests
         FakePeerRotationInstance side = Side();
         side.UsageAnswers.Enqueue(Answer(PeerUsageOutcome.Read, """{"limits":[{"kind":"session","percent":43,"is_active":true}]}"""));
         using RefreshHarness harness = new(sharedStore: true, side);
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
 
         await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email("a@example.com")), Token);
 
@@ -129,7 +129,7 @@ public sealed class SharedStoreRefreshTests
     {
         FakePeerRotationInstance side = Side();
         using RefreshHarness harness = new(sharedStore: true, side);
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -145,7 +145,7 @@ public sealed class SharedStoreRefreshTests
         FakePeerRotationInstance side = Side();
         side.UsageAnswers.Enqueue(Answer(PeerUsageOutcome.SessionWillRefresh));
         using RefreshHarness harness = new(sharedStore: true, side);
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -160,7 +160,7 @@ public sealed class SharedStoreRefreshTests
         FakePeerRotationInstance side = Side();
         side.UsageAnswers.Enqueue(Answer(PeerUsageOutcome.RateLimited, retryAfter: TimeSpan.FromSeconds(120)));
         using RefreshHarness harness = new(sharedStore: true, side);
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
         await harness.ParkAsync("b@example.com", "refresh-b", harness.Valid, Token);
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
@@ -177,7 +177,7 @@ public sealed class SharedStoreRefreshTests
         FakePeerRotationInstance side = Side();
         side.UsageAnswers.Enqueue(Answer(PeerUsageOutcome.NotHeld));
         using RefreshHarness harness = new(sharedStore: true, side);
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
@@ -199,12 +199,12 @@ public sealed class SharedStoreRefreshTests
     {
         FakePeerRotationInstance side = CliLoggedInAsB(NotA);
         using RefreshHarness harness = new(sharedStore: true, side);
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
         string b = await harness.ParkAsync("b@example.com", "refresh-b", harness.Valid, Token);
 
         await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email("a@example.com")), Token);
 
-        File.Exists(HolderRecordFile.PathIn(Path.Combine(harness.ProfilesRoot, "a@example.com"))).ShouldBeFalse();
+        File.Exists(HolderRecordFile.PathIn(harness.FolderFor("a@example.com"))).ShouldBeFalse();
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.NeedsLogin);
         HolderRecord superseded = (await SupersededFamilyFile.ReadAsync(b, Token)).ShouldNotBeNull();
         superseded.Side.ShouldBe(SideName.Wsl);
@@ -221,12 +221,12 @@ public sealed class SharedStoreRefreshTests
     {
         FakePeerRotationInstance side = CliLoggedInAsB(detail);
         using RefreshHarness harness = new(sharedStore: true, side);
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
         string b = await harness.ParkAsync("b@example.com", "refresh-b", harness.Valid, Token);
 
         await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email("a@example.com")), Token);
 
-        File.Exists(HolderRecordFile.PathIn(Path.Combine(harness.ProfilesRoot, "a@example.com"))).ShouldBeTrue();
+        File.Exists(HolderRecordFile.PathIn(harness.FolderFor("a@example.com"))).ShouldBeTrue();
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.HeldElsewhere);
         File.Exists(Path.Combine(b, SupersededFamilyFile.FileName)).ShouldBeFalse();
     }
@@ -236,11 +236,11 @@ public sealed class SharedStoreRefreshTests
     {
         FakePeerRotationInstance side = CliLoggedInAsB(NotA, liveEmail: "a@example.com");
         using RefreshHarness harness = new(sharedStore: true, side);
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
 
         await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email("a@example.com")), Token);
 
-        File.Exists(HolderRecordFile.PathIn(Path.Combine(harness.ProfilesRoot, "a@example.com"))).ShouldBeTrue();
+        File.Exists(HolderRecordFile.PathIn(harness.FolderFor("a@example.com"))).ShouldBeTrue();
         harness.OutcomeFor("a@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.HeldElsewhere);
     }
 
@@ -249,13 +249,13 @@ public sealed class SharedStoreRefreshTests
     {
         FakePeerRotationInstance side = CliLoggedInAsB(NotA);
         using RefreshHarness harness = new(sharedStore: true, side);
-        await HeldByWslAsync(harness, "a@example.com", Token);
+        await HeldByWslAsync(harness, "a@example.com");
         string b = await harness.ParkAsync("b@example.com", "refresh-b", harness.Valid, Token);
         harness.State.RecordLoginDead(RefreshHarness.Email("b@example.com"), CredentialFiles.Pair("refresh-b").Fingerprint);
 
         await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email("a@example.com")), Token);
 
-        File.Exists(HolderRecordFile.PathIn(Path.Combine(harness.ProfilesRoot, "a@example.com"))).ShouldBeFalse();
+        File.Exists(HolderRecordFile.PathIn(harness.FolderFor("a@example.com"))).ShouldBeFalse();
         File.Exists(Path.Combine(b, SupersededFamilyFile.FileName)).ShouldBeFalse();
     }
 
@@ -265,7 +265,7 @@ public sealed class SharedStoreRefreshTests
         FakePeerRotationInstance side = Side();
         using RefreshHarness harness = new(sharedStore: true, side);
         await harness.ParkAsync("a@example.com", "refresh-a", harness.Expired, Token);
-        await InTransitAsync(harness, "a@example.com", Token);
+        await InTransitAsync(harness, "a@example.com");
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 

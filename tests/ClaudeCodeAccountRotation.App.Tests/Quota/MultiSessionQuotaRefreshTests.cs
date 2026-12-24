@@ -17,27 +17,42 @@ public sealed class MultiSessionQuotaRefreshTests
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    private static async Task LiveAsBobAsync(RefreshHarness harness)
+    {
+        await harness.WriteLiveIdentityAsync(Bob, Token);
+        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
+    }
+
+    private static async Task<string> HoldDefaultByWslAsync(RefreshHarness harness)
+    {
+        string folder = await harness.ParkAsync(Alice, "refresh-alice-default", harness.Valid, Token);
+        File.Delete(Path.Combine(folder, CredentialFiles.FileName));
+        await HolderRecordFile.WriteAsync(
+            folder,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-alice-default").Fingerprint, harness.Clock.GetUtcNow()),
+            Token);
+        return folder;
+    }
+
+    private static async Task<string> ParkFamilyAsync(RefreshHarness harness, string family, string refreshToken, DateTimeOffset accessTokenExpiresAt)
+    {
+        string folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), SessionFamilyId.Parse(family).Value);
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(
+            Path.Combine(folder, CredentialFiles.FileName),
+            CredentialFiles.Shape(refreshToken, accessTokenExpiresAt, harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
+            Token);
+        return folder;
+    }
+
     [Fact]
     public async Task RefreshPassReadsParkedSecondarySessionFamilyWhenPrimaryIsHeldElsewhere()
     {
         using RefreshHarness harness = new(sharedStore: true);
-        await harness.WriteLiveIdentityAsync(Bob, Token);
-        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
-        await harness.ParkAsync(Alice, "refresh-alice-default", harness.Valid, Token);
-        string aliceFolder = harness.FolderFor(Alice);
-        File.Delete(Path.Combine(aliceFolder, CredentialFiles.FileName));
-        await HolderRecordFile.WriteAsync(
-            aliceFolder,
-            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-alice-default").Fingerprint, harness.Clock.GetUtcNow()),
-            Token);
+        await LiveAsBobAsync(harness);
+        await HoldDefaultByWslAsync(harness);
 
-        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
-        string s2Folder = SessionFamilyStore.SlotPathFor(aliceFolder, s2);
-        Directory.CreateDirectory(s2Folder);
-        await File.WriteAllTextAsync(
-            Path.Combine(s2Folder, CredentialFiles.FileName),
-            CredentialFiles.Shape("refresh-alice-s2", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
-            Token);
+        await ParkFamilyAsync(harness, "s2", "refresh-alice-s2", harness.Valid);
 
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
 
@@ -52,23 +67,10 @@ public sealed class MultiSessionQuotaRefreshTests
     public async Task RetryPausedLoginRetriesPausedSecondarySessionFamilyWhenPrimaryIsHeldElsewhere()
     {
         using RefreshHarness harness = new(sharedStore: true);
-        await harness.WriteLiveIdentityAsync(Bob, Token);
-        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
-        await harness.ParkAsync(Alice, "refresh-alice-default", harness.Valid, Token);
-        string aliceFolder = harness.FolderFor(Alice);
-        File.Delete(Path.Combine(aliceFolder, CredentialFiles.FileName));
-        await HolderRecordFile.WriteAsync(
-            aliceFolder,
-            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-alice-default").Fingerprint, harness.Clock.GetUtcNow()),
-            Token);
+        await LiveAsBobAsync(harness);
+        await HoldDefaultByWslAsync(harness);
 
-        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
-        string s2Folder = SessionFamilyStore.SlotPathFor(aliceFolder, s2);
-        Directory.CreateDirectory(s2Folder);
-        await File.WriteAllTextAsync(
-            Path.Combine(s2Folder, CredentialFiles.FileName),
-            CredentialFiles.Shape("refresh-alice-s2-old", harness.Expired, harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
-            Token);
+        string s2Folder = await ParkFamilyAsync(harness, "s2", "refresh-alice-s2-old", harness.Expired);
 
         AccountEmail aliceEmail = RefreshHarness.Email(Alice);
         RefreshTokenFingerprint s2Fp = CredentialFiles.Pair("refresh-alice-s2-old").Fingerprint;
@@ -88,13 +90,7 @@ public sealed class MultiSessionQuotaRefreshTests
     public async Task RefreshPassResolvesWindowsHoldOnSecondarySessionFamilyWithoutTreatingItAsStale()
     {
         using RefreshHarness harness = new(sharedStore: true);
-        await harness.ParkAsync(Alice, "refresh-alice-default", harness.Valid, Token);
-        string aliceFolder = harness.FolderFor(Alice);
-        File.Delete(Path.Combine(aliceFolder, CredentialFiles.FileName));
-        await HolderRecordFile.WriteAsync(
-            aliceFolder,
-            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-alice-default").Fingerprint, harness.Clock.GetUtcNow()),
-            Token);
+        string aliceFolder = await HoldDefaultByWslAsync(harness);
 
         SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
         string s2Folder = SessionFamilyStore.SlotPathFor(aliceFolder, s2);
@@ -119,20 +115,13 @@ public sealed class MultiSessionQuotaRefreshTests
     public async Task RefreshPassSkipsTemporarilyDeadDefaultFamilyAndUsesHealthySecondary()
     {
         using RefreshHarness harness = new(sharedStore: true);
-        await harness.WriteLiveIdentityAsync(Bob, Token);
-        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
+        await LiveAsBobAsync(harness);
         await harness.ParkAsync(Alice, "refresh-alice-default-temp-dead", harness.Valid, Token);
         AccountEmail aliceEmail = RefreshHarness.Email(Alice);
         RefreshTokenFingerprint defaultFp = CredentialFiles.Pair("refresh-alice-default-temp-dead").Fingerprint;
         harness.State.RecordLoginDead(aliceEmail, defaultFp, harness.Clock.GetUtcNow().AddHours(6));
 
-        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
-        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), s2);
-        Directory.CreateDirectory(s2Folder);
-        await File.WriteAllTextAsync(
-            Path.Combine(s2Folder, CredentialFiles.FileName),
-            CredentialFiles.Shape("refresh-alice-s2-healthy", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
-            Token);
+        await ParkFamilyAsync(harness, "s2", "refresh-alice-s2-healthy", harness.Valid);
 
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
         await harness.Engine.RunAsync(RefreshRequest.One(aliceEmail), Token);
@@ -146,18 +135,11 @@ public sealed class MultiSessionQuotaRefreshTests
     public async Task RefreshPassSkipsMalformedDefaultFamilyAndUsesHealthySecondary()
     {
         using RefreshHarness harness = new(sharedStore: true);
-        await harness.WriteLiveIdentityAsync(Bob, Token);
-        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
+        await LiveAsBobAsync(harness);
         await harness.ParkAsync(Alice, "refresh-alice-default-placeholder", harness.Valid, Token);
         await File.WriteAllTextAsync(Path.Combine(harness.FolderFor(Alice), CredentialFiles.FileName), "{malformed", Token);
 
-        SessionFamilyId s2 = SessionFamilyId.Parse("s2").Value;
-        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), s2);
-        Directory.CreateDirectory(s2Folder);
-        await File.WriteAllTextAsync(
-            Path.Combine(s2Folder, CredentialFiles.FileName),
-            CredentialFiles.Shape("refresh-alice-s2-healthy", harness.Valid, harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
-            Token);
+        await ParkFamilyAsync(harness, "s2", "refresh-alice-s2-healthy", harness.Valid);
 
         harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
         await harness.Engine.RunAsync(RefreshRequest.One(RefreshHarness.Email(Alice)), Token);
@@ -171,23 +153,12 @@ public sealed class MultiSessionQuotaRefreshTests
     public async Task RefreshPassRetainsDeadMarksAcrossMultipleRejectedFamiliesAndReachesHealthyThirdFamily()
     {
         using RefreshHarness harness = new(sharedStore: true);
-        await harness.WriteLiveIdentityAsync(Bob, Token);
-        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
+        await LiveAsBobAsync(harness);
         await harness.ParkAsync(Alice, "refresh-alice-default-dead", harness.Expired, Token);
 
-        string s2Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), SessionFamilyId.Parse("s2").Value);
-        Directory.CreateDirectory(s2Folder);
-        await File.WriteAllTextAsync(
-            Path.Combine(s2Folder, CredentialFiles.FileName),
-            CredentialFiles.Shape("refresh-alice-s2-dead", harness.Expired, harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
-            Token);
+        await ParkFamilyAsync(harness, "s2", "refresh-alice-s2-dead", harness.Expired);
 
-        string s3Folder = SessionFamilyStore.SlotPathFor(harness.FolderFor(Alice), SessionFamilyId.Parse("s3").Value);
-        Directory.CreateDirectory(s3Folder);
-        await File.WriteAllTextAsync(
-            Path.Combine(s3Folder, CredentialFiles.FileName),
-            CredentialFiles.Shape("refresh-alice-s3-healthy", harness.Clock.GetUtcNow().AddHours(6), harness.Clock.GetUtcNow().AddDays(28)).ToJsonString(),
-            Token);
+        await ParkFamilyAsync(harness, "s3", "refresh-alice-s3-healthy", harness.Clock.GetUtcNow().AddHours(6));
 
         AccountEmail aliceEmail = RefreshHarness.Email(Alice);
         harness.Tokens.Answers.Enqueue(ScriptedTokens.Failed(UsageReadFailureKind.LoginRejected));
@@ -222,8 +193,7 @@ public sealed class MultiSessionQuotaRefreshTests
             new PeerUsageRead(PeerUsageOutcome.Read, usageBody, RetryAfter: null, Detail: "Read")));
 
         using RefreshHarness harness = new(sharedStore: true, side);
-        await harness.WriteLiveIdentityAsync(Bob, Token);
-        await harness.WriteLivePairAsync("refresh-bob-live", harness.Valid, Token);
+        await LiveAsBobAsync(harness);
         await harness.ParkAsync(Alice, "refresh-alice-default-rejected", harness.Valid, Token);
 
         AccountEmail aliceEmail = RefreshHarness.Email(Alice);

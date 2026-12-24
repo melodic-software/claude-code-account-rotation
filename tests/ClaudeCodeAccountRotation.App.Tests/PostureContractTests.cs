@@ -51,6 +51,10 @@ public sealed partial class PostureContractTests
         typeof(ICiTokenSessionRunner),
     ];
 
+    private static readonly Assembly[] _productionAssemblies = [typeof(AppComposition).Assembly, typeof(AccountEmail).Assembly];
+
+    private static readonly Lazy<(string Relative, int Number, string Text)[]> _productionSource = new(ReadProductionSource);
+
     [Fact]
     public void EveryServiceThatTakesTheFleetHolderReaderRequiresIt()
     {
@@ -96,34 +100,23 @@ public sealed partial class PostureContractTests
     [Fact]
     public void ProductionSourceContainsNoUnauthorizedAnthropicUrlsOrModelInferenceEndpoints()
     {
-        string sourceRoot = Path.Combine(LocateRepositoryRoot(), "src");
-        string[] files = Directory.GetFiles(sourceRoot, "*.cs", SearchOption.AllDirectories);
-        files.ShouldNotBeEmpty();
-
         List<string> violations = [];
-        foreach (string file in files)
+        foreach ((string relative, int number, string text) in _productionSource.Value)
         {
-            string relative = Path.GetRelativePath(sourceRoot, file).Replace('\\', '/');
-            bool isEndpointRegistry = relative.EndsWith("/Adapters/Http/AnthropicEndpoints.cs", StringComparison.Ordinal);
-
-            string[] lines = File.ReadAllLines(file);
-            for (int index = 0; index < lines.Length; index++)
+            string trimmed = text.TrimStart();
+            if (trimmed.StartsWith("//", StringComparison.Ordinal))
             {
-                string trimmed = lines[index].TrimStart();
-                int lineNumber = index + 1;
-                if (trimmed.StartsWith("//", StringComparison.Ordinal))
-                {
-                    continue;
-                }
+                continue;
+            }
 
-                violations.AddRange(_disallowedInferencePaths
-                    .Where(disallowed => trimmed.Contains(disallowed, StringComparison.OrdinalIgnoreCase))
-                    .Select(disallowed => $"{relative}:{lineNumber} references disallowed model API path '{disallowed}'"));
+            violations.AddRange(_disallowedInferencePaths
+                .Where(disallowed => trimmed.Contains(disallowed, StringComparison.OrdinalIgnoreCase))
+                .Select(disallowed => $"{relative}:{number} references disallowed model API path '{disallowed}'"));
 
-                if (!isEndpointRegistry && AnthropicApiHostPattern().IsMatch(trimmed))
-                {
-                    violations.Add($"{relative}:{lineNumber} hardcodes an Anthropic host outside AnthropicEndpoints.cs");
-                }
+            bool isEndpointRegistry = relative.EndsWith("/Adapters/Http/AnthropicEndpoints.cs", StringComparison.Ordinal);
+            if (!isEndpointRegistry && AnthropicApiHostPattern().IsMatch(trimmed))
+            {
+                violations.Add($"{relative}:{number} hardcodes an Anthropic host outside AnthropicEndpoints.cs");
             }
         }
 
@@ -133,28 +126,10 @@ public sealed partial class PostureContractTests
     [Fact]
     public void ProductionSourceMovesCredentialsWithoutCallingFileCopy()
     {
-        string sourceRoot = Path.Combine(LocateRepositoryRoot(), "src");
-        string[] files = Directory.GetFiles(sourceRoot, "*.cs", SearchOption.AllDirectories);
-
-        List<string> violations = [];
-        foreach (string file in files)
-        {
-            string relative = Path.GetRelativePath(sourceRoot, file).Replace('\\', '/');
-            string[] lines = File.ReadAllLines(file);
-            for (int index = 0; index < lines.Length; index++)
-            {
-                string trimmed = lines[index].TrimStart();
-                if (trimmed.StartsWith("//", StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                if (FileCopyCallPattern().IsMatch(trimmed))
-                {
-                    violations.Add($"{relative}:{index + 1} calls File.Copy");
-                }
-            }
-        }
+        string[] violations = [.. _productionSource.Value
+            .Where(static line => !line.Text.TrimStart().StartsWith("//", StringComparison.Ordinal)
+                && FileCopyCallPattern().IsMatch(line.Text.TrimStart()))
+            .Select(static line => $"{line.Relative}:{line.Number} calls File.Copy")];
 
         violations.ShouldBeEmpty();
     }
@@ -175,7 +150,6 @@ public sealed partial class PostureContractTests
     [Fact]
     public void BackgroundHostedServicesNeverReachSwitchingOrSecretMutationServices()
     {
-        Assembly[] production = [typeof(AppComposition).Assembly, typeof(AccountEmail).Assembly];
         Type[] hostedServices = typeof(AppComposition).Assembly
             .GetTypes()
             .Where(static type => !type.IsAbstract && !type.IsInterface && typeof(IHostedService).IsAssignableFrom(type))
@@ -207,7 +181,7 @@ public sealed partial class PostureContractTests
                 allowedByReadmePosture = [];
             }
             Type[] forbidden = [.. _switchingServices.Concat(_secretMutationServices).Except(allowedByReadmePosture)];
-            violations.AddRange(FindReachableServices(hostedService, forbidden, production, edgesThatOnlyRepairStaleIdentity));
+            violations.AddRange(FindReachableServices(hostedService, forbidden, _productionAssemblies, edgesThatOnlyRepairStaleIdentity));
         }
 
         violations.ShouldBeEmpty();
@@ -216,14 +190,13 @@ public sealed partial class PostureContractTests
     [Fact]
     public void OnlyTheRefreshWorkerReachesTheRefreshPassFromABackgroundService()
     {
-        Assembly[] production = [typeof(AppComposition).Assembly, typeof(AccountEmail).Assembly];
         Type[] others = typeof(AppComposition).Assembly
             .GetTypes()
             .Where(static type => !type.IsAbstract && typeof(IHostedService).IsAssignableFrom(type) && type != typeof(QuotaRefreshWorker))
             .ToArray();
 
         others.ShouldNotBeEmpty();
-        others.SelectMany(service => FindReachableServices(service, [typeof(QuotaRefreshWorker), typeof(QuotaRefresh), typeof(ITokenRefreshClient), typeof(IUsageEndpointClient), typeof(ILiveUsageReader)], production))
+        others.SelectMany(service => FindReachableServices(service, [typeof(QuotaRefreshWorker), typeof(QuotaRefresh), typeof(ITokenRefreshClient), typeof(IUsageEndpointClient), typeof(ILiveUsageReader)], _productionAssemblies))
             .ShouldBeEmpty("a background service that can start a refresh pass would read usage or refresh a parked login on a timer");
     }
 
@@ -301,9 +274,7 @@ public sealed partial class PostureContractTests
     [Fact]
     public void NonLocalPeerTransportImplementationsRequirePeerCryptoInConstructor()
     {
-        Assembly[] production = [typeof(AppComposition).Assembly, typeof(AccountEmail).Assembly];
-
-        string[] violations = FindNonLocalPeerTransportsMissingCrypto(production);
+        string[] violations = FindNonLocalPeerTransportsMissingCrypto(_productionAssemblies.SelectMany(static assembly => assembly.GetTypes()));
 
         violations.ShouldBeEmpty();
     }
@@ -372,33 +343,12 @@ public sealed partial class PostureContractTests
     [Fact]
     public void ProductionSourceContainsNoLegacyMaxTierAdmissionReferences()
     {
-        string sourceRoot = Path.Combine(LocateRepositoryRoot(), "src");
-        string[] files = Directory.GetFiles(sourceRoot, "*.cs", SearchOption.AllDirectories);
-        files.ShouldNotBeEmpty();
-
-        List<string> violations = [];
-        foreach (string file in files)
-        {
-            string relative = Path.GetRelativePath(sourceRoot, file).Replace('\\', '/');
-            string[] lines = File.ReadAllLines(file);
-            for (int index = 0; index < lines.Length; index++)
-            {
-                if (LegacyMaxTierPattern().IsMatch(lines[index]))
-                {
-                    violations.Add($"{relative}:{index + 1} references legacy MaxTierAdmission/MaxTierVerdict");
-                }
-            }
-        }
+        string[] violations = [.. _productionSource.Value
+            .Where(static line => LegacyMaxTierPattern().IsMatch(line.Text))
+            .Select(static line => $"{line.Relative}:{line.Number} references legacy MaxTierAdmission/MaxTierVerdict")];
 
         violations.ShouldBeEmpty();
     }
-
-    private static string[] FindNonLocalPeerTransportsMissingCrypto(
-        Assembly[] assemblies,
-        HashSet<Type>? localMailboxTransports = null) =>
-        FindNonLocalPeerTransportsMissingCrypto(
-            assemblies.SelectMany(static assembly => assembly.GetTypes()),
-            localMailboxTransports);
 
     private static string[] FindNonLocalPeerTransportsMissingCrypto(
         IEnumerable<Type> candidateTypes,
@@ -503,6 +453,18 @@ public sealed partial class PostureContractTests
 
         names.Reverse();
         return string.Join(" -> ", names);
+    }
+
+    private static (string Relative, int Number, string Text)[] ReadProductionSource()
+    {
+        string sourceRoot = Path.Combine(LocateRepositoryRoot(), "src");
+        string[] files = Directory.GetFiles(sourceRoot, "*.cs", SearchOption.AllDirectories);
+        files.ShouldNotBeEmpty();
+        return [.. files.SelectMany(file =>
+        {
+            string relative = Path.GetRelativePath(sourceRoot, file).Replace('\\', '/');
+            return File.ReadAllLines(file).Select((text, index) => (relative, index + 1, text));
+        })];
     }
 
     private static string LocateRepositoryRoot()

@@ -13,6 +13,28 @@ public sealed class EcdsaEcdhPeerCryptoTests : IDisposable
 
     public EcdsaEcdhPeerCryptoTests() => Directory.CreateDirectory(_root);
 
+    private static ReadOnlyMemory<byte> Canonical(
+        string method = "POST",
+        string path = "/api/peer/import",
+        string body = "{\"ok\":true}",
+        string target = "laptop-01") =>
+        SignedRequestCanonicalizer.Build(new CanonicalRequestInput
+        {
+            Method = method,
+            PathAndQuery = path,
+            BodySha256Hex = SignedRequestCanonicalizer.HashBodySha256Hex(Encoding.UTF8.GetBytes(body)),
+            TimestampUnixSeconds = 1_760_000_000,
+            Nonce = "nonce-1",
+            TargetMachine = target,
+        }).Value;
+
+    private static bool Verified(EcdsaEcdhPeerCrypto crypto, ReadOnlyMemory<byte> canonical, PeerSignature signature, MachineId signer)
+    {
+        Result<bool, string> check = crypto.Verify(canonical, signature, signer);
+        check.IsSuccess.ShouldBeTrue();
+        return check.Value;
+    }
+
     [Fact]
     public void PeerKeyStoreGeneratesOwnerOnlyIdentityAndReloadsSameBundle()
     {
@@ -41,16 +63,7 @@ public sealed class EcdsaEcdhPeerCryptoTests : IDisposable
         EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [desktop] = desktopKeys.PublicBundle });
         EcdsaEcdhPeerCrypto attackerCrypto = new(attackerKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [desktop] = desktopKeys.PublicBundle });
 
-        string bodyHash = SignedRequestCanonicalizer.HashBodySha256Hex("{\"ok\":true}"u8);
-        ReadOnlyMemory<byte> canonical = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
-        {
-            Method = "POST",
-            PathAndQuery = "/api/peer/import",
-            BodySha256Hex = bodyHash,
-            TimestampUnixSeconds = 1_760_000_000,
-            Nonce = "nonce-1",
-            TargetMachine = laptop.Value,
-        }).Value;
+        ReadOnlyMemory<byte> canonical = Canonical();
 
         Result<PeerSignature, string> signed = desktopCrypto.Sign(canonical);
         signed.IsSuccess.ShouldBeTrue();
@@ -61,65 +74,17 @@ public sealed class EcdsaEcdhPeerCryptoTests : IDisposable
         PeerSignature attackerSignature = attackerCrypto.Sign(canonical).Value;
         signature.Signature.ToArray().ShouldNotBe(attackerSignature.Signature.ToArray());
 
-        Result<bool, string> valid = laptopCrypto.Verify(canonical, signature, desktop);
-        valid.IsSuccess.ShouldBeTrue();
-        valid.Value.ShouldBeTrue();
+        Verified(laptopCrypto, canonical, signature, desktop).ShouldBeTrue();
 
-        ReadOnlyMemory<byte> tamperedBody = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
-        {
-            Method = "POST",
-            PathAndQuery = "/api/peer/import",
-            BodySha256Hex = SignedRequestCanonicalizer.HashBodySha256Hex("{\"ok\":false}"u8),
-            TimestampUnixSeconds = 1_760_000_000,
-            Nonce = "nonce-1",
-            TargetMachine = laptop.Value,
-        }).Value;
-        Result<bool, string> bodyCheck = laptopCrypto.Verify(tamperedBody, signature, desktop);
-        bodyCheck.IsSuccess.ShouldBeTrue();
-        bodyCheck.Value.ShouldBeFalse();
+        Verified(laptopCrypto, Canonical(body: "{\"ok\":false}"), signature, desktop).ShouldBeFalse();
 
-        ReadOnlyMemory<byte> tamperedPath = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
-        {
-            Method = "POST",
-            PathAndQuery = "/api/peer/drain/commit",
-            BodySha256Hex = bodyHash,
-            TimestampUnixSeconds = 1_760_000_000,
-            Nonce = "nonce-1",
-            TargetMachine = laptop.Value,
-        }).Value;
-        Result<bool, string> pathCheck = laptopCrypto.Verify(tamperedPath, signature, desktop);
-        pathCheck.IsSuccess.ShouldBeTrue();
-        pathCheck.Value.ShouldBeFalse();
+        Verified(laptopCrypto, Canonical(path: "/api/peer/drain/commit"), signature, desktop).ShouldBeFalse();
 
-        ReadOnlyMemory<byte> tamperedMethod = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
-        {
-            Method = "GET",
-            PathAndQuery = "/api/peer/import",
-            BodySha256Hex = bodyHash,
-            TimestampUnixSeconds = 1_760_000_000,
-            Nonce = "nonce-1",
-            TargetMachine = laptop.Value,
-        }).Value;
-        Result<bool, string> methodCheck = laptopCrypto.Verify(tamperedMethod, signature, desktop);
-        methodCheck.IsSuccess.ShouldBeTrue();
-        methodCheck.Value.ShouldBeFalse();
+        Verified(laptopCrypto, Canonical(method: "GET"), signature, desktop).ShouldBeFalse();
 
-        ReadOnlyMemory<byte> tamperedTarget = SignedRequestCanonicalizer.Build(new CanonicalRequestInput
-        {
-            Method = "POST",
-            PathAndQuery = "/api/peer/import",
-            BodySha256Hex = bodyHash,
-            TimestampUnixSeconds = 1_760_000_000,
-            Nonce = "nonce-1",
-            TargetMachine = "laptop-02",
-        }).Value;
-        Result<bool, string> targetCheck = laptopCrypto.Verify(tamperedTarget, signature, desktop);
-        targetCheck.IsSuccess.ShouldBeTrue();
-        targetCheck.Value.ShouldBeFalse();
+        Verified(laptopCrypto, Canonical(target: "laptop-02"), signature, desktop).ShouldBeFalse();
 
-        Result<bool, string> attackerCheck = laptopCrypto.Verify(canonical, attackerSignature, desktop);
-        attackerCheck.IsSuccess.ShouldBeTrue();
-        attackerCheck.Value.ShouldBeFalse();
+        Verified(laptopCrypto, canonical, attackerSignature, desktop).ShouldBeFalse();
     }
 
     [Fact]

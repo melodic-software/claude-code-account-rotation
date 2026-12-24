@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Tests.Adapters;
@@ -18,18 +17,9 @@ public sealed class OutboundClientLoggingTests
     [Fact]
     public async Task NoHeaderValueReachesALogLine()
     {
-        using CapturingLoggerProvider logs = new();
-        ServiceCollection services = new();
-        services.AddLogging(builder =>
-        {
-            builder.SetMinimumLevel(LogLevel.Trace);
-            builder.AddProvider(logs);
-        });
-        AppComposition.AddOutboundClients(services, UserAgent);
+        using AppFactory.LogSink logs = new();
         using RecordingHandler handler = new(RecordingHandler.Json(HttpStatusCode.OK, """{"limits":[]}"""));
-        OutboundHandlerStub.Install(services, handler);
-
-        await using ServiceProvider provider = services.BuildServiceProvider();
+        await using ServiceProvider provider = BuildProvider(logs, handler);
         IUsageEndpointClient client = provider.GetRequiredService<IUsageEndpointClient>();
 
         (await client.ReadUsageAsync(AccessToken, TestContext.Current.CancellationToken)).Value.Dispose();
@@ -43,18 +33,9 @@ public sealed class OutboundClientLoggingTests
     public async Task NoAdminKeyReachesALogLine()
     {
         string adminKey = "sk-ant-" + "admin01-planted-admin-key-9f2b";
-        using CapturingLoggerProvider logs = new();
-        ServiceCollection services = new();
-        services.AddLogging(builder =>
-        {
-            builder.SetMinimumLevel(LogLevel.Trace);
-            builder.AddProvider(logs);
-        });
-        AppComposition.AddOutboundClients(services, UserAgent);
+        using AppFactory.LogSink logs = new();
         using RecordingHandler handler = new(RecordingHandler.Json(HttpStatusCode.OK, """{"data":[],"has_more":false,"first_id":null,"last_id":null}"""));
-        OutboundHandlerStub.Install(services, handler);
-
-        await using ServiceProvider provider = services.BuildServiceProvider();
+        await using ServiceProvider provider = BuildProvider(logs, handler);
         IAdminApiKeysClient client = provider.GetRequiredService<IAdminApiKeysClient>();
 
         (await client.ListAsync(adminKey, TestContext.Current.CancellationToken)).IsSuccess.ShouldBeTrue();
@@ -64,28 +45,16 @@ public sealed class OutboundClientLoggingTests
         logs.Lines.ShouldAllBe(line => !line.Contains(adminKey, StringComparison.Ordinal), NoHeaderValueInLogs);
     }
 
-    private sealed class CapturingLoggerProvider : ILoggerProvider
+    private static ServiceProvider BuildProvider(AppFactory.LogSink logs, RecordingHandler handler)
     {
-        public ConcurrentBag<string> Lines { get; } = [];
-
-        public ILogger CreateLogger(string categoryName) => new CapturingLogger(Lines);
-
-        public void Dispose()
+        ServiceCollection services = new();
+        services.AddLogging(builder =>
         {
-        }
-
-        private sealed class CapturingLogger(ConcurrentBag<string> lines) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state)
-                where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            {
-                ArgumentNullException.ThrowIfNull(formatter);
-                lines.Add(formatter(state, exception));
-            }
-        }
+            builder.SetMinimumLevel(LogLevel.Trace);
+            builder.AddProvider(logs);
+        });
+        AppComposition.AddOutboundClients(services, UserAgent);
+        OutboundHandlerStub.Install(services, handler);
+        return services.BuildServiceProvider();
     }
 }
