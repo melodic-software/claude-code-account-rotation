@@ -530,3 +530,20 @@ export function checkLimitStops(options) {
     }
   });
 }
+
+/** Call before a rerender; the returned function reopens the keyed disclosures that were open. */
+export function keepOpenDisclosures(container) {
+  const keyed = () => [...(container.querySelectorAll?.("details[data-disclosure-key]") || [])];
+  const open = new Set(
+    keyed()
+      .filter((node) => node.open)
+      .map((node) => node.dataset.disclosureKey),
+  );
+  return () => {
+    for (const node of keyed()) {
+      if (open.has(node.dataset.disclosureKey)) {
+        node.open = true;
+      }
+    }
+  };
+}

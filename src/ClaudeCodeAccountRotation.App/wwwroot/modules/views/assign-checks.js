@@ -142,6 +142,7 @@ export function buildKillSwitchesCard(options) {
   }
   if (readOnly.length) {
     const details = el("details", "ks-readonly-details");
+    details.dataset.disclosureKey = "ks-readonly";
     details.appendChild(el("summary", null, `Read-only repository overrides (${readOnly.length})`));
     const roList = el("ul", "ks-list");
     for (const ks of readOnly) {
@@ -156,7 +157,7 @@ export function buildKillSwitchesCard(options) {
 function buildRoleCheckRow(line) {
   const li = el("li", `role-check-row ${line.kind === "ok" ? "" : `check-${line.kind}`}`.trim());
   if (!line.roleName) {
-    const span = li.appendChild(el("span", "check-text", line.text));
+    const span = li.appendChild(el("span", `check-text say ${line.kind}`, line.text));
     if (line.title) {
       span.title = line.title;
     }

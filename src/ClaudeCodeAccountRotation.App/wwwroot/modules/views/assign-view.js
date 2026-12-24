@@ -696,6 +696,39 @@ export function createAssignView() {
     return form;
   }
 
+  async function previewAndRotate(api, baseBody) {
+    const preview = await api.send("/api/ci/smart-rotate", "POST", { ...baseBody, dryRun: true });
+    if (!preview?.ok || Number(preview.body?.rotatedCount || 0) > 0) {
+      await api.smartRotateCi?.(baseBody);
+      return;
+    }
+    const forced = await api.send("/api/ci/smart-rotate", "POST", {
+      ...baseBody,
+      force: true,
+      dryRun: true,
+    });
+    if (!forced?.ok) {
+      api.showToast(refused(forced?.body), "error");
+      return;
+    }
+    const count = Number(forced.body?.rotatedCount || 0);
+    const targetAccount = forced.body?.targetAccount;
+    if (!count || !targetAccount) {
+      api.showToast(forced.body?.message || "No CI roles to rotate.", "warn");
+      return;
+    }
+    const ask = api.confirm || confirmAction;
+    const confirmed = await ask({
+      title: "Rotate CI roles now?",
+      body: `No CI role is above the automatic rotation threshold yet. Force-rotate ${pluralize(count, "CI role")} now onto ${targetAccount}?`,
+      confirmLabel: "Rotate CI roles",
+      tone: "primary",
+    });
+    if (confirmed) {
+      await api.smartRotateCi?.({ ...baseBody, force: true, targetAccount });
+    }
+  }
+
   async function handleSmartRotateClick(api, state) {
     const baseBody = {
       avoidLiveHolders: Boolean(state.assignGuard),
@@ -705,29 +738,8 @@ export function createAssignView() {
       await api.smartRotateCi?.(baseBody);
       return;
     }
-    const preview = await api.send("/api/ci/smart-rotate", "POST", { ...baseBody, dryRun: true });
-    if (!preview?.ok) {
-      await api.smartRotateCi?.(baseBody);
-      return;
-    }
-    const count = Number(preview.body?.rotatedCount || 0);
-    if (count > 0) {
-      await api.smartRotateCi?.(baseBody);
-      return;
-    }
-    const nextPick = preview.body?.targetAccount;
-    const ask = api.confirm || confirmAction;
-    const confirmed = await ask({
-      title: "Rotate CI roles now?",
-      body: nextPick
-        ? `No CI role is above the automatic rotation threshold yet. Force-rotate all CI roles now onto ${nextPick} (top burn-first account)?`
-        : "No CI role is above the automatic rotation threshold yet. Force-rotate all CI roles now to the next eligible burn-first account?",
-      confirmLabel: "Rotate CI roles",
-      tone: "primary",
-    });
-    if (confirmed) {
-      await api.smartRotateCi?.({ ...baseBody, force: true });
-    }
+    // Its own key: the rotation that follows takes "ci:smart-rotate".
+    await api.runAction("ci:smart-rotate:preview", () => previewAndRotate(api, baseBody));
   }
 
   function render(ctx) {

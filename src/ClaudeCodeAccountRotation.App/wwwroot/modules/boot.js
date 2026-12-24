@@ -1,4 +1,4 @@
-import { confirmAction, el, iconTextButton, pushToast } from "./dom.js";
+import { confirmAction, el, iconTextButton, keepOpenDisclosures, pushToast } from "./dom.js";
 import {
   passState,
   pluralize,
@@ -758,6 +758,7 @@ export function startApp(runtime) {
     const savedFocus = captureFocusState(viewRoot);
     const tabChanged = renderedTab !== null && renderedTab !== state.tab;
     const savedScroll = renderedTab === state.tab ? captureScrollState(viewRoot) : null;
+    const restoreDisclosures = keepOpenDisclosures(viewRoot);
     const ctx = {
       dashboard,
       sides,
@@ -782,6 +783,7 @@ export function startApp(runtime) {
     const renderTab = renderers[state.tab] || renderBurnView;
     viewRoot.replaceChildren(renderTab(ctx));
     renderedTab = state.tab;
+    restoreDisclosures();
     if (tabChanged) {
       globalThis.scrollTo?.(0, 0);
     } else {

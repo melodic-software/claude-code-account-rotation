@@ -171,6 +171,7 @@ function buildFleetAlertRow(alert, alertEmail, acts, api) {
   li.appendChild(main);
   if (acts.length > MAX_INLINE_FLEET_ALERT_ROLES) {
     const details = el("details", "alert-individual-roles");
+    details.dataset.disclosureKey = `alert-roles:${alertEmail || alert.first}:${alert.kind}`;
     details.appendChild(el("summary", null, `Move individual roles (${acts.length})`));
     const row = el("div", "alert-roles");
     for (const action of acts) {

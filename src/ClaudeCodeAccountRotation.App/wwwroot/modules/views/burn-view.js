@@ -249,6 +249,8 @@ function buildAlertRowItem(alert, spareActions, dashboard, api) {
 
   if (actions.length > MAX_INLINE_ALERT_ROLES) {
     const details = el("details", "alert-individual-roles");
+    const alertEmail = alert.account || dashboard.alerts?.[alert.first]?.account || alert.first;
+    details.dataset.disclosureKey = `alert-roles:${alertEmail}:${alert.kind}`;
     details.appendChild(el("summary", null, `Move individual roles (${actions.length})`));
     const roleBtns = el("div", "alert-roles");
     for (const action of actions) {

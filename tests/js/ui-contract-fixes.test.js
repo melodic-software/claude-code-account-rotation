@@ -802,3 +802,94 @@ test("assign-view toggles Kill switches in place without duplicating them in Che
     assert.equal(openCheckCard.findAll((n) => n.className.includes("ks-row")).length, 0);
   });
 });
+
+async function clickSmartRotate({ replies, confirmAnswer = true }) {
+  const calls = { previews: [], rotations: [], prompts: [], toasts: [], keys: [] };
+  await withFakeDom(async () => {
+    const { createAssignView } = await loadMod("views/assign-view.js");
+    const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
+    const api = {
+      getLastRoleCheck: () => null,
+      isBusy: () => false,
+      showToast: (text, kind) => calls.toasts.push({ text, kind }),
+      runAction: (key, work) => {
+        calls.keys.push(key);
+        return work().catch((error) => api.showToast(`Request failed: ${error.message}`, "error"));
+      },
+      send: async (_path, _method, body) => {
+        calls.previews.push(body);
+        return replies(body);
+      },
+      confirm: async (options) => {
+        calls.prompts.push(options.body);
+        return confirmAnswer;
+      },
+      smartRotateCi: async (body) => calls.rotations.push(body),
+    };
+    const dom = createAssignView().render({
+      dashboard: { accounts: [], laneCatalog: { configured: false, roles: [] }, remotePeers: [] },
+      sides: [],
+      state: { ...DEFAULT_VIEW_V2 },
+      api,
+      onStateChange: () => {},
+      onRerender: () => {},
+    });
+    dom
+      .findAll((n) => n.tagName === "BUTTON" && n.collectText().includes("Smart rotate CI"))[0]
+      .click();
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+  return calls;
+}
+
+const forcedPreviewReplies = (body) => ({
+  ok: true,
+  body: body.force
+    ? { rotatedCount: 2, targetAccount: "next@example.com" }
+    : { rotatedCount: 0, targetAccount: "current@example.com" },
+});
+
+test("smart rotate prompt names the forced preview target and confirming rotates onto it", async () => {
+  const calls = await clickSmartRotate({ replies: forcedPreviewReplies });
+
+  assert.equal(calls.prompts.length, 1);
+  assert.match(calls.prompts[0], /2 CI roles now onto next@example\.com/);
+  assert.equal(calls.prompts[0].includes("current@example.com"), false);
+  assert.equal(calls.rotations.length, 1);
+  assert.equal(calls.rotations[0].force, true);
+  assert.equal(calls.rotations[0].targetAccount, "next@example.com");
+  assert.deepEqual(calls.keys, ["ci:smart-rotate:preview"]);
+});
+
+test("smart rotate sends no rotation when the prompt is cancelled", async () => {
+  const calls = await clickSmartRotate({ replies: forcedPreviewReplies, confirmAnswer: false });
+
+  assert.equal(calls.prompts.length, 1);
+  assert.equal(calls.rotations.length, 0);
+});
+
+test("smart rotate shows a refused forced preview instead of prompting", async () => {
+  const calls = await clickSmartRotate({
+    replies: (body) =>
+      body.force
+        ? { ok: false, body: { message: "No eligible account." } }
+        : { ok: true, body: { rotatedCount: 0 } },
+  });
+
+  assert.equal(calls.prompts.length, 0);
+  assert.equal(calls.rotations.length, 0);
+  assert.deepEqual(calls.toasts, [{ text: "Refused: No eligible account.", kind: "error" }]);
+});
+
+test("smart rotate shows a toast when the preview request rejects", async () => {
+  const calls = await clickSmartRotate({
+    replies: () => {
+      throw new Error("Request timed out after 90 s");
+    },
+  });
+
+  assert.equal(calls.rotations.length, 0);
+  assert.deepEqual(calls.toasts, [
+    { text: "Request failed: Request timed out after 90 s", kind: "error" },
+  ]);
+});
