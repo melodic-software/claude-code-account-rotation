@@ -9,16 +9,11 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.SecretStore;
 
-/// <summary>
-/// Windows Credential Manager: one generic credential per key, persisted for
-/// this user on this computer only. <c>CRED_PERSIST_ENTERPRISE</c> would roam
-/// the key to every machine the user signs in to, so it is never used. The
-/// blob is the key's UTF-8 bytes, and every buffer this class fills with
-/// them is zeroed once the call returns.
-/// </summary>
 internal sealed partial class WindowsCredentialStore : ISecretStore
 {
     internal const uint CredTypeGeneric = 1;
+    // CRED_PERSIST_ENTERPRISE would also show the key on the user's other computers:
+    // https://learn.microsoft.com/en-us/windows/win32/api/wincred/ns-wincred-credentialw
     internal const uint CredPersistLocalMachine = 2;
     internal const int ErrorNotFound = 1168;
     internal const int ErrorNoSuchLogonSession = 1312;
@@ -27,10 +22,8 @@ internal sealed partial class WindowsCredentialStore : ISecretStore
     // https://learn.microsoft.com/windows/win32/api/wincred/ns-wincred-credentialw
     private const int MaximumBlobBytes = 5 * 512;
 
-    /// <summary>What a write hands <c>CredWriteW</c> besides the blob.</summary>
     internal readonly record struct CredentialArguments(string TargetName, uint Type, uint Persist, string UserName);
 
-    /// <summary>The fixed half of every write, built without touching the store so it is checked on every OS.</summary>
     internal static CredentialArguments ArgumentsFor(SecretKind kind, AccountEmail email) =>
         new(SecretNames.Target(kind, email), CredTypeGeneric, CredPersistLocalMachine, email.Value);
 
@@ -99,7 +92,6 @@ internal sealed partial class WindowsCredentialStore : ISecretStore
         ? "this Windows sign-in has no credential store (ERROR_NO_SUCH_LOGON_SESSION, 1312), as in an SSH or service session; run the tool from your desktop sign-in"
         : "Credential Manager refused (Win32 error " + error.ToString(CultureInfo.InvariantCulture) + ")";
 
-    /// <summary><c>CredWriteW</c>; 0, or the Win32 error it set.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "CredWriteW takes CREDENTIALW by pointer, with the target, user and blob pinned for the call.")]
     [SupportedOSPlatform("windows")]
     internal static unsafe int WriteCredential(CredentialArguments arguments, ReadOnlySpan<byte> blob)
@@ -121,11 +113,6 @@ internal sealed partial class WindowsCredentialStore : ISecretStore
         }
     }
 
-    /// <summary>
-    /// <c>CredReadW</c>; 0, or the Win32 error it set. On success the blob is
-    /// copied out, the copy Windows allocated is zeroed before it is freed,
-    /// and the caller owns (and zeroes) <paramref name="blob"/>.
-    /// </summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "CredReadW returns CREDENTIALW by pointer; the blob is copied out and Windows' copy is zeroed before CredFree.")]
     [SupportedOSPlatform("windows")]
     internal static unsafe int ReadCredential(string target, out byte[]? blob, out uint persist)
@@ -152,7 +139,6 @@ internal sealed partial class WindowsCredentialStore : ISecretStore
         }
     }
 
-    /// <summary><c>CredDeleteW</c>; 0, or the Win32 error it set.</summary>
     [SupportedOSPlatform("windows")]
     internal static int DeleteCredential(string target) =>
         CredDelete(target, CredTypeGeneric, 0) ? 0 : Marshal.GetLastPInvokeError();

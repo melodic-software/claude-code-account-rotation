@@ -10,7 +10,6 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
 internal sealed partial class ClaudeCliLoginSessionRunner
 {
-    /// <inheritdoc />
     public async Task<Result<LoginSession, SessionFamilyLoginError>> StartSessionFamilyAsync(
         AccountEmail email,
         SessionFamilyId? familyId,
@@ -104,7 +103,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner
                     "a token family login for " + email.Value + " is already running; finish it or let it expire first"));
     }
 
-    /// <inheritdoc />
     public bool IsSessionFamilyLoginRunning(AccountEmail email) =>
         FindPending(running => running.SessionFamily is not null && running.Email == email) is not null;
 
@@ -145,7 +143,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner
             CancellationToken.None);
     }
 
-    /// <summary>Starts the session's reader and registers the session. Called with the mutation gate held.</summary>
     private void Launch(Session session)
     {
         session.Pump = Task.Run(() => PumpAsync(session), CancellationToken.None);
@@ -153,7 +150,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner
         LogLoginStarted(session.Email.Value);
     }
 
-    /// <summary>The session once its sign-in URL is in, or a failure, with the login cancelled, when none came.</summary>
     [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Awaits the session's Started TaskCompletionSource signaled by the background pump; this host has no SynchronizationContext.")]
     private async Task<Result<LoginSession, string>> SignInSnapshotAsync(Session session, CancellationToken cancellationToken)
     {
@@ -167,7 +163,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner
         return Result<LoginSession, string>.Success(Snapshot(session));
     }
 
-    /// <summary>One login in flight, with the child it drives and the buffer it reads.</summary>
     private sealed class Session : IDisposable
     {
         public Session(
@@ -207,42 +202,20 @@ internal sealed partial class ClaudeCliLoginSessionRunner
 
         public ILoginChild Child { get; }
 
-        /// <summary>
-        /// The digest of the folder's credential file when the child was started,
-        /// or null when there was none. The finish takes a file with the same
-        /// digest for the earlier login, untouched, and any other for this
-        /// login's own. That reading holds only while nothing else writes a
-        /// parked pair between start and finish: the switch and the removal
-        /// already refuse a folder a login is running against, and a parked-pair
-        /// refresh write-back, when one exists, must check the same thing under
-        /// the gate, or its rewrite would be judged as a login that never happened.
-        /// </summary>
         public string? CredentialFileDigestAtStart { get; }
 
-        /// <summary>
-        /// The bytes that digest was taken from, kept so a login that signs in as
-        /// another account can be undone: its pair overwrote these, and they are
-        /// what goes back.
-        /// </summary>
         public byte[]? CredentialFileAtStart { get; }
 
-        /// <summary>The identity the folder recorded beside that pair, for a folder that has no profile to keep it.</summary>
         public OAuthAccountBlock? AccountAtStart { get; }
 
         public DateTimeOffset ExpiresAt { get; }
 
-        /// <summary>
-        /// When the session first left <see cref="LoginSessionState.Pending"/>, which is
-        /// where the readable window is measured from. Null while the login is still running.
-        /// </summary>
         public DateTimeOffset? FinishedAt { get; set; }
 
-        /// <summary>Cancelled at expiry, at cancel, and at shutdown; unblocks the pump's read.</summary>
         public CancellationTokenSource Lifetime { get; }
 
         public object Sync { get; } = new();
 
-        /// <summary>The child's output since the last code was submitted, scanned for the URL and the rejection.</summary>
         public StringBuilder Output { get; } = new();
 
         public Uri? SignInUrl { get; set; }
@@ -251,19 +224,14 @@ internal sealed partial class ClaudeCliLoginSessionRunner
 
         public string? Message { get; set; }
 
-        /// <summary>Completed once the URL is captured or the session ends.</summary>
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        /// <summary>Completed by the pump when the CLI answers the code being waited on.</summary>
         public TaskCompletionSource? Echo { get; set; }
 
-        /// <summary>The reader task; awaited by the tests that assert on a finished login.</summary>
         public Task Pump { get; set; } = Task.CompletedTask;
 
-        /// <summary>Fires once when the readable window ends, whether or not anyone asks again.</summary>
         public ITimer? Eviction { get; set; }
 
-        /// <summary>Set once a due eviction has attached itself to a pump that is still finishing.</summary>
         public int EvictWhenPumpCompletes;
 
         private int _disposed;

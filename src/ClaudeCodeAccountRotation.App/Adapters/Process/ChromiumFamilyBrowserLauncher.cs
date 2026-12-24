@@ -5,14 +5,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>
-/// Opens a URL in one Chromium-family browser profile. The executable comes
-/// from the <c>browserExecutables</c> configuration overrides first (an absent
-/// file there is refused, not skipped, as with the CLI), then from the
-/// platform's known install locations. Every argument is passed as an
-/// argument-list entry and never as a joined command line, so a URL carrying a
-/// shell metacharacter is one operand rather than a second command.
-/// </summary>
 internal sealed class ChromiumFamilyBrowserLauncher : IBrowserLauncher
 {
     private readonly IReadOnlyDictionary<string, string> _overrides;
@@ -64,12 +56,6 @@ internal sealed class ChromiumFamilyBrowserLauncher : IBrowserLauncher
         return Result<Unit, string>.Success(Unit.Value);
     }
 
-    /// <summary>
-    /// The vendor's own directory segment on Windows, which names both the
-    /// install location under Program Files and the user data location under
-    /// the local app data root. One switch, so the profile reader and the
-    /// launcher can never disagree about where a browser keeps itself.
-    /// </summary>
     internal static string WindowsVendorPath(BrowserFamily browser) => browser switch
     {
         BrowserFamily.Chrome => Path.Combine("Google", "Chrome"),
@@ -77,7 +63,6 @@ internal sealed class ChromiumFamilyBrowserLauncher : IBrowserLauncher
         _ => Path.Combine("BraveSoftware", "Brave-Browser"),
     };
 
-    /// <summary>The candidate install locations for a browser on this platform, most likely first.</summary>
     internal static IReadOnlyList<string> KnownInstallPaths(BrowserFamily browser)
     {
         if (OperatingSystem.IsWindows())

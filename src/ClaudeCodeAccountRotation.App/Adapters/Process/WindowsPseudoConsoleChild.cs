@@ -8,30 +8,6 @@ using Microsoft.Win32.SafeHandles;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>
-/// The Windows side of <see cref="PseudoTerminalChild"/>: the CLI runs under a
-/// pseudoconsole (ConPTY, Windows 10 1809 and later), the same API terminal
-/// windows host console programs with, so it sees a real console on every
-/// standard handle.
-/// <para>
-/// What the documentation requires, and this class does: the two pipes are
-/// synchronous; the pseudoconsole's own ends are closed once the child holds
-/// them; output is read continuously on a thread of its own, because a full
-/// output pipe stalls the child; no flag is passed, since inheriting the
-/// cursor makes a host with no console of its own wait for an answer that
-/// never comes; and <c>ClosePseudoConsole</c>, which waits for its clients to
-/// leave before Windows 11 24H2, is only ever called off the reading thread
-/// and after the child is gone. The child is started with
-/// <c>STARTF_USESTDHANDLES</c> and empty handles, so a host whose own output is
-/// redirected (as a detached dashboard's is) cannot leak those handles to it.
-/// </para>
-/// <para>
-/// The child runs in a job object that ends every process in it when killed,
-/// so an npm <c>.cmd</c> shim takes its interpreter's children with it.
-/// What arrives is the console's rendering: text with cursor moves and colors
-/// between the words, which the reader strips before matching anything.
-/// </para>
-/// </summary>
 [SupportedOSPlatform("windows")]
 internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
 {
@@ -78,6 +54,8 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
                 return Failure("CreatePipe");
             }
 
+            // No flag: PSEUDOCONSOLE_INHERIT_CURSOR makes this process answer a cursor request, and it can hang if it does not:
+            // https://learn.microsoft.com/en-us/windows/console/createpseudoconsole
             int result = CreatePseudoConsole(new Coord(PseudoTerminalChild.Columns, PseudoTerminalChild.Rows), inputRead, outputWrite, 0, out pseudoConsole);
             if (result != 0)
             {
@@ -103,6 +81,8 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
             {
                 StartupInfoEx startup = default;
                 startup.StartupInfo.cb = sizeof(StartupInfoEx);
+                // With the flag and empty handles, the child cannot get this process's redirected output instead of the pseudoconsole:
+                // https://github.com/microsoft/terminal/issues/11276
                 startup.StartupInfo.dwFlags = StartfUseStdHandles;
                 startup.lpAttributeList = attributes;
 
@@ -196,23 +176,21 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         await Task.Run(() => { _input.Write(keys); _input.Flush(); }, cancellationToken);
     }
 
-    /// <summary>
-    /// Ends every process in the job and waits, up to
-    /// <see cref="KillWaitMilliseconds"/>, for each to exit. Termination is asynchronous, and a process keeps its
-    /// files open until it has exited, so a caller deleting the config
-    /// directory right after a kill would find the CLI's lock file still held.
-    /// </summary>
     public void Kill()
     {
         bool referenced = false;
         try
         {
             _job.DangerousAddRef(ref referenced);
+            // Opened before the kill: once a process has ended and its handles are closed, Windows can give its id to another process:
+            // https://devblogs.microsoft.com/oldnewthing/20110107-00/?p=11803
             List<SafeWaitHandle> members = OpenMembers(_job);
             try
             {
                 _ = TerminateJobObject(_job, 1);
                 long deadline = Environment.TickCount64 + KillWaitMilliseconds;
+                // Termination is asynchronous, and a process keeps its files open until it has exited:
+                // https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-terminateprocess
                 foreach (SafeWaitHandle member in members)
                 {
                     _ = WaitForSingleObject(member, (uint)Math.Max(0, deadline - Environment.TickCount64));
@@ -236,7 +214,6 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         }
     }
 
-    /// <summary>A waitable handle to each process in the job, opened before it is terminated so no handle can name a reused process ID.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Security", "S6640:Using unsafe code blocks is security-sensitive", Justification = "QueryInformationJobObject fills a JOBOBJECT_BASIC_PROCESS_ID_LIST into a stack buffer that is read back by pointer.")]
     private static unsafe List<SafeWaitHandle> OpenMembers(SafeWaitHandle job)
     {
@@ -273,7 +250,6 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         _input.Dispose();
     }
 
-    /// <summary>The command line CreateProcess takes: the shim's prepared one, or each argument quoted by the usual rules.</summary>
     internal static string CommandLine(ProcessStartInfo cli)
     {
         ArgumentNullException.ThrowIfNull(cli);
@@ -298,11 +274,8 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         return line.ToString();
     }
 
-    /// <summary>
-    /// One argument as the C runtime's command-line parser will read it back:
-    /// quoted when it holds a space, tab or quote, with backslashes doubled
-    /// only where they precede a quote.
-    /// </summary>
+    // The C runtime reads backslashes as escapes only before a quote, so only those are doubled:
+    // https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments
     private static void AppendArgument(StringBuilder line, string argument)
     {
         if (argument.Length > 0 && argument.IndexOfAny([' ', '\t', '"']) < 0)
@@ -336,7 +309,8 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         line.Append('\\', backslashes * 2).Append('"');
     }
 
-    /// <summary>The environment block: <c>name=value</c> strings sorted by name, each ended by a null, then one more.</summary>
+    // Windows requires the block sorted by name, without regard to case:
+    // https://learn.microsoft.com/en-us/windows/win32/procthread/changing-environment-variables
     private static char[] EnvironmentBlock(ProcessStartInfo cli)
     {
         StringBuilder block = new();
@@ -377,13 +351,6 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         }
     }
 
-    /// <summary>
-    /// Waits for the child to end, however it ends, then closes the
-    /// pseudoconsole. The output pipe stays open until that close, so this is
-    /// what lets the reader finish; and it runs here, never on the reader,
-    /// because before Windows 11 24H2 the close waits on clients the reader
-    /// may be needed to drain.
-    /// </summary>
     private void CloseWhenExited()
     {
         try
@@ -394,6 +361,8 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
         {
             if (Interlocked.Exchange(ref _closed, 1) == 0)
             {
+                // Never on the reading thread: before Windows 11 24H2 this waits for output that only that thread drains:
+                // https://learn.microsoft.com/en-us/windows/console/closepseudoconsole
                 ClosePseudoConsole(_pseudoConsole);
                 _process.Dispose();
                 _job.Dispose();
@@ -428,7 +397,6 @@ internal sealed partial class WindowsPseudoConsoleChild : ILoginChild
     private const int JobObjectBasicProcessIdListClass = 3;
     private const uint Synchronize = 0x00100000;
 
-    /// <summary>More than the CLI and an npm shim's interpreter ever start; a job holding more is killed without the wait.</summary>
     private const int MaxJobMembers = 64;
 
     private const int KillWaitMilliseconds = 5000;

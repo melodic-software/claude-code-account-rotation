@@ -3,7 +3,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>Who may read an organization secret, as <c>gh secret set --visibility</c> names it.</summary>
 internal enum OrgSecretVisibility
 {
     Private,
@@ -11,26 +10,17 @@ internal enum OrgSecretVisibility
     Selected,
 }
 
-/// <summary>One secret to set and who may read it: <c>Visibility</c> and <c>Repositories</c> are as <see cref="ICiSecretWriter.SetAsync"/> takes them.</summary>
 internal sealed record SecretTarget(CiTokenSecret Secret, OrgSecretVisibility? Visibility, IReadOnlyList<string> Repositories);
 
-/// <summary>Visibility options when writing a scoped Actions secret.</summary>
 internal sealed record SecretScopeOptions(OrgSecretVisibility? Visibility = null, IReadOnlyList<string>? Repositories = null)
 {
     public static SecretScopeOptions None { get; } = new();
 }
 
-/// <summary>Writes one GitHub Actions secret. The value is handed over in memory and kept by nothing here.</summary>
 internal interface ICiSecretWriter
 {
-    /// <summary>
-    /// Whether a set could succeed at all, asked before a token is made: a
-    /// token minted for a writer that then fails is a credential made for
-    /// nothing.
-    /// </summary>
     Task<Result<Unit, string>> CheckAsync(CancellationToken cancellationToken);
 
-    /// <param name="repositories">For <see cref="OrgSecretVisibility.Selected"/> only: the repositories, by name, that may read it.</param>
     Task<Result<Unit, string>> SetAsync(
         CiTokenSecret secret,
         OrgSecretVisibility? visibility,
@@ -39,7 +29,6 @@ internal interface ICiSecretWriter
         CancellationToken cancellationToken);
 }
 
-/// <summary>The writer when no <c>gh</c> could be found: every set fails with the reason, before any token is made.</summary>
 internal sealed class UnavailableCiSecretWriter(string reason) : ICiSecretWriter
 {
     public Task<Result<Unit, string>> CheckAsync(CancellationToken cancellationToken) =>
@@ -68,34 +57,16 @@ internal sealed class UnavailableCiSecretWriter(string reason) : ICiSecretWriter
     }
 }
 
-/// <summary>
-/// <c>gh secret set</c>, with the value written to its standard input rather
-/// than passed with <c>--body</c>, so it is never part of a command line another
-/// process can list. <c>gh</c> reads the value from standard input when
-/// <c>--body</c> is absent and input is not a terminal.
-/// <para>
-/// Sets pass the shared <see cref="GhWriteGate"/>: one gh write at a time,
-/// at least a second apart, whichever writer runs it.
-/// </para>
-/// <para>
-/// Nothing <c>gh</c> prints is returned: a failure is reported by its exit code
-/// alone, with the operator pointed at running the same command by hand, or as
-/// <see cref="RateLimitMessage"/> when its error output names a rate limit.
-/// </para>
-/// </summary>
 internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWriteGate gate) : ICiSecretWriter
 {
-    /// <summary>The gate this writer's sets pass.</summary>
     internal GhWriteGate Gate => gate;
 
     public const string RateLimitMessage =
         "GitHub's API rate limit was reached, so this write and every one after it was stopped and nothing retried them. Wait for the limit to reset, then try again.";
 
-    /// <summary>Why enterprise-scoped Actions secrets are refused before invoking <c>gh secret set</c>.</summary>
     public const string EnterpriseSecretRefusal =
         "gh secret set does not support enterprise-scoped Actions secrets; target an organization or repository instead";
 
-    /// <summary>Why a secret of <paramref name="target"/>'s scope is never written, or null for an organization's.</summary>
     internal static string? ScopeRefusal(GitHubScopeTarget target) => target.Scope switch
     {
         GitHubScopeKind.Enterprise => EnterpriseSecretRefusal,
@@ -103,7 +74,6 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
         _ => null,
     };
 
-    /// <summary>The <c>gh</c> on PATH, or the reason there is none.</summary>
     public static Result<string, string> Locate(string? pathVariable, bool isWindows)
     {
         if (ClaudeExecutableLocator.FindOnPath(pathVariable, isWindows ? "gh.exe" : "gh") is string path)
@@ -114,12 +84,6 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
         return Result<string, string>.Failure("the GitHub CLI (gh) was not found on PATH; install it and run `gh auth login` first");
     }
 
-    /// <summary>
-    /// The argument list, never a command line, and never the value, for an
-    /// organization secret: a repository secret is never written (see
-    /// <see cref="CiTokenSecret.RepositorySecretRefusal"/>). An organization
-    /// secret must name its visibility: gh would make it private.
-    /// </summary>
     public static IReadOnlyList<string> Arguments(CiTokenSecret secret, OrgSecretVisibility? visibility, IReadOnlyList<string> repositories)
     {
         ArgumentNullException.ThrowIfNull(secret);
@@ -132,11 +96,6 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
         return Arguments(GitHubScopeTarget.Organization(secret.Owner), secret.Name, visibility, repositories);
     }
 
-    /// <summary>
-    /// Builds native <c>gh secret set</c> arguments for <paramref name="target"/>
-    /// without including the secret value. Organization targets require visibility;
-    /// repository and enterprise targets are refused.
-    /// </summary>
     public static IReadOnlyList<string> Arguments(
         GitHubScopeTarget target,
         string name,
@@ -178,7 +137,6 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
         return arguments;
     }
 
-    /// <summary><c>gh auth status</c>: exit 0 when gh holds a working sign-in.</summary>
     public async Task<Result<Unit, string>> CheckAsync(CancellationToken cancellationToken)
     {
         Result<GhExit, string> status = await GhProcess.RunAsync(executable, ["auth", "status"], input: null, timeout, cancellationToken);
@@ -231,6 +189,8 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
         ActionsScopePath.ValidateName(name);
         ArgumentException.ThrowIfNullOrEmpty(value);
         IReadOnlyList<string> arguments = Arguments(target, name, options.Visibility, options.Repositories);
+        // Other processes can read a command line, so the value goes to standard input, which gh reads when --body is absent:
+        // https://cli.github.com/manual/gh_secret_set
         Result<GhExit, string> set = await gate.RunAsync(() => GhProcess.RunAsync(executable, arguments, value, timeout, cancellationToken), cancellationToken);
 
         if (set.IsFailure)

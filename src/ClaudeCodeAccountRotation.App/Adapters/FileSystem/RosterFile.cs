@@ -12,13 +12,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// <c>roster.json</c> under app data: the accounts the operator put on this
-/// machine. Written through <see cref="AtomicJsonFile"/>, so a reader sees the
-/// old list or the new one and never a torn file. An absent file is an empty
-/// roster, and an entry whose e-mail no longer parses is dropped rather than
-/// failing every read.
-/// </summary>
 internal sealed partial class RosterFile : IDisposable
 {
     public const string FileName = "roster.json";
@@ -48,7 +41,6 @@ internal sealed partial class RosterFile : IDisposable
         History = new LaneHistoryFile(appDataDirectory, _logger);
     }
 
-    /// <summary>The record of which account backed which role half, appended to by every update.</summary>
     public LaneHistoryFile History { get; }
 
     public async Task<Roster> ReadAsync(CancellationToken cancellationToken)
@@ -64,7 +56,6 @@ internal sealed partial class RosterFile : IDisposable
         }
     }
 
-    /// <summary>Reads the roster together with its per-field LWW sync metadata and deletion tombstones.</summary>
     public async Task<RosterSnapshot> ReadSnapshotAsync(CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken);
@@ -78,13 +69,6 @@ internal sealed partial class RosterFile : IDisposable
         }
     }
 
-    /// <summary>
-    /// Applies <paramref name="change"/> to the stored roster and writes the result back,
-    /// recording per-field LWW stamps for this machine and then appending to the lane
-    /// history one line per role half whose account changed, tagged <paramref name="via"/>.
-    /// A change that hands back the roster it was given writes nothing, so a refused edit
-    /// leaves the file as it found it, even one that does not parse.
-    /// </summary>
     public async Task<Roster> UpdateAsync(Func<Roster, Roster> change, CancellationToken cancellationToken, string via = LaneVia.Edit)
     {
         ArgumentNullException.ThrowIfNull(change);
@@ -126,12 +110,6 @@ internal sealed partial class RosterFile : IDisposable
         }
     }
 
-    /// <summary>
-    /// Silent peer-sync merge write path: merges <paramref name="remote"/> into the local
-    /// roster via <see cref="RosterCrDT.Merge"/> and persists the merged result atomically
-    /// WITHOUT calling <see cref="LaneHistoryFile.Diff"/> so peer sync never emits duplicate
-    /// synthetic lane-history lines (history syncs independently via cursor batches).
-    /// </summary>
     public async Task<RosterMergeResult> MergeFromPeerAsync(RosterSnapshot remote, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(remote);
@@ -173,11 +151,6 @@ internal sealed partial class RosterFile : IDisposable
     [LoggerMessage(Level = LogLevel.Warning, Message = "Roster file {File} had an invalid structure and was treated as empty")]
     private partial void LogRosterStructureInvalid(string file);
 
-    /// <summary>
-    /// Serializes only fleet-shared roster fields plus per-field LWW metadata and
-    /// deletion tombstones for peer sync. Machine-local fields (browser paths and
-    /// OS keychain timestamps) are omitted on the wire.
-    /// </summary>
     internal static JsonObject SerializeFleetSnapshot(RosterSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -202,7 +175,6 @@ internal sealed partial class RosterFile : IDisposable
         return Envelope(accounts, snapshot.Metadata);
     }
 
-    /// <summary>Parses a fleet-shared roster snapshot received from a peer.</summary>
     internal static RosterSnapshot? DeserializeFleetSnapshot(JsonNode? node)
     {
         if (node is not JsonObject root || root["accounts"] is not JsonArray accounts)
@@ -553,12 +525,6 @@ internal sealed partial class RosterFile : IDisposable
             ? day
             : null;
 
-    /// <summary>
-    /// The one role an earlier release's <c>ciTokenSecret</c> names, with its
-    /// token half set on <c>ciTokenGeneratedOn</c>. None for an entry with no
-    /// such key or no date, or one hand-edited past the rules
-    /// <see cref="CiTokenSecret.Parse"/> holds a new one to.
-    /// </summary>
     private static IEnumerable<CiRoleAssignment> LegacyRole(JsonNode? node, DateOnly? tokenSetOn)
     {
         if (node is JsonObject secret && tokenSetOn is not null)
@@ -571,10 +537,6 @@ internal sealed partial class RosterFile : IDisposable
         }
     }
 
-    /// <summary>
-    /// One recorded role, or null for one that fails <see cref="CiRole.Parse"/>
-    /// or has neither half set. A key half on a token-only role is not kept.
-    /// </summary>
     private static CiRoleAssignment? RoleFromJson(JsonNode? node)
     {
         if (node is not JsonObject role)

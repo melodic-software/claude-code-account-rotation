@@ -15,20 +15,16 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>One role a CI token session writes: its token secret, and its key secret when the key half goes too.</summary>
 internal sealed record RoleTarget(CiRole Role, SecretTarget Token, SecretTarget? Key);
 
-/// <summary>What the dashboard asks for when it generates a CI token: whose, and the roles it is to back, in order.</summary>
 internal sealed record CiTokenRequest(AccountEmail Email, IReadOnlyList<RoleTarget> Roles)
 {
-    /// <summary>One token secret, set as named, with no key half: the 2.1.0 request.</summary>
     public CiTokenRequest(AccountEmail email, CiTokenSecret secret, OrgSecretVisibility? visibility, IReadOnlyList<string> repositories)
         : this(email, [new RoleTarget(CiRole.FromTokenSecret(secret), new SecretTarget(secret, visibility, repositories), Key: null)])
     {
     }
 }
 
-/// <summary>Runs <c>claude setup-token</c> sessions for the dashboard.</summary>
 internal interface ICiTokenSessionRunner
 {
     Task<Result<LoginSession, string>> StartAsync(CiTokenRequest request, CancellationToken cancellationToken);
@@ -38,40 +34,12 @@ internal interface ICiTokenSessionRunner
     LoginSession? Status(LoginSessionId id);
 }
 
-/// <summary>
-/// Drives <c>claude setup-token</c> under a pseudo-terminal and hands the token
-/// it prints to <c>gh secret set</c> in memory, once per role, with the
-/// account's stored Console key going to each role's key secret beside it, then
-/// records on the roster which halves were set from which account.
-/// <para>
-/// <c>setup-token</c> draws its interactive screen only when its standard input
-/// is a terminal, so the child comes from a <see cref="LoginChildFactory"/> that
-/// gives it one (<see cref="PseudoTerminalChild"/>). The sign-in itself is the
-/// operator's, on Anthropic's own page in the account's mapped browser profile;
-/// this class only reads the URL, types the code the operator pasted, and reads
-/// the token.
-/// </para>
-/// <para>
-/// The two things read from the child are matched by shape, not by the wording
-/// around them: the authorize URL by its path, and the token by its
-/// <c>sk-ant-oat01-</c> prefix and character set, with exactly one distinct
-/// token required. Anything else (no token, two tokens, an error, the child
-/// ending) fails closed with the manual commands in the message. The token is
-/// never logged, returned, written to a file, or put on a command line; it is
-/// kept only in the OS store, for Assign to role to send again: the output buffer
-/// is cleared as soon as it is read, and the child is killed before
-/// <c>gh</c> runs. Each session gets an empty config directory of its own,
-/// deleted when the session ends, so the CLI's bookkeeping never touches an
-/// account's folder.
-/// </para>
-/// </summary>
 internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner, IDisposable
 {
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromMinutes(10);
 
     internal static readonly TimeSpan CompletedSessionRetention = SessionLifetime;
 
-    /// <summary>The token lifetime <c>setup-token</c> asks for: one year.</summary>
     public static readonly TimeSpan TokenLifetime = TimeSpan.FromDays(365);
 
     internal static readonly string[] Arguments = ["setup-token"];
@@ -271,7 +239,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         return Snapshot(session);
     }
 
-    /// <summary>Completes once the session's pump has returned. Tests await it.</summary>
     internal Task FinishedAsync(LoginSessionId id) =>
         _sessions.TryGetValue(id.Value, out Session? session)
             ? session.Pump
@@ -297,16 +264,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         _sessions.Clear();
     }
 
-    /// <summary>
-    /// The text a person would read on the terminal, with its control sequences
-    /// replaced by what they do to the layout. A sequence that moves to another
-    /// row or erases (cursor position, up, down, erase in line or display)
-    /// becomes a line break, and one that moves along the row becomes a space:
-    /// a console repainting its screen reaches the next row by moving the
-    /// cursor rather than printing a line break, and dropping that move would
-    /// glue the token to the word after it. Colors, hyperlink wrappers and
-    /// other controls are dropped.
-    /// </summary>
     internal static string Visible(string text) => ControlSequencePattern().Replace(text, static match =>
     {
         string sequence = match.Value;
@@ -323,31 +280,12 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         };
     });
 
-    /// <summary>
-    /// Every distinct token in the visible text, each standing alone between
-    /// whitespace: a token is taken only once the whitespace after it has
-    /// arrived, so one split across two reads is never taken for a shorter one,
-    /// and one run into other text is not taken at all.
-    /// </summary>
     internal static IReadOnlyList<string> ExtractTokens(string visible) =>
         [.. TokenPattern().Matches(visible).Select(static match => match.Value).Distinct(StringComparer.Ordinal)];
 
-    /// <summary>
-    /// Whether any token in the visible text looks wrapped: the row after it
-    /// holds nothing but token characters, which is what the rest of a token
-    /// cut at the terminal's edge looks like. The terminal is wide enough that
-    /// this should never happen; if it does, the token is refused, not guessed at.
-    /// </summary>
     internal static bool AnyTokenLooksWrapped(string visible) =>
         TokenPattern().Matches(visible).Any(match => WrappedTailPattern().IsMatch(visible, match.Index + match.Length));
 
-    /// <summary>
-    /// The first whole OAuth authorize URL in the visible text: followed by
-    /// whitespace, so one split across two reads is never taken for the shorter
-    /// one in the first, and carrying the <c>code_challenge</c> and
-    /// <c>state</c> parameters a sign-in cannot complete without, so a URL cut
-    /// short is refused rather than opened.
-    /// </summary>
     internal static Uri? ExtractAuthorizeUrl(string visible)
     {
         foreach (Match match in CompleteUrlPattern().Matches(visible))
@@ -364,13 +302,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         return null;
     }
 
-    /// <summary>
-    /// The last rows of the visible text, for a message the operator reads,
-    /// with every word that could be a secret replaced: anything token-shaped
-    /// (the prefix, or a long run of token characters, which is what a token
-    /// still arriving or cut at a row's edge looks like) and the submitted
-    /// code wherever it is echoed back.
-    /// </summary>
     internal static string ScreenTail(string visible, string? code)
     {
         IEnumerable<string> rows = visible.Split('\n')
@@ -532,12 +463,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         }
     }
 
-    /// <summary>
-    /// Sets each role's token secret, then its key secret, one at a time, then
-    /// marks on the roster the halves that were set. A failed half does not stop
-    /// the rest, except a rate limit, which stops every write after it. The token
-    /// and the key go nowhere else.
-    /// </summary>
     private async Task DeliverAsync(Session session, string token)
     {
         CiTokenRequest request = session.Request;
@@ -687,16 +612,9 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             outcome + (failed.Count == 0 ? string.Empty : " " + NotSet(failed, holders, request.Email.Value)) + expires + keptNote);
     }
 
-    /// <summary>The credential gate, or null when none was given or it stays busy past the timeout.</summary>
     private async Task<IDisposable?> TryHoldGateAsync() =>
         _gate is null ? null : await _gate.TryAcquireAsync(_gateTimeout, CancellationToken.None);
 
-    /// <summary>
-    /// Records the day a token no secret took was kept, so the page shows it.
-    /// An account gone from the roster takes the token back out of the store; a
-    /// roster that cannot be written gets back the token stored before, which
-    /// is the one its date describes.
-    /// </summary>
     private async Task<bool> RecordKeptAsync(AccountEmail email, DateOnly today, string? previous)
     {
         bool recorded = false;
@@ -730,13 +648,11 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         return recorded;
     }
 
-    /// <summary>Puts <paramref name="previous"/> back in the store, or empties it when there was none.</summary>
     private async Task RestoreAsync(AccountEmail email, string? previous) =>
         _ = previous is null
             ? await _keys.DeleteAsync(SecretKind.CiToken, email, CancellationToken.None)
             : await _keys.WriteAsync(SecretKind.CiToken, email, previous, CancellationToken.None);
 
-    /// <summary>The account's stored Console key, or why there is none.</summary>
     private async Task<(string? Key, string? Error)> ReadKeyAsync(AccountEmail email)
     {
         Result<string?, string> read = await _keys.ReadAsync(SecretKind.ConsoleApiKey, email, CancellationToken.None);
@@ -752,11 +668,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
     private static CiTokenSecret Secret(RoleTarget role, bool isKey) => isKey ? role.Key!.Secret : role.Token.Secret;
 
-    /// <summary>
-    /// Every half that was not set, with why. A role whose other half was set is
-    /// split, and when another account set the half that failed, it is named:
-    /// its secret still holds that account's value.
-    /// </summary>
     private static string NotSet(List<(RoleTarget Role, bool IsKey, string Error)> failed, Dictionary<(RoleTarget, bool), string>? holders, string? email = null) =>
         "Not set: " + string.Join("; ", failed.Select(half =>
         {
@@ -918,10 +829,8 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
         public bool CodeSubmitted { get; set; }
 
-        /// <summary>The code typed in, held only to keep it out of any screen text shown back.</summary>
         public string? Code { get; set; }
 
-        /// <summary>Set once a token was read and the secret write may have begun.</summary>
         public bool Delivering { get; set; }
 
         public LoginSessionState State { get; set; } = LoginSessionState.Pending;

@@ -4,25 +4,13 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-/// <summary>
-/// Claude Code's own token-refresh mutex, joined rather than sampled. The CLI
-/// takes <c>&lt;live dir&gt;/.oauth_refresh.lock</c> through an exclusive
-/// directory create (proper-lockfile: stale after 60 s, mtime refreshed every
-/// 5 s), and a contending process gets a retryable error. The tool acquires
-/// the same directory the same way, so a session's own refresh can never run
-/// between the tool's park and unpark. The hold covers the journal, the
-/// profile and owner writes, and the state-file patch retries, which can run
-/// past <see cref="StaleAfter"/>. The directory's mtime is refreshed every
-/// <see cref="HeartbeatInterval"/> while the lock is held, the same cadence
-/// proper-lockfile uses. A deadline that abandoned the hold would leave the
-/// journal open.
-/// </summary>
 internal sealed partial class OAuthRefreshLock
 {
     public const string DirectoryName = ".oauth_refresh.lock";
+    // Claude Code passes proper-lockfile stale 60 s and update 5 s; different values on one lock can let two holders in:
+    // https://github.com/moxystudio/node-proper-lockfile#readme
     public static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(60);
 
-    /// <summary>How often a holder refreshes the directory mtime. proper-lockfile uses <c>update: 5000</c>.</summary>
     public static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(5);
 
     private const int WindowsErrorAlreadyExists = 183;
@@ -46,12 +34,6 @@ internal sealed partial class OAuthRefreshLock
     {
     }
 
-    /// <summary>
-    /// <paramref name="betweenStaleChecks"/> runs after the first staleness read
-    /// and before the second, the window in which a stale directory can be
-    /// replaced by a fresh one. Tests use it to force that window. Production
-    /// passes null, and a null hook changes nothing.
-    /// </summary>
     internal OAuthRefreshLock(
         string liveConfigDirectory,
         TimeProvider timeProvider,
@@ -96,16 +78,6 @@ internal sealed partial class OAuthRefreshLock
         }
     }
 
-    /// <summary>
-    /// Puts the directory's mtime on this lock's own clock, right after the
-    /// create. Staleness is decided by comparing that mtime against
-    /// <see cref="TimeProvider.GetUtcNow"/>, and the create leaves it on the
-    /// file system's clock instead — so without this the one field is written
-    /// by one clock and read against another. On a real machine the two agree
-    /// and nothing changes; anywhere the clock is injected they need not, and
-    /// a holder that stamps itself into the past reads as stale the moment it
-    /// is taken.
-    /// </summary>
     private void Stamp()
     {
         try
@@ -118,11 +90,6 @@ internal sealed partial class OAuthRefreshLock
         }
     }
 
-    /// <summary>
-    /// Removes the directory only if it is still stale at the moment of the delete:
-    /// the mtime is re-read right before the call, so a directory another process
-    /// re-created between the two reads is left alone. Returns whether it removed.
-    /// </summary>
     private bool TryRemoveIfStale()
     {
         if (!IsStale())

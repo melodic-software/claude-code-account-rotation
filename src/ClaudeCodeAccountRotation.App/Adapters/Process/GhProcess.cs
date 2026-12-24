@@ -3,14 +3,8 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-/// <summary>What one <c>gh</c> run left behind: its exit code and everything it printed.</summary>
 internal sealed record GhExit(int ExitCode, string StandardOutput, string StandardError);
 
-/// <summary>
-/// One <c>gh</c> run with no terminal: an argument list, never a command line,
-/// and an optional value on standard input. Each caller decides what, if
-/// anything, of the output it relays.
-/// </summary>
 internal static class GhProcess
 {
     public static async Task<Result<GhExit, string>> RunAsync(
