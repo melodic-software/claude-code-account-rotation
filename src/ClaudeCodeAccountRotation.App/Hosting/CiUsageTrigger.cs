@@ -13,19 +13,10 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
-/// <summary>
-/// <c>--read-ci-usage</c>: asks the running instance for the CI-role pass,
-/// with the headers every dashboard write takes, the way the rate-limit stop
-/// hook asks for its read, and waits in that one request for the pass to end
-/// and the table to come back. <c>--all-accounts</c> adds <c>&amp;all=true</c>,
-/// which widens the table to every roster account and leaves the pass as it is. Starts nothing of its own. The follower maps no
-/// refresh route, so on that side it refuses before sending.
-/// </summary>
 internal static class CiUsageTrigger
 {
     public const string Route = "/api/refresh/ci-roles?wait=true";
 
-    /// <summary>The instance's own wait plus room for its answer, so the instance says it ran out first.</summary>
     public static readonly TimeSpan ClientTimeout = RefreshEndpoints.CiRoleWait + TimeSpan.FromSeconds(30);
 
     public static async Task<Result<CiUsageReport, string>> PostAsync(HttpClient client, RotationRole role, (string Url, string Token)? running, bool allAccounts, CancellationToken cancellationToken)
@@ -85,12 +76,6 @@ internal static class CiUsageTrigger
         }
     }
 
-    /// <summary>
-    /// One line per account in the report, the CI-role ones unless every account was asked for: its roster index, its role prefixes, how
-    /// its turn in the pass went, and each window as its card shows it. The
-    /// e-mail column is there only when asked for, so the default output can be
-    /// pasted into a CI log or an issue.
-    /// </summary>
     public static string Format(CiUsageReport report, bool emails, bool allAccounts = false)
     {
         ArgumentNullException.ThrowIfNull(report);

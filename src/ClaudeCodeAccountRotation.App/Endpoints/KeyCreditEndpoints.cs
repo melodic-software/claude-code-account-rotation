@@ -6,11 +6,6 @@ using Microsoft.AspNetCore.Routing;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// On-demand trigger seam for opt-in CI Console API key auto-rotation:
-/// <c>POST /api/key-credit/check</c> runs one pass of
-/// <see cref="ApiKeyAutoRotationCoordinator"/> immediately.
-/// </summary>
 internal static class KeyCreditEndpoints
 {
     public static void Map(IEndpointRouteBuilder routes)

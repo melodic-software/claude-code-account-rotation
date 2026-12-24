@@ -16,19 +16,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// "Check roles": lists the Actions secrets of every organization the roster's
-/// roles name, and of the one typed on the page, then derives the roles from
-/// the secret names, names each role's holder from the roster, and says
-/// whether each half the roster records is still the secret the tool set.
-/// The same click reads the kill switches in <see cref="KillSwitches"/>.
-/// <para>
-/// A POST behind the mutation filter, though it writes nothing: each click
-/// spends GitHub API calls, so no other site may start one. Nothing calls it
-/// but that click. Organizations are read one at a time, a page per call, and
-/// the first rate-limit answer ends the check.
-/// </para>
-/// </summary>
 internal static partial class RoleEndpoints
 {
     public static void Map(IEndpointRouteBuilder routes)
@@ -237,7 +224,6 @@ internal static partial class RoleEndpoints
     private static IResult RateLimited(GhApiFailure failure) =>
         EndpointRefusals.Refused("RateLimited", failure.Message);
 
-    /// <summary>A JSON <c>true</c> or <c>false</c>, or the exact string of one; anything else is null.</summary>
     private static bool? Flag(JsonNode? node)
     {
         if (node is not JsonValue value)
@@ -258,11 +244,6 @@ internal static partial class RoleEndpoints
         return null;
     }
 
-    /// <summary>
-    /// One row per role: each found in a listing, and each the roster claims in
-    /// an organization that was read, found or not. A claimed half carries its
-    /// verdict; a role nobody claims carries "unclaimed" on each half it has.
-    /// </summary>
     private static RoleCheckView View(Roster roster, RoleCatalog catalog, RoleSecretReport report, List<RoleCheckFailureView> failures, List<KillSwitchView> switches, Func<CiRole, bool> keyed)
     {
         Dictionary<CiRole, RoleCheckRowView> rows = [];
@@ -321,10 +302,6 @@ internal static partial class RoleEndpoints
     };
 }
 
-/// <summary>
-/// What Check roles found, and the retired roles it released from the roster
-/// (<see cref="RetiredRoles"/>).
-/// </summary>
 internal sealed record RoleCheckView(
     DateTimeOffset CheckedAt,
     IReadOnlyList<RoleCheckRowView> Roles,
@@ -334,12 +311,6 @@ internal sealed record RoleCheckView(
     public IReadOnlyList<string> Released { get; init; } = [];
 }
 
-/// <summary>
-/// One role: whether each of its secrets exists, who backs it, and the verdict
-/// on each half: ok, changed, unknown, missing, unclaimed, or null for a half
-/// nobody's record speaks for. An unknown half's reason is noInstant,
-/// olderThanWrite or noListedTime.
-/// </summary>
 internal sealed record RoleCheckRowView(
     string Name,
     string Prefix,
@@ -354,5 +325,4 @@ internal sealed record RoleCheckRowView(
     string? TokenReason = null,
     string? KeyReason = null);
 
-/// <summary>An organization whose secrets could not be read, and why.</summary>
 internal sealed record RoleCheckFailureView(string Organization, string Error);

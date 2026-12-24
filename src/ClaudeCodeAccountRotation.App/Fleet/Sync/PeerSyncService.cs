@@ -24,7 +24,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
-/// <summary>Read-only local state dependencies used to assemble sanitized peer telemetry.</summary>
 internal sealed record PeerLocalTelemetrySources(
     ClaudeStateFile StateFile,
     ICredentialPairStore Pairs,
@@ -44,11 +43,6 @@ internal sealed record PeerLocalTelemetrySources(
 
 internal sealed record IncomingSyncResult(int StatusCode, JsonObject Body);
 
-/// <summary>
-/// Bidirectional peer-to-peer sync engine exchanging fleet-shared roster CRDT
-/// state, per-bucket usage snapshots, composite-cursor lane history under the
-/// 256 KiB cap, and sanitized live peer telemetry.
-/// </summary>
 internal sealed partial class PeerSyncService : IDisposable
 {
     internal const int MaxSyncPayloadBytes = 224 * 1024;
@@ -373,7 +367,6 @@ internal sealed partial class PeerSyncService : IDisposable
         return outcomes;
     }
 
-    /// <summary>One sync after a mutation already done on <paramref name="machine"/>, whose failure must not fail the mutation.</summary>
     public async Task SyncPeerBestEffortAsync(MachineId machine, CancellationToken cancellationToken)
     {
         try

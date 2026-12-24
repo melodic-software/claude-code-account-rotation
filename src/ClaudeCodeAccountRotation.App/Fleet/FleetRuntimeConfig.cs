@@ -8,11 +8,6 @@ using ClaudeCodeAccountRotation.Core.Fleet;
 
 namespace ClaudeCodeAccountRotation.App.Fleet;
 
-/// <summary>
-/// Thread-safe live fleet runtime settings (<c>machine.label</c>,
-/// <c>machine.syncPaused</c>, <c>apiKeyAutoRotation.enabled</c>) backed by
-/// atomic, unknown-key-preserving persistence to local <c>config.json</c>.
-/// </summary>
 internal sealed class FleetRuntimeConfig : IDisposable
 {
     private static readonly JsonDocumentOptions _readOptions = new()
@@ -68,10 +63,6 @@ internal sealed class FleetRuntimeConfig : IDisposable
         }
     }
 
-    /// <summary>
-    /// Single source of truth for this machine's user-facing display label across
-    /// <c>/api/dashboard</c>, <c>/api/sides</c>, and <c>/api/fleet/config</c>.
-    /// </summary>
     public static string ResolveDisplayLabel(string? configuredLabel)
     {
         if (!string.IsNullOrWhiteSpace(configuredLabel))
@@ -88,10 +79,6 @@ internal sealed class FleetRuntimeConfig : IDisposable
             : Environment.MachineName.Trim();
     }
 
-    /// <summary>
-    /// Display label for this machine: returns the configured label when explicit
-    /// and non-default, otherwise the host machine name.
-    /// </summary>
     public string DashboardMachineLabel
     {
         get
@@ -160,11 +147,6 @@ internal sealed class FleetRuntimeConfig : IDisposable
 
     public int ApiKeyAutoRotationPollIntervalMinutes { get; }
 
-    /// <summary>
-    /// Updates <c>machine.label</c>, <c>machine.syncPaused</c>, and/or
-    /// <c>apiKeyAutoRotation.enabled</c> in memory and persists atomically to
-    /// <c>config.json</c> while preserving all unknown keys.
-    /// </summary>
     public async Task<Result<Unit, string>> UpdateMachineAsync(
         string? label,
         bool? syncPaused,
@@ -356,11 +338,6 @@ internal sealed class FleetRuntimeConfig : IDisposable
         }
     }
 
-    /// <summary>
-    /// Serializes a read-validate-persist-apply mutation against <c>config.json</c>
-    /// and the live <see cref="Security.RemotePeerRegistry"/> under the same gate so
-    /// concurrent add/patch/delete peer requests can never overwrite each other.
-    /// </summary>
     public async Task<Result<TResult, (int StatusCode, string Error)>> MutateRemotePeersAsync<TResult>(
         Func<Result<(IReadOnlyList<RemotePeerConfiguration> NextPeers, Action ApplyInMemory, TResult Output), (int StatusCode, string Error)>> plan,
         CancellationToken cancellationToken)

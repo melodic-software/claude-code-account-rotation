@@ -8,24 +8,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
-/// <summary>
-/// The follower's half of installing a release on the leader first. The leader
-/// that started this follower named its own version in
-/// <see cref="FollowerUpgrade.LeaderVersionVariable"/>. When the binary this
-/// process runs from is replaced, the installed build is asked for its
-/// <c>--version</c>. Only when that equals the leader's version does this
-/// process stop, with <see cref="FollowerUpgrade.ExitCode"/>, so the leader
-/// starts it again on the new build. Any other installed version is left for
-/// the leader to act on when it, too, runs that build: stopping now would only
-/// trade a follower that matches the running leader for one that does not.
-/// <para>
-/// It stops only the way <c>POST /api/shutdown</c> does: holding the mutation
-/// gate, with no import journal open. A busy follower is asked again on the
-/// next tick. The check is a file stat; it reads nothing over the network.
-/// Without the variable, as for a follower the operator started by hand or one
-/// started by a leader older than this, it does nothing.
-/// </para>
-/// </summary>
 internal sealed partial class FollowerUpgradeWatcher(
     string? leaderVersion,
     string? executablePath,
@@ -61,7 +43,6 @@ internal sealed partial class FollowerUpgradeWatcher(
         }
     }
 
-    /// <summary>One tick: true when this process has asked the host to stop for the installed build.</summary>
     internal async Task<bool> CheckOnceAsync(CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(leaderVersion) || string.IsNullOrWhiteSpace(executablePath))
@@ -104,12 +85,6 @@ internal sealed partial class FollowerUpgradeWatcher(
         return true;
     }
 
-    /// <summary>
-    /// The stop <c>POST /api/shutdown</c> makes, with the upgrade exit code:
-    /// refused while another credential change holds the gate or an import
-    /// journal is open. A stop keeps the gate for the rest of the process, so
-    /// an import waiting on it times out instead of starting mid-shutdown.
-    /// </summary>
     internal static async Task<bool> TryExitAsync(
         CredentialMutationGate gate,
         ImportJournal journal,
@@ -146,7 +121,6 @@ internal sealed partial class FollowerUpgradeWatcher(
         }
     }
 
-    /// <summary>The installed binary's <c>--version</c>, bounded so a hung start cannot hold a tick.</summary>
     internal static async Task<Result<string, string>> ReadInstalledVersionAsync(string path, CancellationToken cancellationToken)
     {
         using System.Diagnostics.Process process = new();

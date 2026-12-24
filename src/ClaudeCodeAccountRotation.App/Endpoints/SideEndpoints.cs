@@ -26,16 +26,6 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// The other side of this machine, from the Windows page: its switch control,
-/// its start control, and one line of side state per configured side.
-/// <para>
-/// The per-card chips and the figures for a held account are the dashboard's,
-/// built from the same <see cref="WslSwitch.ReadSidesAsync"/> read these lines
-/// come from, so a card and a side line never disagree about whether a side is
-/// up.
-/// </para>
-/// </summary>
 internal static class SideEndpoints
 {
     public static void Map(IEndpointRouteBuilder routes)
@@ -217,7 +207,6 @@ internal static class SideEndpoints
             : Result<TargetId, string>.Failure("invalid side name");
     }
 
-    /// <summary>The paired peer <paramref name="target"/> names, or the refusal when it is unknown or this machine may not act on that side.</summary>
     private static Result<RemotePeerConfiguration, IResult> AuthorizedPeer(IServiceProvider services, TargetId target)
     {
         RemotePeerConfiguration? peer = services.GetRequiredService<RemotePeerRegistry>().ForMachine(target.Machine);
@@ -380,7 +369,6 @@ internal static class SideEndpoints
             : RemoteFailure(statusCode, body, "remote peer refused switch");
     }
 
-    /// <summary>The peer's failure in its own words: its refusal as a 409, or anything else as a 502.</summary>
     private static IResult RemoteFailure(int statusCode, JsonObject body, string refusedMessage)
     {
         string? message = PeerSyncJson.Text(body, "message") ?? PeerSyncJson.Text(body, "error");
@@ -466,7 +454,6 @@ internal static class SideEndpoints
         return RemoteFailure(statusCode, body, "remote peer refused release");
     }
 
-    /// <summary>The object in a peer's response, or an empty one when the payload is absent, is not JSON, or is not an object.</summary>
     private static JsonObject ParseJsonObjectOrEmpty(ReadOnlySpan<byte> payload)
     {
         try
@@ -533,7 +520,6 @@ internal static class SideEndpoints
         return AccountEmail.Parse(emailText ?? string.Empty);
     }
 
-    /// <summary>One answer for both directions: what moved, or the refusal's sentence.</summary>
     private static IResult View(Result<WslSwitchOutcome, SwitchRefusal> outcome) => outcome.Match(
         static done => Results.Ok(new SideSwitchView(done.Side.Value, done.Now?.Value, done.ParkedAs?.Value, done.At, done.QuarantinedAt, done.LoggedOut?.Value)),
         static refusal => Refused(refusal));
@@ -554,14 +540,6 @@ internal static class SideEndpoints
         string? ParkedAs,
         DateTimeOffset At);
 
-    /// <summary>
-    /// What a hand-off moved. <c>Now</c> is null after a release, which leaves
-    /// that side holding nothing. <c>QuarantinedAt</c> names a file instead of
-    /// an account when the pair that came back was a superseded family the
-    /// store may not hold, and <c>ParkedAs</c> is then null. <c>LoggedOut</c>
-    /// names the account the CLI on that side had logged out of, which nothing
-    /// parked and which now needs a login.
-    /// </summary>
     internal sealed record SideSwitchView(string Side, string? Now, string? ParkedAs, DateTimeOffset At, string? QuarantinedAt = null, string? LoggedOut = null);
 
     internal sealed record SideStateView(string Side, bool Online, string? LiveAccount, string Detail, string? VersionDrift = null);

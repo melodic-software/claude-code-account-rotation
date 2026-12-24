@@ -2,12 +2,6 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Configuration;
 
-/// <summary>
-/// Defaults computed from the user profile: the live directory follows
-/// <c>CLAUDE_CONFIG_DIR</c> exactly as the CLI does (the state file sits at the
-/// home root when it is unset and inside the directory when it is set), and app
-/// data goes under the platform's per-user local data directory.
-/// </summary>
 internal static class ConfigurationDefaults
 {
     public const int DefaultListenPort = 48211;
@@ -17,21 +11,11 @@ internal static class ConfigurationDefaults
     private const string TeeDirectoryName = "rate-limits";
     private const string TeeFileName = "rate-limits.json";
 
-    /// <summary>
-    /// The rate-limits tee: written by live sessions inside the live config
-    /// directory, so it follows that directory wherever it is set, whether by
-    /// <c>CLAUDE_CONFIG_DIR</c> or by the configuration file's own
-    /// <c>liveConfigDirectory</c>.
-    /// </summary>
     public static string TeePathFor(string liveConfigDirectory) =>
         Path.Combine(liveConfigDirectory, TeeDirectoryName, TeeFileName);
 
     public static readonly TimeSpan DefaultRefreshLockWaitBound = TimeSpan.FromSeconds(10);
 
-    /// <summary>
-    /// The secrets outside the lane catalog's roles a CI token may go to: the
-    /// shared review token other repositories read, and the central fallback.
-    /// </summary>
     public static readonly IReadOnlyList<string> DefaultExtraTokenSecrets = ["CLAUDE_CODE_OAUTH_TOKEN", "FALLBACK_CLAUDE_CODE_OAUTH_TOKEN"];
 
     public static ClaudeCodeAccountRotationConfiguration ForCurrentUser()

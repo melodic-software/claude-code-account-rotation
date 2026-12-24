@@ -7,42 +7,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
-/// <summary>
-/// Brings every side that has a launch configured up on this leader's own
-/// version, so a release can be installed on either side first and both end up
-/// running it with no click.
-/// <list type="bullet">
-/// <item>Leader first: the leader starts, finds the side on the old build or not
-/// running, and starts it from whatever binary is installed. That follower was
-/// told this leader's version, so when the new Linux build lands over it, it
-/// stops itself with <see cref="FollowerUpgrade.ExitCode"/> and is started
-/// again here.</item>
-/// <item>Side first: the running follower keeps the old build, which still
-/// matches the old leader, so hand-offs keep working. When the leader then
-/// starts on the new build it finds the side on another version, stops it,
-/// and starts it from the new binary.</item>
-/// </list>
-/// <para>
-/// It starts and stops a process and moves no account. A side is only ever
-/// stopped through its own <c>/api/shutdown</c>, which refuses while a switch
-/// or import is in flight; a refusal leaves it running and is reported. A side
-/// on another version cannot be in a hand-off with this leader, which refuses
-/// that version. One pass at a time runs per side, so startup, the page's
-/// button and an upgrade exit cannot interleave a stop with a start.
-/// </para>
-/// <para>
-/// Any other exit, such as <c>wsl --shutdown</c> taking the distribution down,
-/// starts the side again only once its distribution runs again, so the leader
-/// never boots a distribution that was shut down for maintenance. One wait runs
-/// per side; it ends when the leader stops or the side is brought up any other
-/// way.
-/// </para>
-/// <para>
-/// The startup pass runs after <see cref="StartupReconciliation"/>, because
-/// hosted services start in registration order, and in the background, so the
-/// page binds while a stale side drains.
-/// </para>
-/// </summary>
 internal sealed partial class SideSupervisor : IHostedService, IDisposable
 {
     private readonly PeerRegistry _peers;
@@ -59,17 +23,11 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
     private readonly CancellationToken _stopping;
     private volatile bool _stopped;
 
-    /// <summary>
-    /// A stopped side's distribution is checked every 30 s: each check spawns
-    /// one <c>wsl.exe</c>, the maintenance that shuts WSL down runs for minutes,
-    /// and the side is back within one interval of its distribution.
-    /// </summary>
     public SideSupervisor(PeerRegistry peers, string version, ILogger<SideSupervisor> logger, CancellationToken stopping)
         : this(peers, version, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30), logger, stopping)
     {
     }
 
-    /// <summary><paramref name="pollInterval"/> paces both the wait for a stopping side and the wait for a stopped side's distribution.</summary>
     internal SideSupervisor(PeerRegistry peers, string version, TimeSpan pollInterval, TimeSpan stopBudget, ILogger<SideSupervisor> logger, CancellationToken stopping)
         : this(peers, version, pollInterval, stopBudget, pollInterval, logger, stopping)
     {
@@ -127,10 +85,6 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         }
     }
 
-    /// <summary>
-    /// One pass for <paramref name="side"/>, as the page's <c>Start</c> asks
-    /// for it: on this version already, started, or why neither.
-    /// </summary>
     public async Task<Result<string, string>> BringUpAsync(SideName side, CancellationToken cancellationToken)
     {
         if (_peers.For(side) is not Peer peer)
@@ -142,10 +96,6 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         return await BringUpAsync(peer, linked.Token);
     }
 
-    /// <summary>
-    /// A successful pass ends only the wait that was there before it. A child
-    /// that exits during the pass starts a new wait, which must outlive it.
-    /// </summary>
     private async Task<Result<string, string>> BringUpAsync(Peer peer, CancellationToken cancellationToken)
     {
         CancellationTokenSource? before;
@@ -220,11 +170,6 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         }
     }
 
-    /// <summary>
-    /// Until the side stops answering and this host's own child, if any, has
-    /// exited. The wrapper refuses a start while the old follower still holds
-    /// its lock, so starting before then would start nothing.
-    /// </summary>
     private async Task<bool> WaitUntilGoneAsync(Peer peer, IPeerProcessHost host, CancellationToken cancellationToken)
     {
         DateTimeOffset deadline = TimeProvider.System.GetUtcNow() + _stopBudget;
@@ -243,12 +188,6 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         }
     }
 
-    /// <summary>
-    /// The upgrade exit starts the side again at once. Any other exit waits
-    /// for the side's distribution to run, then runs the same pass, which
-    /// leaves alone a follower that already answers on this version. A follower
-    /// that keeps exiting is started at most once per poll interval.
-    /// </summary>
     private void OnSideExited(Peer peer, IPeerProcessHost host, int exitCode)
     {
         if (Stopping)
@@ -309,7 +248,6 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         }
     }
 
-    /// <summary>False when the wait was already ended, by a stop or another pass, and must not act.</summary>
     private bool EndOwnWait(SideName side, CancellationToken token)
     {
         lock (_pendingMutex)
@@ -324,7 +262,6 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         }
     }
 
-    /// <summary>Ends <paramref name="side"/>'s wait, if any. Callers hold <see cref="_pendingMutex"/>.</summary>
     private void EndWait(SideName side)
     {
         if (_waits.Remove(side, out CancellationTokenSource? wait))

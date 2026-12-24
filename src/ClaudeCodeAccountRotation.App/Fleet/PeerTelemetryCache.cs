@@ -7,7 +7,6 @@ using ClaudeCodeAccountRotation.Core.Fleet;
 
 namespace ClaudeCodeAccountRotation.App.Fleet;
 
-/// <summary>One reported side (for example Windows or WSL) on a remote peer.</summary>
 internal sealed record PeerSideTelemetry(
     string Side,
     bool Online,
@@ -29,20 +28,17 @@ internal sealed record PeerSideTelemetry(
     internal bool EffectiveCanRelease => ResolveCanRelease(Side, CanRelease);
 }
 
-/// <summary>Boolean presence of OS-keychain secrets held on a remote peer (zero secret values).</summary>
 internal sealed record PeerStoredSecretSummary(
     string Email,
     bool HasConsoleApiKey,
     bool HasAdminKey,
     bool HasCiToken);
 
-/// <summary>Summary of API key auto-rotation posture on a remote peer.</summary>
 internal sealed record PeerApiKeyAutoRotationSummary(
     bool Enabled,
     int PollIntervalMinutes,
     DateTimeOffset? LastRunAt = null);
 
-/// <summary>Sanitized, non-blocking telemetry snapshot for one paired remote peer.</summary>
 internal sealed record PeerTelemetrySnapshot(
     MachineId MachineId,
     string Label,
@@ -57,12 +53,6 @@ internal sealed record PeerTelemetrySnapshot(
     PeerApiKeyAutoRotationSummary? ApiKeyAutoRotation,
     IReadOnlyList<string>? ParkedPullableAccounts = null);
 
-/// <summary>
-/// Persists sanitized remote peer telemetry snapshots at
-/// <c>&lt;appDataDirectory&gt;/state/peer-telemetry-cache.json</c> using owner-only
-/// atomic writes and serves strictly non-blocking in-memory reads for dashboard
-/// polling. Refuses to store or load any payload carrying credential fields.
-/// </summary>
 internal sealed class PeerTelemetryCache : IDisposable
 {
     public const string FileName = "peer-telemetry-cache.json";
@@ -80,7 +70,6 @@ internal sealed class PeerTelemetryCache : IDisposable
 
     public string CachePath => _path;
 
-    /// <summary>Non-blocking in-memory read of all cached remote peer telemetry snapshots, ordered by machine ID.</summary>
     public IReadOnlyList<PeerTelemetrySnapshot> SnapshotAll()
     {
         lock (_memoryLock)
@@ -89,7 +78,6 @@ internal sealed class PeerTelemetryCache : IDisposable
         }
     }
 
-    /// <summary>Non-blocking in-memory lookup for one remote peer.</summary>
     public PeerTelemetrySnapshot? TryGet(MachineId machineId)
     {
         lock (_memoryLock)
@@ -98,10 +86,6 @@ internal sealed class PeerTelemetryCache : IDisposable
         }
     }
 
-    /// <summary>
-    /// Validates that <paramref name="snapshot"/> carries no secret material,
-    /// updates the in-memory view, and atomically persists the cache file.
-    /// </summary>
     public async Task<Result<Unit, string>> UpsertAsync(PeerTelemetrySnapshot snapshot, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -128,7 +112,6 @@ internal sealed class PeerTelemetryCache : IDisposable
         }
     }
 
-    /// <summary>Removes an unpaired peer's telemetry snapshot from memory and disk.</summary>
     public async Task RemoveAsync(MachineId machineId, CancellationToken cancellationToken)
     {
         await _writeGate.WaitAsync(cancellationToken);
@@ -151,10 +134,6 @@ internal sealed class PeerTelemetryCache : IDisposable
         }
     }
 
-    /// <summary>
-    /// Loads all valid, sanitized telemetry snapshots from disk into memory.
-    /// Tolerant of missing or corrupt files; rejects any payload carrying secret material.
-    /// </summary>
     public async Task<IReadOnlyList<PeerTelemetrySnapshot>> LoadAsync(CancellationToken cancellationToken)
     {
         await _writeGate.WaitAsync(cancellationToken);

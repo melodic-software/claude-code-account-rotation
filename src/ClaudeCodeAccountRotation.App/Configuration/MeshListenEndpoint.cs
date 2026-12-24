@@ -9,16 +9,8 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 
 namespace ClaudeCodeAccountRotation.App.Configuration;
 
-/// <summary>
-/// Parsed and validated <c>machine.meshListenAddress</c> endpoint (<c>&lt;ip&gt;:&lt;port&gt;</c>,
-/// <c>[&lt;ipv6&gt;]:&lt;port&gt;</c>, or <c>&lt;host&gt;:&lt;port&gt;</c>), refusing wildcard binds.
-/// </summary>
 internal sealed record MeshListenEndpoint(string Host, IPAddress? Address, int Port)
 {
-    /// <summary>
-    /// Host token formatted for ASP.NET Core <c>HostFilteringOptions.AllowedHosts</c>
-    /// and HTTP <c>Host</c> header matching (IPv6 literals carry brackets).
-    /// </summary>
     public string AllowedHost => Address is { AddressFamily: AddressFamily.InterNetworkV6 }
         ? "[" + Address + "]"
         : Address?.ToString() ?? Host;
@@ -155,6 +147,8 @@ internal sealed record MeshListenEndpoint(string Host, IPAddress? Address, int P
         ArgumentNullException.ThrowIfNull(kestrel);
         if (port == 0)
         {
+            // ListenLocalhost cannot bind a dynamic port:
+            // https://learn.microsoft.com/aspnet/core/fundamentals/servers/kestrel/endpoints#use-dynamic-port-binding
             kestrel.Listen(IPAddress.Loopback, 0);
         }
         else

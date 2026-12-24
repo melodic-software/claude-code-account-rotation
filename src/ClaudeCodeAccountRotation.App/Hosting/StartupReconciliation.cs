@@ -31,12 +31,6 @@ internal sealed record StartupReconciliationServices(
     PeerTelemetryCache PeerTelemetry,
     ParkedFamilyHandoffService? ParkedFamilyHandoff = null);
 
-/// <summary>
-/// Runs the switch executor's reconciliation once at startup, before the
-/// first request, and keeps its report for the page's banner. It also puts the
-/// last pass's numbers back on the cards, so a restart to install a build does
-/// not cost the rate window a second set of reads.
-/// </summary>
 internal sealed partial class StartupReconciliation(
     StartupReconciliationCoordinators coordinators,
     StartupReconciliationServices services,
@@ -125,11 +119,6 @@ internal sealed partial class StartupReconciliation(
         }
     }
 
-    /// <summary>
-    /// Cleans up any legacy <c>reserve-lease.json</c> files, <c>side: "reserve"</c>
-    /// <c>holder.json</c> locks, and stranded reserve transit pairs left over from
-    /// pre-P2P travel-reserve builds so no account is ever stranded on upgrade.
-    /// </summary>
     private async Task ReconcileLegacyTravelReserveAsync(CancellationToken cancellationToken)
     {
         const string legacyReserveLeaseFileName = "reserve-lease.json";
@@ -372,12 +361,6 @@ internal sealed partial class StartupReconciliation(
         StagedImportCredentialPairStore.DeleteIfPresent(sourcePath);
     }
 
-    /// <summary>
-    /// Sweeps any orphaned directories left under <c>profiles/.login-staging/</c>
-    /// by a crashed secondary login, moving credential-bearing ones into the
-    /// non-blocking superseded quarantine directory so no refresh token leaks in
-    /// staging or gets silently dropped.
-    /// </summary>
     private async Task ReconcileOrphanedLoginStagingAsync(CancellationToken cancellationToken)
     {
         try
@@ -407,17 +390,6 @@ internal sealed partial class StartupReconciliation(
         }
     }
 
-    /// <summary>
-    /// Puts back any credential pair a refresh rotated and could not write, now
-    /// that nothing else is running. The sweep writes a parked pair after it has
-    /// compared fingerprints, so it takes the same mutation gate as a switch. A
-    /// busy gate is logged and the file stays where it is: applying it beside
-    /// the holder could recreate a pair that holder just moved, or overwrite a
-    /// login it just wrote. Every file is already attempted inside its own
-    /// catch; this outer guard covers everything else, because a tool that
-    /// refuses to start over a recovery file would leave the operator with no way
-    /// to reach the very page that explains it.
-    /// </summary>
     private async Task RestoreStrandedPairsAsync(CancellationToken cancellationToken)
     {
         try
@@ -440,12 +412,6 @@ internal sealed partial class StartupReconciliation(
         }
     }
 
-    /// <summary>
-    /// Seeds the cards with the numbers the last run read. Nothing here is
-    /// allowed to matter: the cache's own read is tolerant of every file it might
-    /// find, and this guard covers the rest, because a tool that will not start
-    /// over a cache of percentages would be worse than one showing "unknown".
-    /// </summary>
     private async Task LoadCachedUsageAsync(CancellationToken cancellationToken)
     {
         try

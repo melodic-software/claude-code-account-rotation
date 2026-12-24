@@ -37,31 +37,14 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
-/// <summary>
-/// The composition root: configuration, validation, the single-instance lock,
-/// every service with its explicit type, Kestrel on loopback, and the routes.
-/// </summary>
 internal static partial class AppComposition
 {
     private const string ConfigPathSettingKey = "ClaudeCodeAccountRotation:ConfigPath";
     private const string ConfigFileName = "config.json";
     private static readonly TimeSpan _cliTimeout = TimeSpan.FromSeconds(30);
 
-    /// <summary>
-    /// The host's simple console formatter prints no timestamp when
-    /// <see cref="Microsoft.Extensions.Logging.Console.ConsoleFormatterOptions.TimestampFormat"/>
-    /// is left null, which is its default. A trailing space keeps the stamp
-    /// off the level word. UTC, so two machines do not have to share a zone
-    /// before a line can be ordered.
-    /// </summary>
     internal const string ConsoleTimestampFormat = "yyyy-MM-ddTHH:mm:ss.fffZ ";
 
-    /// <summary>
-    /// Selects the simple formatter and stamps every console line. Setting the
-    /// formatter name is required: while it is null the provider copies the
-    /// deprecated console options, whose timestamp is also null, over the
-    /// simple formatter's own options.
-    /// </summary>
     internal static void ConfigureConsoleTimestamp(ILoggingBuilder logging)
     {
         ArgumentNullException.ThrowIfNull(logging);
@@ -77,11 +60,6 @@ internal static partial class AppComposition
         ?? typeof(AppComposition).Assembly.GetName().Version?.ToString()
         ?? "unknown";
 
-    /// <summary>
-    /// Composes the host. False, not a failure, when <c>--open</c> found an
-    /// instance already running, or started a detached leader, and opened its
-    /// page instead: there is nothing to run in this process.
-    /// </summary>
     public static async Task<Result<bool, string>> ComposeAsync(WebApplicationBuilder builder, StartupArguments arguments, IReadOnlyList<string> commandLine, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(builder);
@@ -346,6 +324,8 @@ internal static partial class AppComposition
         services.AddHostedService<InstanceLockHolder>();
         services.AddSingleton<StartupReconciliationCoordinators>();
         services.AddSingleton<StartupReconciliationServices>();
+        // Hosted services start in registration order, so SideSupervisor starts after StartupReconciliation has run:
+        // https://learn.microsoft.com/aspnet/core/fundamentals/host/hosted-services#ihostedservice-interface
         services.AddHostedService<StartupReconciliation>();
         services.AddSingleton(static provider => new SideSupervisor(
             provider.GetRequiredService<PeerRegistry>(),
@@ -385,12 +365,6 @@ internal static partial class AppComposition
         return Result<bool, string>.Success(true);
     }
 
-    /// <summary>
-    /// Prints the dashboard URL once Kestrel has bound, and opens it in the
-    /// default browser only when <paramref name="open"/> is set.
-    /// Port 0 has no number until then; the instance file is rewritten with
-    /// the address that was actually taken.
-    /// </summary>
     public static void AnnounceDashboard(WebApplication app, bool open)
     {
         ArgumentNullException.ThrowIfNull(app);
@@ -418,10 +392,6 @@ internal static partial class AppComposition
         });
     }
 
-    /// <summary>
-    /// Opens the page in the default browser with the token in the fragment,
-    /// which the browser never sends and the page removes once read.
-    /// </summary>
     private static void OpenDashboard(string url, string token)
     {
         try
@@ -476,12 +446,6 @@ internal static partial class AppComposition
         PeerV2Endpoints.Map(app);
     }
 
-    /// <summary>
-    /// Loopback first, plus an optional non-wildcard mesh listener when
-    /// <c>machine.meshListenAddress</c> is configured. Port 0 is a dynamic bind,
-    /// which <c>ListenLocalhost</c> refuses, so that launch takes one IPv4
-    /// loopback socket and the printed URL is its port.
-    /// </summary>
     private static void ListenOn(
         WebApplicationBuilder builder,
         int port,
@@ -499,10 +463,6 @@ internal static partial class AppComposition
         return addresses is null ? null : LoopbackDashboardUrl(addresses.Addresses);
     }
 
-    /// <summary>
-    /// The IPv4 loopback address among the bound ones. <c>ListenLocalhost</c>
-    /// reports <c>http://localhost:&lt;port&gt;</c>, which is read as 127.0.0.1.
-    /// </summary>
     internal static string? LoopbackDashboardUrl(IEnumerable<string> addresses)
     {
         foreach (string address in addresses)
@@ -521,12 +481,6 @@ internal static partial class AppComposition
         return null;
     }
 
-    /// <summary>
-    /// The other sides of this machine, from <c>peers[]</c>. An empty list
-    /// registers an empty registry: the coordinator resolves, refuses every
-    /// side as offline, and the page shows no side — which is this lane's
-    /// whole rollback.
-    /// </summary>
     private static void ComposePeers(IServiceCollection services, ClaudeCodeAccountRotationConfiguration configuration)
     {
         foreach (PeerConfiguration peer in configuration.Peers ?? [])
@@ -563,12 +517,6 @@ internal static partial class AppComposition
             OperatingSystem.IsWindows(),
             Environment.SystemDirectory);
 
-    /// <summary>
-    /// The follower's container: a live directory, a journal, and the staged
-    /// import. No profiles root, no roster, no login runner, no refresh engine,
-    /// no browser — the WSL side holds one live pair and takes another when the
-    /// leader hands it one.
-    /// </summary>
     private static void ComposeFollower(IServiceCollection services, ClaudeCodeAccountRotationConfiguration configuration)
     {
         services.AddSingleton(new ClaudeStateFile(configuration.StateFilePath));
@@ -600,16 +548,6 @@ internal static partial class AppComposition
         services.AddHealthChecks();
     }
 
-    /// <summary>
-    /// The outbound calls the tool ever makes, each on demand and through the factory so no captive HttpClient outlives DNS.
-    /// The factory's logging handler names every header at Trace and redacts
-    /// every value unless told otherwise, which is what keeps a bearer token out
-    /// of a log file. Naming headers to redact would *narrow* that default, so
-    /// this deliberately names none. Each client gets its own primary handler
-    /// from <see cref="OutboundPrimaryHandler"/>, which refuses redirects so a
-    /// 307 or 308 cannot replay a refresh-token POST. Registered here rather
-    /// than inline so a test exercises the same wiring the app runs.
-    /// </summary>
     internal static void AddOutboundClients(IServiceCollection services, string userAgent)
     {
         AddUsageClient(services, userAgent);
@@ -621,11 +559,6 @@ internal static partial class AppComposition
             .AddTypedClient<IAdminApiKeysClient>(http => new AnthropicAdminKeysClient(http, userAgent));
     }
 
-    /// <summary>
-    /// The usage client alone, which is all the follower registers: it reads
-    /// usage when the leader asks, with its own live access token, and has no
-    /// token client to refresh anything with.
-    /// </summary>
     internal static void AddUsageClient(IServiceCollection services, string userAgent)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -635,18 +568,6 @@ internal static partial class AppComposition
             .AddTypedClient<IUsageEndpointClient>((http, provider) => new AnthropicUsageEndpointClient(http, userAgent, provider.GetRequiredService<TimeProvider>()));
     }
 
-    /// <summary>
-    /// The refresh engine and everything it needs that is not already registered.
-    /// <para>
-    /// Two of these are delegates rather than the services themselves. The typed
-    /// clients are transient (a singleton capturing one would hold a handler past
-    /// its rotation), so the engine resolves a fresh one per call through a
-    /// factory. The pacing delegate exists because <c>TestClock</c> overrides only
-    /// <c>GetUtcNow</c>: a <c>Task.Delay</c> driven by a <see cref="TimeProvider"/>
-    /// would really sleep in a test, so production hands the engine the real delay
-    /// and a test hands it a recorder.
-    /// </para>
-    /// </summary>
     private static void AddRefresh(IServiceCollection services)
     {
         services.AddSingleton<QuotaState>();
@@ -654,6 +575,8 @@ internal static partial class AppComposition
         services.AddSingleton<RecoveryFiles>();
         services.AddSingleton<OldCredentialFiles>();
         services.AddSingleton(provider => new RefreshBudget(provider.GetRequiredService<TimeProvider>()));
+        // A singleton that keeps a typed client can stop reacting to DNS changes, so the engine gets factories:
+        // https://learn.microsoft.com/dotnet/core/extensions/httpclient-factory#avoid-typed-clients-in-singleton-services
         services.AddSingleton<Func<IUsageEndpointClient>>(static provider => provider.GetRequiredService<IUsageEndpointClient>);
         services.AddSingleton<Func<ITokenRefreshClient>>(static provider => provider.GetRequiredService<ITokenRefreshClient>);
         services.AddSingleton<Func<TimeSpan, CancellationToken, Task>>(static provider =>
@@ -669,7 +592,6 @@ internal static partial class AppComposition
         services.AddSingleton<QuotaRefresh>();
     }
 
-    /// <summary>A toast on Windows, <c>notify-send</c> where it is on PATH, else none: the alert still shows on the page.</summary>
     private static IDesktopNotifier DesktopNotifier()
     {
         if (OperatingSystem.IsWindows())
@@ -682,12 +604,6 @@ internal static partial class AppComposition
             : new UnavailableDesktopNotifier("no notify-send on PATH");
     }
 
-    /// <summary>
-    /// The one CLI process adapter, registered under both of the ports it serves.
-    /// Through the container rather than by hand, because the adapter needs a
-    /// logger: what a failing child printed goes there and never into the
-    /// failure string the page renders.
-    /// </summary>
     private static void AddCli(IServiceCollection services, Result<ClaudeExecutable, string> located, ClaudeCodeAccountRotationConfiguration configuration)
     {
         if (located.IsFailure)
@@ -711,11 +627,6 @@ internal static partial class AppComposition
         services.AddSingleton<IClaudeCliLogout>(static provider => provider.GetRequiredService<ClaudeCliProcessAuthStatus>());
     }
 
-    /// <summary>
-    /// The live account's usage read through the CLI, on either side, under
-    /// this side's own live directory and from a folder of the tool's own. With
-    /// no CLI it reports why, and every live read goes to the usage endpoint.
-    /// </summary>
     private static void AddLiveUsageReader(IServiceCollection services, Result<ClaudeExecutable, string> located, ClaudeCodeAccountRotationConfiguration configuration)
     {
         if (located.IsFailure)
@@ -741,7 +652,6 @@ internal static partial class AppComposition
             Task.FromResult(Result<LiveUsageAnswer, string>.Failure(reason));
     }
 
-    /// <summary>Stands in when no CLI could be resolved: every call reports why.</summary>
     private sealed class UnavailableClaudeCli(string reason) : IClaudeCliAuthStatus, IClaudeCliLogout
     {
         public Task<Result<ClaudeAuthStatus, string>> ReadAsync(string? configDirectory, CancellationToken cancellationToken) =>
@@ -751,11 +661,6 @@ internal static partial class AppComposition
             Task.FromResult(Result<Unit, string>.Failure(reason));
     }
 
-    /// <summary>
-    /// The two gh writers: CI secret sets and the kill-switch toggle (a PATCH
-    /// of an existing organization variable's value). Both pass one gate, so
-    /// every gh write runs one at a time, at least a second apart, on the wall clock.
-    /// </summary>
     internal static void AddGhWriters(IServiceCollection services, Result<string, string> gh)
     {
         services.AddSingleton(_ => new GhWriteGate(TimeProvider.System));

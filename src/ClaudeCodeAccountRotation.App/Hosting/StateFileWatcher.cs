@@ -7,14 +7,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
-/// <summary>
-/// Watches the state file and repairs a stale <c>oauthAccount</c> block as soon
-/// as a session writes one back (see
-/// <see cref="StaleIdentityRepair"/>), on the leader and on the follower alike. Edge-triggered
-/// by the file system, never a timer: every change to the file wakes one
-/// debounced repair pass, and one pass runs at startup for a block written
-/// while the tool was not running.
-/// </summary>
 internal sealed partial class StateFileWatcher : BackgroundService
 {
     private static readonly TimeSpan _debounce = TimeSpan.FromMilliseconds(750);

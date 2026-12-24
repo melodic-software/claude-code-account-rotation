@@ -5,29 +5,13 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// After a key push, the organization variable <see cref="Name"/> gets the
-/// current UTC time, so the CI key-credit gate (ci-workflows
-/// <c>check-key-credit</c>, input <c>reset-at</c>) drops the credit stops
-/// before it and the next lane run tries the new key at once. Like the kill
-/// switches, it is a PATCH of a variable that already exists, sending back the
-/// visibility read just before; nothing is written when that read fails, and
-/// the variable is never created. Whatever happens here, the push it follows
-/// keeps its result: this only logs.
-/// </summary>
 internal static partial class KeyCreditReset
 {
     public const string Name = "KEY_CREDIT_RESET_AT";
 
-    /// <summary>ISO-8601 UTC to the second, the shape the gate accepts.</summary>
     public static string Stamp(DateTimeOffset now) =>
         now.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
-    /// <summary>
-    /// One PATCH per organization in <paramref name="organizations"/>, read
-    /// and written one at a time; returns true when a GitHub rate limit stopped
-    /// the loop early.
-    /// </summary>
     public static async Task<bool> MarkAsync(
         IEnumerable<string> organizations,
         IGhApiReader reader,
