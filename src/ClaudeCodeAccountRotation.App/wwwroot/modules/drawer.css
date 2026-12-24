@@ -165,8 +165,9 @@
   }
   .kv-list {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 6px var(--space-4);
+    grid-template-columns: minmax(140px, 172px) minmax(0, 1fr);
+    align-items: baseline;
+    gap: 8px var(--space-4);
     margin: 0;
     font: var(--text-sm);
   }
@@ -176,6 +177,9 @@
   }
   .kv-list dd {
     margin: 0;
+    color: var(--text);
+    font-size: 13px;
+    line-height: 18px;
     overflow-wrap: anywhere;
   }
   .drawer-accordion {

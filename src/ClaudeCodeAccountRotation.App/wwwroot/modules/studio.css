@@ -369,11 +369,100 @@
     border-radius: var(--radius-md);
     background: var(--bg);
     color: var(--text);
-    font: 11.5px / 16px var(--mono);
+    font: 12.5px / 18px var(--mono);
     max-block-size: 280px;
     overflow: auto;
     white-space: pre-wrap;
     word-break: break-word;
+  }
+
+  .ks-panel,
+  .role-check-card {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .role-check-card .inline-form {
+    margin-block-start: 0;
+  }
+  .ks-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: var(--space-2);
+  }
+  .ks-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-3);
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+    font: var(--text-sm);
+  }
+  .ks-row.ks-warn {
+    border-color: color-mix(in oklch, var(--warn-fill) 42%, var(--line));
+  }
+  .ks-row.ks-crit {
+    border-color: color-mix(in oklch, var(--crit-fill) 42%, var(--line));
+  }
+  .ks-row-info {
+    display: grid;
+    gap: 4px;
+    min-inline-size: 0;
+    flex: 1 1 280px;
+  }
+  .ks-row-title,
+  .ks-row-meta,
+  .role-check-main,
+  .role-check-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    min-inline-size: 0;
+  }
+  .ks-label,
+  .role-check-name {
+    font: 500 13px / 18px var(--sans);
+    color: var(--text);
+  }
+  .ks-var {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .role-check-holder {
+    font: var(--text-sm);
+    color: var(--text);
+  }
+  .ks-readonly-details {
+    margin-block-start: 4px;
+    display: grid;
+    gap: var(--space-2);
+  }
+  .ks-readonly-details > summary {
+    font: 500 13px / 18px var(--sans);
+    color: var(--muted);
+    padding: 6px 2px;
+  }
+  .ks-readonly-details > summary:hover {
+    color: var(--text);
+  }
+  .assign-cost {
+    display: grid;
+    gap: var(--space-2);
+  }
+  .assign-cost > .popover-title {
+    font: 500 14px / 20px var(--sans);
+    color: var(--text);
+  }
+  .assign-cost .cost-gate {
+    padding: 0;
+    border: 0;
+    background: transparent;
   }
 }
 

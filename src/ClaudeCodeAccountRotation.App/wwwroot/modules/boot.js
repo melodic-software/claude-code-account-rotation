@@ -756,6 +756,7 @@ export function startApp(runtime) {
     }
     const state = store.getState();
     const savedFocus = captureFocusState(viewRoot);
+    const tabChanged = renderedTab !== null && renderedTab !== state.tab;
     const savedScroll = renderedTab === state.tab ? captureScrollState(viewRoot) : null;
     const ctx = {
       dashboard,
@@ -781,7 +782,11 @@ export function startApp(runtime) {
     const renderTab = renderers[state.tab] || renderBurnView;
     viewRoot.replaceChildren(renderTab(ctx));
     renderedTab = state.tab;
-    restoreScrollState(viewRoot, savedScroll);
+    if (tabChanged) {
+      globalThis.scrollTo?.(0, 0);
+    } else {
+      restoreScrollState(viewRoot, savedScroll);
+    }
     syncMatrixScrollHints(viewRoot);
     restoreFocusState(viewRoot, savedFocus);
   }

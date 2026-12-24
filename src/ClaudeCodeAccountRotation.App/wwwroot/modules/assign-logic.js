@@ -332,46 +332,63 @@ export function seededChoices(roles, email, send, prior) {
   );
 }
 
+const ROLE_CHECK_WORDS = {
+  ok: "ok",
+  changed: "changed outside the tool",
+  unknown: "unknown",
+  missing: "missing",
+  unclaimed: "unclaimed",
+};
+
+const ROLE_CHECK_REASONS = {
+  noInstant: "unknown (only the day it was set is recorded, and GitHub shows that same day)",
+  olderThanWrite: "unknown (GitHub lists it as older than the tool's write)",
+  noListedTime: "unknown (GitHub listed no readable update time)",
+};
+
+function verdictLabel(state, reason) {
+  if (state === "unknown" && ROLE_CHECK_REASONS[reason]) {
+    return ROLE_CHECK_REASONS[reason];
+  }
+  return ROLE_CHECK_WORDS[state] || state;
+}
+
+function roleCheckKind(values) {
+  if (values.some((value) => value === "changed" || value === "missing")) {
+    return "crit";
+  }
+  if (values.some((value) => value === "unclaimed" || value === "unknown")) {
+    return "warn";
+  }
+  return "ok";
+}
+
+function formatRoleCheckEntry(role) {
+  const halves =
+    [role.hasToken ? "token" : null, role.hasKey ? "key" : null].filter(Boolean).join("+") ||
+    "no secrets";
+  const verdicts = [
+    ["token", role.token, role.tokenReason],
+    ["key", role.key, role.keyReason],
+  ].filter((pair) => pair[1]);
+  const verdictParts = verdicts.map((pair) => `${pair[0]}: ${verdictLabel(pair[1], pair[2])}`);
+  const verdictText = verdictParts.map((part) => ` \u00b7 ${part}`).join("");
+  const roleName = role.prefix ? role.name.toLowerCase() : role.name;
+  const text = `${roleName} in org ${role.organization} \u00b7 ${halves} \u00b7 ${role.holder || "no holder"}${verdictText}`;
+  return {
+    kind: roleCheckKind(verdicts.map((pair) => pair[1])),
+    text,
+    title: `${role.tokenSecret}${role.keySecret ? ` and ${role.keySecret}` : ""}`,
+    roleName,
+    organization: role.organization,
+    halves,
+    holder: role.holder || "No holder",
+    verdictSummary: verdictParts.join(" \u00b7 ") || "ok",
+  };
+}
+
 export function roleCheckLines(view) {
-  const words = {
-    ok: "ok",
-    changed: "changed outside the tool",
-    unknown: "unknown",
-    missing: "missing",
-    unclaimed: "unclaimed",
-  };
-  const reasons = {
-    noInstant: "unknown (only the day it was set is recorded, and GitHub shows that same day)",
-    olderThanWrite: "unknown (GitHub lists it as older than the tool's write)",
-    noListedTime: "unknown (GitHub listed no readable update time)",
-  };
-  const lines = (view.roles || []).map((role) => {
-    const halves =
-      [role.hasToken ? "token" : null, role.hasKey ? "key" : null].filter(Boolean).join("+") ||
-      "no secrets";
-    const verdicts = [
-      ["token", role.token, role.tokenReason],
-      ["key", role.key, role.keyReason],
-    ].filter((pair) => pair[1]);
-    const verdictText = verdicts
-      .map(
-        (pair) =>
-          ` \u00b7 ${pair[0]}: ${(pair[1] === "unknown" && reasons[pair[2]]) || words[pair[1]] || pair[1]}`,
-      )
-      .join("");
-    const text = `${role.prefix ? role.name.toLowerCase() : role.name} in org ${role.organization} \u00b7 ${halves} \u00b7 ${role.holder || "no holder"}${verdictText}`;
-    const values = verdicts.map((pair) => pair[1]);
-    const kind = values.some((value) => value === "changed" || value === "missing")
-      ? "crit"
-      : values.some((value) => value === "unclaimed" || value === "unknown")
-        ? "warn"
-        : "ok";
-    return {
-      kind,
-      text,
-      title: `${role.tokenSecret}${role.keySecret ? ` and ${role.keySecret}` : ""}`,
-    };
-  });
+  const lines = (view.roles || []).map(formatRoleCheckEntry);
   for (const failure of view.failures || []) {
     lines.push({
       kind: "crit",
@@ -424,10 +441,17 @@ export function killSwitchRows(view) {
   return (view.killSwitches || []).map((item) => {
     const where = item.scope === "repository" ? ` in ${item.owner}` : ` in org ${item.owner}`;
     const readOnly = item.writable ? "" : " \u00b7 read-only";
+    const statusText = killSwitchMessage(item);
     return {
       kind: killSwitchKind(item),
-      text: `${item.name}${where} \u00b7 ${killSwitchMessage(item)}${readOnly}`,
+      text: `${item.name}${where} \u00b7 ${statusText}${readOnly}`,
       toggle: killSwitchToggle(item),
+      name: item.name,
+      owner: item.owner,
+      scope: item.scope || "organization",
+      state: item.state || (item.error ? "error" : "not set"),
+      statusText,
+      writable: Boolean(item.writable),
     };
   });
 }
@@ -511,12 +535,16 @@ export function liveHoldersMap(accounts, sides, dashboard) {
 
 export function smartFillAssignments(accounts, roles, sides, guard, dashboard) {
   const holders = liveHoldersMap(accounts, sides, dashboard);
-  function eligible(account, role) {
+  const roleList = roles || [];
+  if (!roleList.length) {
+    return [];
+  }
+  function isEligible(account, needsKey) {
     const roster = account.roster || {};
     if (!roster.ciTokenStoredOn) {
       return false;
     }
-    if (role.keyed && !roster.consoleApiKeySetOn) {
+    if (needsKey && !roster.consoleApiKeySetOn) {
       return false;
     }
     if (roster.paused || roster.apiCreditExhausted) {
@@ -527,23 +555,34 @@ export function smartFillAssignments(accounts, roles, sides, guard, dashboard) {
     }
     return account.standing === "usable";
   }
-  const load = {};
-  return (roles || []).map((role) => {
-    const candidates = (accounts || []).filter((account) => eligible(account, role));
+  function pickBest(needsKey) {
+    const candidates = (accounts || []).filter((account) => isEligible(account, needsKey));
     if (!candidates.length) {
       return null;
     }
-    candidates.sort((a, b) => {
-      const loadDiff = (load[a.email] || 0) - (load[b.email] || 0);
-      if (loadDiff !== 0) {
-        return loadDiff;
-      }
-      const roomA = headroom(a) ?? -1;
-      const roomB = headroom(b) ?? -1;
-      return roomB - roomA;
-    });
-    const pick = candidates[0].email;
-    load[pick] = (load[pick] || 0) + 1;
-    return pick;
-  });
+    const ranked = candidates
+      .map((account, index) => ({
+        account,
+        index,
+        room: headroom(account) ?? -1,
+      }))
+      .sort((a, b) => {
+        if (a.room <= 0 && b.room > 0) {
+          return 1;
+        }
+        if (b.room <= 0 && a.room > 0) {
+          return -1;
+        }
+        return a.index - b.index || b.room - a.room;
+      });
+    return ranked[0].account.email;
+  }
+  const hasKeyed = roleList.some((role) => role.keyed);
+  const singlePack = pickBest(hasKeyed);
+  if (singlePack) {
+    return roleList.map(() => singlePack);
+  }
+  const bestKeyed = hasKeyed ? pickBest(true) : null;
+  const bestToken = pickBest(false);
+  return roleList.map((role) => (role.keyed ? bestKeyed : bestToken));
 }

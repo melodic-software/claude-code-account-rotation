@@ -130,6 +130,58 @@ function buildPeersCard(sides, api) {
   return peersCard;
 }
 
+const MAX_INLINE_FLEET_ALERT_ROLES = 2;
+
+function buildFleetMoveRoleBtn(action, api) {
+  const key = `assign-spare:${action.spare}:${action.body?.role?.tokenSecret || action.label || ""}`;
+  const btn = actionButton(`Move ${roleTitle(alertRole(action.label))}`, "btn secondary sm", () =>
+    api.assignToBestSpare(action),
+  );
+  btn.dataset.actionKey = key;
+  btn.disabled = Boolean(api?.isActionInFlight?.(key));
+  return btn;
+}
+
+function buildFleetAlertRow(alert, alertEmail, acts, api) {
+  const li = el("li", `notice-row ${alert.kind}`);
+  const main = el("div", "alert-item-main");
+  main.appendChild(el("p", `say ${alert.kind}`, alert.text));
+  const primary = el("div", "alert-roles");
+  if (typeof api?.smartRotateCi === "function") {
+    const smartKey = alertEmail ? `ci:smart-rotate:${alertEmail}` : "ci:smart-rotate";
+    const smartBtn = actionButton("Smart rotate CI", "btn primary sm", () => {
+      void api.smartRotateCi(
+        alertEmail
+          ? { sourceAccount: alertEmail, expectedCurrentAccount: alertEmail, force: true }
+          : { force: true },
+      );
+    });
+    smartBtn.dataset.actionKey = smartKey;
+    smartBtn.disabled = Boolean(api?.isActionInFlight?.(smartKey));
+    primary.appendChild(smartBtn);
+  }
+  if (acts.length <= MAX_INLINE_FLEET_ALERT_ROLES) {
+    for (const action of acts) {
+      primary.appendChild(buildFleetMoveRoleBtn(action, api));
+    }
+  }
+  if (primary.children.length) {
+    main.appendChild(primary);
+  }
+  li.appendChild(main);
+  if (acts.length > MAX_INLINE_FLEET_ALERT_ROLES) {
+    const details = el("details", "alert-individual-roles");
+    details.appendChild(el("summary", null, `Move individual roles (${acts.length})`));
+    const row = el("div", "alert-roles");
+    for (const action of acts) {
+      row.appendChild(buildFleetMoveRoleBtn(action, api));
+    }
+    details.appendChild(row);
+    li.appendChild(details);
+  }
+  return li;
+}
+
 function buildFleetAlertsCard(dashboard, api) {
   const alerts = alertLines(dashboard.alerts, dashboard.accounts);
   if (!alerts.length) {
@@ -140,25 +192,9 @@ function buildFleetAlertsCard(dashboard, api) {
   alertCard.appendChild(el("h2", "card-title", `Usage alerts \u00b7 ${alerts.length}`));
   const list = el("ul", "notice-list");
   for (const alert of alerts) {
-    const li = el("li", `notice-row ${alert.kind}`);
-    li.appendChild(el("p", `say ${alert.kind}`, alert.text));
+    const alertEmail = dashboard.alerts?.[alert.first]?.account || null;
     const acts = spareActions[alert.first] || [];
-    if (acts.length) {
-      const row = el("div", "alert-roles");
-      for (const action of acts) {
-        const key = `assign-spare:${action.spare}:${action.body?.role?.tokenSecret || action.label || ""}`;
-        const btn = actionButton(
-          `Move ${roleTitle(alertRole(action.label))}`,
-          "btn secondary sm",
-          () => api.assignToBestSpare(action),
-        );
-        btn.dataset.actionKey = key;
-        btn.disabled = Boolean(api?.isActionInFlight?.(key));
-        row.appendChild(btn);
-      }
-      li.appendChild(row);
-    }
-    list.appendChild(li);
+    list.appendChild(buildFleetAlertRow(alert, alertEmail, acts, api));
   }
   alertCard.appendChild(list);
   return alertCard;

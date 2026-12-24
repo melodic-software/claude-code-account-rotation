@@ -6,7 +6,6 @@ import {
   confirmAction,
   costQuestions,
   el,
-  labeled,
 } from "../dom.js";
 import { PERCENT_MAX, pluralize, uniqueName } from "../domain.js";
 import { icon } from "../icons.js";
@@ -21,19 +20,17 @@ import {
   jobRowView,
   jobSummary,
   keyAccounts,
-  killSwitchRows,
   limitStopSources,
   liveHoldersMap,
   refused,
-  roleCheckLines,
   roleKey,
   roleTitle,
   SEND_CHOICES,
   seededChoices,
   seedValue,
   smartFillAssignments,
-  toggleKillSwitch,
 } from "../roles.js";
+import { buildKillSwitchesCard, buildRoleCheckCard } from "./assign-checks.js";
 
 const FILTER_CHIPS = [
   ["all", "All"],
@@ -150,8 +147,17 @@ function collectAssignLimitSources(rows, accounts) {
 }
 
 function buildAssignHeader(options) {
-  const { roles, state, api, onStateChange, onSmartFill, onSmartRotate, onJumpKillSwitches } =
-    options;
+  const {
+    roles,
+    state,
+    api,
+    killSwitchesOpen,
+    killSwitchCount,
+    onStateChange,
+    onSmartFill,
+    onSmartRotate,
+    onToggleKillSwitches,
+  } = options;
   const header = el("div", "view-header");
   const titles = el("div", "view-titles");
   titles.appendChild(el("h1", "view-title", "Assign roles"));
@@ -190,7 +196,7 @@ function buildAssignHeader(options) {
       rotateBtn.appendChild(icon("refresh", { size: 14 }));
     }
     rotateBtn.appendChild(el("span", null, "Smart rotate CI"));
-    rotateBtn.title = "Rotate exhausted CI roles to the next non-local burn-order account";
+    rotateBtn.title = "Rotate CI roles to the next non-local burn-order account";
     rotateBtn.addEventListener("click", onSmartRotate);
     headerActions.appendChild(rotateBtn);
   }
@@ -200,17 +206,21 @@ function buildAssignHeader(options) {
     smartBtn.type = "button";
     smartBtn.appendChild(icon("sparkles", { size: 14 }));
     smartBtn.appendChild(el("span", null, "Smart fill"));
-    smartBtn.title = "Fill roles with eligible CI accounts with highest headroom";
+    smartBtn.title = "Pack all CI roles onto the top burn-order account";
     smartBtn.addEventListener("click", onSmartFill);
     headerActions.appendChild(smartBtn);
-
-    const ksJump = el("button", "btn quiet sm");
-    ksJump.type = "button";
-    ksJump.appendChild(icon("shield", { size: 14 }));
-    ksJump.appendChild(el("span", null, "Kill switches"));
-    ksJump.addEventListener("click", onJumpKillSwitches);
-    headerActions.appendChild(ksJump);
   }
+
+  const ksBtn = el("button", `btn ${killSwitchesOpen ? "secondary" : "quiet"} sm`);
+  ksBtn.type = "button";
+  ksBtn.setAttribute("aria-expanded", String(Boolean(killSwitchesOpen)));
+  ksBtn.appendChild(icon("shield", { size: 14 }));
+  ksBtn.appendChild(
+    el("span", null, killSwitchCount > 0 ? `Kill switches (${killSwitchCount})` : "Kill switches"),
+  );
+  ksBtn.addEventListener("click", onToggleKillSwitches);
+  headerActions.appendChild(ksBtn);
+
   header.appendChild(headerActions);
   return header;
 }
@@ -355,67 +365,6 @@ function buildAssignRow(options) {
   return { line: tr, select, send: sendControl, note };
 }
 
-async function handleKillSwitchToggle(row, toggleBtn, api, onRerender) {
-  toggleBtn.disabled = true;
-  try {
-    const ask = api.confirm || confirmAction;
-    const res = await toggleKillSwitch(
-      row.toggle,
-      (question) =>
-        ask({
-          title: `${row.toggle.label} ${row.toggle.body.name}?`,
-          body: question,
-          confirmLabel: row.toggle.label,
-          tone: row.toggle.label === "Stop" ? "danger" : "primary",
-        }),
-      (path, method, body) => api.send(path, method, body),
-    );
-    if (!res) {
-      return;
-    }
-    if (!res.ok) {
-      api.showToast(refused(res.body), "error");
-      return;
-    }
-    api.updateKillSwitch?.(res.body);
-    onRerender();
-  } catch (error) {
-    api.showToast(`Request failed: ${error}`, "error");
-  } finally {
-    toggleBtn.disabled = false;
-  }
-}
-
-function buildKillSwitchItem(row, api, onRerender) {
-  const item = el("li", `role-check-row ${row.kind === "ok" ? "muted" : `say ${row.kind}`}`);
-  item.appendChild(el("span", "check-text mono", row.text));
-  if (row.toggle) {
-    const toggleBtn = actionButton(row.toggle.label, "btn secondary sm", () =>
-      handleKillSwitchToggle(row, toggleBtn, api, onRerender),
-    );
-    item.appendChild(toggleBtn);
-  }
-  return item;
-}
-
-function renderCheckResults(resultsList, last, api, onRerender) {
-  resultsList.replaceChildren();
-  if (!last) {
-    return;
-  }
-  for (const line of roleCheckLines(last)) {
-    const li = el("li", `role-check-row ${line.kind === "ok" ? "muted" : `say ${line.kind}`}`);
-    const span = li.appendChild(el("span", "check-text", line.text));
-    if (line.title) {
-      span.title = line.title;
-    }
-    resultsList.appendChild(li);
-  }
-  for (const ks of killSwitchRows(last)) {
-    resultsList.appendChild(buildKillSwitchItem(ks, api, onRerender));
-  }
-}
-
 export function createAssignView() {
   const choicesByKey = new Map();
   const sendsByKey = new Map();
@@ -428,6 +377,7 @@ export function createAssignView() {
   let searchQuery = "";
   let checkOrg = "";
   let checkStatus = "";
+  let killSwitchesOpen = false;
 
   function choicesFor(roles) {
     return roles.map((role) => choicesByKey.get(roleKey(role.item)) || null);
@@ -746,32 +696,77 @@ export function createAssignView() {
     return form;
   }
 
+  async function handleSmartRotateClick(api, state) {
+    const baseBody = {
+      avoidLiveHolders: Boolean(state.assignGuard),
+      allowLiveOverlap: !state.assignGuard,
+    };
+    if (typeof api.send !== "function") {
+      await api.smartRotateCi?.(baseBody);
+      return;
+    }
+    const preview = await api.send("/api/ci/smart-rotate", "POST", { ...baseBody, dryRun: true });
+    if (!preview?.ok) {
+      await api.smartRotateCi?.(baseBody);
+      return;
+    }
+    const count = Number(preview.body?.rotatedCount || 0);
+    if (count > 0) {
+      await api.smartRotateCi?.(baseBody);
+      return;
+    }
+    const nextPick = preview.body?.targetAccount;
+    const ask = api.confirm || confirmAction;
+    const confirmed = await ask({
+      title: "Rotate CI roles now?",
+      body: nextPick
+        ? `No CI role is above the automatic rotation threshold yet. Force-rotate all CI roles now onto ${nextPick} (top burn-first account)?`
+        : "No CI role is above the automatic rotation threshold yet. Force-rotate all CI roles now to the next eligible burn-first account?",
+      confirmLabel: "Rotate CI roles",
+      tone: "primary",
+    });
+    if (confirmed) {
+      await api.smartRotateCi?.({ ...baseBody, force: true });
+    }
+  }
+
   function render(ctx) {
     const { dashboard, sides, state, api, onStateChange, onRerender } = ctx;
     const accounts = dashboard.accounts || [];
     const catalog = dashboard.laneCatalog;
-    const roles = assignTargets(accounts, api.getLastRoleCheck(), catalog);
+    const lastCheck = api.getLastRoleCheck();
+    const roles = assignTargets(accounts, lastCheck, catalog);
     pruneEdits(roles);
     const liveHolders = liveHoldersMap(accounts, sides, dashboard);
+    const ksCount = (lastCheck?.killSwitches || []).filter((item) => item.writable).length;
 
     const root = el("div", "view-assign");
-    const checkCard = buildRoleCheckAndKillSwitches(api, onRerender);
+    const checkCard = buildRoleCheckCard({
+      api,
+      checkOrg,
+      checkStatus,
+      onOrgChange: (value) => {
+        checkOrg = value;
+      },
+      onStatusChange: (value) => {
+        checkStatus = value;
+      },
+      onRerender,
+    });
     root.appendChild(
       buildAssignHeader({
         roles,
         state,
         api,
+        killSwitchesOpen,
+        killSwitchCount: ksCount,
         onStateChange,
         onSmartRotate: () => {
-          void api.smartRotateCi?.({
-            avoidLiveHolders: Boolean(state.assignGuard),
-            allowLiveOverlap: !state.assignGuard,
-          });
+          void handleSmartRotateClick(api, state);
         },
-        onJumpKillSwitches: () => {
-          checkCard.scrollIntoView?.({ behavior: "smooth", block: "start" });
-          const orgField = checkCard.querySelector?.('[data-focus-key="assign-org"]');
-          orgField?.focus?.();
+        onToggleKillSwitches: () => {
+          killSwitchesOpen = !killSwitchesOpen;
+          onRerender();
         },
         onSmartFill: () => {
           const prevChoices = new Map(choicesByKey);
@@ -787,42 +782,45 @@ export function createAssignView() {
           choicesByKey.clear();
           sendsByKey.clear();
           storeEdits(roles, nextChoices, nextSends);
-          const filled = nextChoices.filter(Boolean).length;
-          api.showToast(
-            filled
-              ? `Smart fill matched ${pluralize(filled, "role")} of ${roles.length}.`
-              : "No eligible CI accounts available for Smart fill.",
-            filled ? "ok" : "warn",
-            {
-              actionLabel: "Undo",
-              onAction: () => {
-                choicesByKey.clear();
-                for (const [k, v] of prevChoices) {
-                  choicesByKey.set(k, v);
-                }
-                sendsByKey.clear();
-                for (const [k, v] of prevSends) {
-                  sendsByKey.set(k, v);
-                }
-                onRerender();
-              },
+          const picked = nextChoices.filter(Boolean);
+          const uniqueTargets = [...new Set(picked)];
+          const toastText = picked.length
+            ? uniqueTargets.length === 1
+              ? `Smart fill packed ${pluralize(picked.length, "role")} onto ${accountDisplayName(accounts, uniqueTargets[0])} (burn-first).`
+              : `Smart fill matched ${pluralize(picked.length, "role")} across ${pluralize(uniqueTargets.length, "account")}.`
+            : "No eligible CI accounts available for Smart fill.";
+          api.showToast(toastText, picked.length ? "ok" : "warn", {
+            actionLabel: "Undo",
+            onAction: () => {
+              choicesByKey.clear();
+              for (const [k, v] of prevChoices) {
+                choicesByKey.set(k, v);
+              }
+              sendsByKey.clear();
+              for (const [k, v] of prevSends) {
+                sendsByKey.set(k, v);
+              }
+              onRerender();
             },
-          );
+          });
           onRerender();
         },
       }),
     );
 
-    const lastCheck = api.getLastRoleCheck();
-    if (roles.length && lastCheck?.killSwitches?.length) {
-      const quickKs = el("section", "surface-card");
-      quickKs.appendChild(el("h2", "card-title", "Kill switches"));
-      const ksList = el("ul", "check-results");
-      for (const ks of killSwitchRows(lastCheck)) {
-        ksList.appendChild(buildKillSwitchItem(ks, api, onRerender));
-      }
-      quickKs.appendChild(ksList);
-      root.appendChild(quickKs);
+    if (killSwitchesOpen) {
+      root.appendChild(
+        buildKillSwitchesCard({
+          lastCheck,
+          checkOrg,
+          api,
+          onRerender,
+          onClose: () => {
+            killSwitchesOpen = false;
+            onRerender();
+          },
+        }),
+      );
     }
 
     const notice = catalogNotice(catalog, Date.now());
@@ -847,71 +845,6 @@ export function createAssignView() {
 
     root.appendChild(checkCard);
     return root;
-  }
-
-  function buildRoleCheckAndKillSwitches(api, onRerender) {
-    const card = el("section", "surface-card role-check-card");
-    const head = el("div", "card-head");
-    head.appendChild(el("h2", "card-title", "Check roles and kill switches"));
-    head.appendChild(
-      el(
-        "p",
-        "muted",
-        "Verify GitHub organization secrets and manage organization lane kill switches.",
-      ),
-    );
-    card.appendChild(head);
-
-    const form = el("form", "inline-form");
-    const orgInput = el("input");
-    orgInput.type = "text";
-    orgInput.setAttribute("data-focus-key", "assign-org");
-    orgInput.autocomplete = "off";
-    orgInput.placeholder = "octo-org (optional)";
-    orgInput.value = checkOrg;
-    orgInput.addEventListener("input", () => {
-      checkOrg = orgInput.value;
-    });
-    labeled(form, "Organization", orgInput);
-
-    const runBtn = el("button", "btn secondary sm", "Check roles");
-    runBtn.type = "submit";
-    form.appendChild(runBtn);
-    card.appendChild(form);
-
-    const status = el("p", "muted panel-status", checkStatus);
-    card.appendChild(status);
-
-    const resultsList = el("ul", "check-results");
-    renderCheckResults(resultsList, api.getLastRoleCheck(), api, onRerender);
-    card.appendChild(resultsList);
-
-    form.addEventListener("submit", async (event) => {
-      event.preventDefault();
-      runBtn.disabled = true;
-      checkStatus = "Reading GitHub secrets...";
-      status.textContent = checkStatus;
-      try {
-        const result = await api.checkRoles(orgInput.value);
-        if (!result.ok) {
-          checkStatus = refused(result.body);
-          status.textContent = checkStatus;
-          return;
-        }
-        const lines = roleCheckLines(result.body);
-        checkStatus = lines.length
-          ? `Checked ${new Date(result.body.checkedAt).toLocaleString()}`
-          : "No role secrets found.";
-        onRerender();
-      } catch (error) {
-        checkStatus = `Request failed: ${error}`;
-        status.textContent = checkStatus;
-      } finally {
-        runBtn.disabled = false;
-      }
-    });
-
-    return card;
   }
 
   return { render };
