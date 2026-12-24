@@ -70,6 +70,22 @@ function reportChange(api, okText, onConfigChanged, onSuccess) {
   };
 }
 
+function addAll(parent, items) {
+  for (const item of items) {
+    if (item) {
+      parent.appendChild(item);
+    }
+  }
+  return parent;
+}
+
+function wireActionBtn(btn, api, key, ariaLabel) {
+  btn.dataset.actionKey = key;
+  btn.setAttribute("aria-label", ariaLabel);
+  btn.disabled = isControlBusy(api, key);
+  return btn;
+}
+
 function setBusyAttr(node, busy) {
   node.disabled = busy;
   if (busy) {
@@ -136,11 +152,11 @@ function updatePairPreview(rawText, previewBox, submitBtn, bundleInput) {
   bundleInput.removeAttribute("aria-invalid");
   const { machine, label, baseUrl, pinnedPublicKey } = parsed.bundle;
   const PINNED_KEY_PREVIEW_LEN = 32;
-  previewBox.appendChild(el("strong", null, `${label} (${machine})`));
-  previewBox.appendChild(el("span", "mono", baseUrl));
-  previewBox.appendChild(
+  addAll(previewBox, [
+    el("strong", null, `${label} (${machine})`),
+    el("span", "mono", baseUrl),
     el("span", "mono muted", `Key: ${pinnedPublicKey.slice(0, PINNED_KEY_PREVIEW_LEN)}...`),
-  );
+  ]);
   submitBtn.disabled = false;
   return parsed.bundle;
 }
@@ -200,20 +216,29 @@ function submitPairDialog(fields, submitBtn, api, onSuccess) {
     scope: fields.scopeSelect.value,
     label: fields.labelInput.value.trim() || undefined,
   };
-  void pairRemotePeer(api, fields.bundleInput.value, opts, (res) => {
-    if (!res.ok) {
-      const msg = refused(res.body);
-      fields.errorBox.textContent = msg;
-      fields.errorBox.hidden = false;
-      api.showToast?.(msg, "error");
-      submitBtn.disabled = false;
-      return;
-    }
-    const peerLabel = res.body?.peer?.label || parsed.label;
-    const msg = summarizeInitialSync(peerLabel, res.body?.initialSync);
-    api.showToast?.(msg, res.body?.initialSync?.error ? "warn" : "ok");
-    onSuccess();
-  });
+  let succeeded = false;
+  void Promise.resolve(
+    pairRemotePeer(api, fields.bundleInput.value, opts, (res) => {
+      if (!res.ok) {
+        const msg = refused(res.body);
+        fields.errorBox.textContent = msg;
+        fields.errorBox.hidden = false;
+        api.showToast?.(msg, "error");
+        return;
+      }
+      succeeded = true;
+      const peerLabel = res.body?.peer?.label || parsed.label;
+      const msg = summarizeInitialSync(peerLabel, res.body?.initialSync);
+      api.showToast?.(msg, res.body?.initialSync?.error ? "warn" : "ok");
+      onSuccess();
+    }),
+  )
+    .catch(() => null)
+    .finally(() => {
+      if (!succeeded) {
+        submitBtn.disabled = false;
+      }
+    });
 }
 
 function openPairMachineDialog({ api, onPaired }) {
@@ -229,16 +254,13 @@ function openPairMachineDialog({ api, onPaired }) {
   form.appendChild(heading);
 
   const fields = buildPairDialogBody();
-  form.appendChild(fields.bodyBox);
-  const actions = el("div", "confirm-dialog-actions");
-  const cancelBtn = el("button", "btn quiet sm", "Cancel");
-  cancelBtn.type = "button";
-  const submitBtn = el("button", "btn primary sm", "Pair machine");
-  submitBtn.type = "submit";
-  submitBtn.disabled = true;
-  actions.appendChild(cancelBtn);
-  actions.appendChild(submitBtn);
-  form.appendChild(actions);
+  const cancelBtn = Object.assign(el("button", "btn quiet sm", "Cancel"), { type: "button" });
+  const submitBtn = Object.assign(el("button", "btn primary sm", "Pair machine"), {
+    type: "submit",
+    disabled: true,
+  });
+  const actions = addAll(el("div", "confirm-dialog-actions"), [cancelBtn, submitBtn]);
+  addAll(form, [fields.bodyBox, actions]);
   dialog.appendChild(form);
 
   let closed = false;
@@ -343,43 +365,40 @@ function buildToggleRow(options) {
   const inputId = `fleet-toggle-${toggleSeq}`;
   const captionId = `${inputId}-caption`;
   const row = el("div", "fleet-toggle-row");
-  const box = el("input");
-  box.type = "checkbox";
-  box.id = inputId;
-  box.checked = Boolean(checked);
-  box.disabled = Boolean(disabled);
+  const box = Object.assign(el("input"), {
+    type: "checkbox",
+    id: inputId,
+    checked: Boolean(checked),
+    disabled: Boolean(disabled),
+  });
   if (actionKey) {
     box.dataset.actionKey = actionKey;
   }
   box.setAttribute("aria-describedby", captionId);
   box.addEventListener("change", () => onChange(box.checked, box));
-  row.appendChild(box);
-  const copy = el("div", "fleet-toggle-copy");
-  const titleLabel = el("label", "fleet-toggle-title", title);
-  titleLabel.htmlFor = inputId;
+  const titleLabel = Object.assign(el("label", "fleet-toggle-title", title), { htmlFor: inputId });
   titleLabel.setAttribute("for", inputId);
-  copy.appendChild(titleLabel);
-  const captionEl = el("span", "fleet-toggle-caption", caption);
-  captionEl.id = captionId;
-  copy.appendChild(captionEl);
-  if (detailsNode) {
-    copy.appendChild(detailsNode);
-  }
-  row.appendChild(copy);
-  return row;
+  const captionEl = Object.assign(el("span", "fleet-toggle-caption", caption), { id: captionId });
+  const copy = addAll(el("div", "fleet-toggle-copy"), [titleLabel, captionEl, detailsNode]);
+  return addAll(row, [box, copy]);
 }
 
-async function runTogglePatch(box, nextValue, runPatch) {
-  setBusyAttr(box, true);
+async function runOptimisticPatch(node, revert, runPatch) {
+  setBusyAttr(node, true);
   let ok = false;
   try {
-    ok = Boolean((await runPatch())?.ok);
+    await runPatch(() => {
+      ok = true;
+    });
+  } catch {
+    ok = false;
   } finally {
     if (!ok) {
-      box.checked = !nextValue;
+      revert();
     }
-    setBusyAttr(box, false);
+    setBusyAttr(node, false);
   }
+  return ok;
 }
 
 function buildMachineLabelForm(options) {
@@ -457,16 +476,15 @@ function appendBundleSection(card, config, api, { bundlePreviewOpen, onToggleBun
 export function buildThisMachineCard(options) {
   const { config, dashboard, api, onConfigChanged, onAutomationChanged } = options;
   const card = el("section", "surface-card this-machine-card");
-  const head = el("div", "card-head-row");
-  head.appendChild(el("h2", "card-title", "This machine"));
-  head.appendChild(el("span", "badge mono", config?.machineId || dashboard?.machineId || "local"));
-  card.appendChild(head);
-  card.appendChild(buildMachineLabelForm(options));
-
-  const kv = el("dl", "kv-list");
-  kv.appendChild(el("dt", null, "Mesh listen address"));
-  kv.appendChild(el("dd", "mono", config?.meshListenAddress || "Not configured"));
-  card.appendChild(kv);
+  const head = addAll(el("div", "card-head-row"), [
+    el("h2", "card-title", "This machine"),
+    el("span", "badge mono", config?.machineId || dashboard?.machineId || "local"),
+  ]);
+  const kv = addAll(el("dl", "kv-list"), [
+    el("dt", null, "Mesh listen address"),
+    el("dd", "mono", config?.meshListenAddress || "Not configured"),
+  ]);
+  addAll(card, [head, buildMachineLabelForm(options), kv]);
 
   const syncPaused = Boolean(config ? config.syncPaused : dashboard?.syncPaused);
   const autoRotEnabled = Boolean(
@@ -475,11 +493,16 @@ export function buildThisMachineCard(options) {
   const toggles = el("div", "fleet-toggles");
   const machineBusy = isControlBusy(api, "fleet:machine");
   const togglePatch = (patch, msg, extra) => (next, box) => {
-    const onDone = reportChange(api, msg(next), () => {
+    const afterChange = () => {
       onConfigChanged?.();
       extra?.();
-    });
-    void runTogglePatch(box, next, () => patchFleetMachine(api, patch(next), onDone));
+    };
+    const revert = () => {
+      box.checked = !next;
+    };
+    void runOptimisticPatch(box, revert, (markOk) =>
+      patchFleetMachine(api, patch(next), reportChange(api, msg(next), afterChange, markOk)),
+    );
   };
   toggles.appendChild(
     buildToggleRow({
@@ -652,7 +675,6 @@ function appendRemoteSwitchControls(ctrl, options) {
 function buildRemoteReleaseButton(peer, side, accounts, api, onConfigChanged) {
   const acct = (accounts || []).find((candidate) => sameEmail(candidate.email, side.liveAccount));
   const holdingName = acct ? uniqueName(acct, accounts) : side.liveAccount;
-  const relActionKey = `release:${peer.machine}:${side.side}`;
   const relBtn = actionButton("Release", "btn quiet sm", () => {
     void confirmAndReleaseRemoteSide({
       machineId: peer.machine,
@@ -663,22 +685,26 @@ function buildRemoteReleaseButton(peer, side, accounts, api, onConfigChanged) {
       onDone: (res) => res.ok && onConfigChanged?.(),
     });
   });
-  relBtn.dataset.actionKey = relActionKey;
-  relBtn.disabled = isControlBusy(api, relActionKey);
-  relBtn.setAttribute("aria-label", `Release ${peer.label} ${shortSideLabel(side.side)}`);
-  return relBtn;
+  return wireActionBtn(
+    relBtn,
+    api,
+    `release:${peer.machine}:${side.side}`,
+    `Release ${peer.label} ${shortSideLabel(side.side)}`,
+  );
 }
 
 function buildRemoteSideControls(options) {
   const { peer, side, accounts, syncPaused, api } = options;
   const row = el("div", "remote-side-line");
-  const info = el("div", "remote-side-info");
   const sideOnline = Boolean(peer.online && !peer.paused && side.online);
   const liveText = side.liveAccount || (sideOnline ? "Holding nothing" : "Offline");
-  info.appendChild(decorativeDot(sideOnline ? (side.liveAccount ? "ok" : "idle") : "offline"));
-  info.appendChild(el("strong", null, shortSideLabel(side.side)));
-  info.appendChild(el("span", "muted", liveText));
-  row.appendChild(info);
+  row.appendChild(
+    addAll(el("div", "remote-side-info"), [
+      decorativeDot(sideOnline ? (side.liveAccount ? "ok" : "idle") : "offline"),
+      el("strong", null, shortSideLabel(side.side)),
+      el("span", "muted", liveText),
+    ]),
+  );
 
   const canOperate = sideOnline && peer.scope === "fullOperator" && !syncPaused;
   if (!canOperate) {
@@ -703,10 +729,12 @@ function buildRemoteSideControls(options) {
 }
 
 function buildScopeSelector(peer, api, onConfigChanged, onClearTestResult) {
-  const select = el("select", "remote-peer-scope");
-  const patchKey = peerPatchActionKey(peer.machine);
-  select.dataset.actionKey = patchKey;
-  select.setAttribute("aria-label", `Trust scope for ${peer.label}`);
+  const select = wireActionBtn(
+    el("select", "remote-peer-scope"),
+    api,
+    peerPatchActionKey(peer.machine),
+    `Trust scope for ${peer.label}`,
+  );
   const choices = INLINE_SCOPE_CHOICES.slice();
   if (peer.scope && !choices.some(([val]) => val === peer.scope)) {
     choices.push([peer.scope, peer.scope]);
@@ -716,56 +744,50 @@ function buildScopeSelector(peer, api, onConfigChanged, onClearTestResult) {
   }
   let currentScope = peer.scope || "fullOperator";
   select.value = currentScope;
-  select.disabled = isControlBusy(api, patchKey);
   select.addEventListener("change", async () => {
     const nextScope = select.value;
-    setBusyAttr(select, true);
-    let ok = false;
-    try {
-      const res = await patchRemotePeer(
-        api,
-        peer.machine,
-        { scope: nextScope },
-        reportChange(api, `Updated trust scope for ${peer.label}.`, onConfigChanged, () =>
-          onClearTestResult?.(peer.machine),
-        ),
-      );
-      ok = Boolean(res?.ok);
-    } finally {
-      if (ok) {
-        currentScope = nextScope;
-      } else {
+    const ok = await runOptimisticPatch(
+      select,
+      () => {
         select.value = currentScope;
-      }
-      setBusyAttr(select, false);
+      },
+      (markOk) =>
+        patchRemotePeer(
+          api,
+          peer.machine,
+          { scope: nextScope },
+          reportChange(api, `Updated trust scope for ${peer.label}.`, onConfigChanged, () => {
+            markOk();
+            onClearTestResult?.(peer.machine);
+          }),
+        ),
+    );
+    if (ok) {
+      currentScope = nextScope;
     }
   });
   return select;
 }
 
 function buildPeerIdentityBox(peer, at, testOutcome) {
-  const idBox = el("div", "remote-peer-id");
-  const titleLine = el("div", "peer-title-line");
-  titleLine.appendChild(decorativeDot(peer.paused ? "paused" : peer.online ? "ok" : "warn"));
-  titleLine.appendChild(el("strong", null, peer.label || peer.machine));
-  titleLine.appendChild(el("span", "badge mono", peer.machine));
-  if (peer.appVersion) {
-    const ver = el("span", "badge mono", shortVersion(peer.appVersion));
-    ver.title = peer.appVersion;
-    titleLine.appendChild(ver);
-  }
-  if (peer.versionDrift) {
-    titleLine.appendChild(el("span", "badge drift", "Version drift"));
-  }
-  idBox.appendChild(titleLine);
-  idBox.appendChild(el("p", "muted", peerStatusText(peer, at)));
-  if (peer.lastSyncError) {
-    idBox.appendChild(el("p", "say crit", peer.lastSyncError));
-  }
-  if (testOutcome) {
-    idBox.appendChild(el("p", `say ${testOutcome.kind}`, testOutcome.text));
-  }
-  return idBox;
+  const ver = peer.appVersion
+    ? Object.assign(el("span", "badge mono", shortVersion(peer.appVersion)), {
+        title: peer.appVersion,
+      })
+    : null;
+  const titleLine = addAll(el("div", "peer-title-line"), [
+    decorativeDot(peer.paused ? "paused" : peer.online ? "ok" : "warn"),
+    el("strong", null, peer.label || peer.machine),
+    el("span", "badge mono", peer.machine),
+    ver,
+    peer.versionDrift && el("span", "badge drift", "Version drift"),
+  ]);
+  return addAll(el("div", "remote-peer-id"), [
+    titleLine,
+    el("p", "muted", peerStatusText(peer, at)),
+    peer.lastSyncError && el("p", "say crit", peer.lastSyncError),
+    testOutcome && el("p", `say ${testOutcome.kind}`, testOutcome.text),
+  ]);
 }
 
 function formatPeerTestOutcome(data) {
@@ -780,7 +802,6 @@ function formatPeerTestOutcome(data) {
 }
 
 function buildPeerTestButton(peer, api, onTestResult) {
-  const testKey = peerTestActionKey(peer.machine);
   const peerName = peer.label || peer.machine;
   const testBtn = actionButton("Test", "btn secondary sm", async () => {
     setBusyAttr(testBtn, true);
@@ -801,14 +822,10 @@ function buildPeerTestButton(peer, api, onTestResult) {
       setBusyAttr(testBtn, false);
     }
   });
-  testBtn.dataset.actionKey = testKey;
-  testBtn.setAttribute("aria-label", `Test ${peerName}`);
-  testBtn.disabled = isControlBusy(api, testKey);
-  return testBtn;
+  return wireActionBtn(testBtn, api, peerTestActionKey(peer.machine), `Test ${peerName}`);
 }
 
 function buildPeerPauseButton(peer, api, onConfigChanged, onClearTestResult) {
-  const patchKey = peerPatchActionKey(peer.machine);
   const label = peer.paused ? "Resume" : "Pause";
   const peerName = peer.label || peer.machine;
   const pauseBtn = actionButton(label, "btn secondary sm", () => {
@@ -818,14 +835,10 @@ function buildPeerPauseButton(peer, api, onConfigChanged, onClearTestResult) {
     );
     void patchRemotePeer(api, peer.machine, { paused: !peer.paused }, onDone);
   });
-  pauseBtn.dataset.actionKey = patchKey;
-  pauseBtn.setAttribute("aria-label", `${label} ${peerName}`);
-  pauseBtn.disabled = isControlBusy(api, patchKey);
-  return pauseBtn;
+  return wireActionBtn(pauseBtn, api, peerPatchActionKey(peer.machine), `${label} ${peerName}`);
 }
 
 function buildPeerRemoveButton(peer, api, onConfigChanged, onClearTestResult) {
-  const deleteKey = peerDeleteActionKey(peer.machine);
   const peerName = peer.label || peer.machine;
   const removeBtn = actionButton("Unpair", "btn danger sm", async () => {
     const ask = api.confirm || confirmAction;
@@ -842,24 +855,20 @@ function buildPeerRemoveButton(peer, api, onConfigChanged, onClearTestResult) {
       void deleteRemotePeer(api, peer.machine, onDone);
     }
   });
-  removeBtn.dataset.actionKey = deleteKey;
-  removeBtn.setAttribute("aria-label", `Unpair ${peerName}`);
-  removeBtn.disabled = isControlBusy(api, deleteKey);
-  return removeBtn;
+  return wireActionBtn(removeBtn, api, peerDeleteActionKey(peer.machine), `Unpair ${peerName}`);
 }
 
 function buildPairedPeerRow(options) {
   const { peer, at, api, testOutcome, onTestResult, onClearTestResult, onConfigChanged } = options;
   const li = el("li", "remote-peer-row");
   const head = el("div", "remote-peer-head");
-  head.appendChild(buildPeerIdentityBox(peer, at, testOutcome));
-
-  const controls = el("div", "remote-peer-controls");
-  controls.appendChild(buildScopeSelector(peer, api, onConfigChanged, onClearTestResult));
-  controls.appendChild(buildPeerTestButton(peer, api, onTestResult));
-  controls.appendChild(buildPeerPauseButton(peer, api, onConfigChanged, onClearTestResult));
-  controls.appendChild(buildPeerRemoveButton(peer, api, onConfigChanged, onClearTestResult));
-  head.appendChild(controls);
+  const controls = addAll(el("div", "remote-peer-controls"), [
+    buildScopeSelector(peer, api, onConfigChanged, onClearTestResult),
+    buildPeerTestButton(peer, api, onTestResult),
+    buildPeerPauseButton(peer, api, onConfigChanged, onClearTestResult),
+    buildPeerRemoveButton(peer, api, onConfigChanged, onClearTestResult),
+  ]);
+  addAll(head, [buildPeerIdentityBox(peer, at, testOutcome), controls]);
   li.appendChild(head);
 
   const liveSides = peer.liveSides || [];

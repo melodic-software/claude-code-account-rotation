@@ -121,7 +121,14 @@ test("fleet-view deduplicates Usage Alerts with Burn queue link, preserves draft
     let switchedTo = null;
     const dashboard = {
       ...makeSampleDashboard([makeAccount("a@example.com")]),
-      alerts: [{ account: "a@example.com", window: "7-day", level: "warn", threshold: 70 }],
+      alerts: [
+        {
+          account: "a@example.com",
+          window: "7-day",
+          level: "warn",
+          threshold: 70,
+        },
+      ],
     };
     const view = createFleetView();
     const render = () =>
@@ -180,7 +187,12 @@ test("accounts-view disables Delete selected at 0, uses singular Delete file CTA
     const toasts = [];
     const api = makeStubApi({
       fetchOldCredentials: async () => [
-        { path: "quarantine/one.json", area: "quarantine", ageSeconds: 120, sizeBytes: 64 },
+        {
+          path: "quarantine/one.json",
+          area: "quarantine",
+          ageSeconds: 120,
+          sizeBytes: 64,
+        },
       ],
       confirm: async (opts) => {
         confirms.push(opts);
@@ -188,7 +200,10 @@ test("accounts-view disables Delete selected at 0, uses singular Delete file CTA
       },
       showToast: (text, kind) => toasts.push({ text, kind }),
       mutate: async (_url, _m, _b, onDone) => {
-        const res = { ok: true, body: { deleted: ["quarantine/one.json"], refused: [] } };
+        const res = {
+          ok: true,
+          body: { deleted: ["quarantine/one.json"], refused: [] },
+        };
         onDone?.(res);
         return res;
       },
@@ -306,5 +321,348 @@ test("ledger-grid sets aria-colspan, omits aria-controls when collapsed, hides s
 
     const startBtn = strip.findAll((n) => n.dataset?.actionKey === "start:wsl")[0];
     assert.ok(startBtn, "Start side button has data-action-key");
+  });
+});
+
+test("accounts-view Delete selected sends POST /api/old-credentials/delete once without nested runAction double-lock", async () => {
+  await withDom(async () => {
+    const { createAccountsView } = await loadMod("views/accounts-view.js");
+    const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
+    const inFlight = new Set();
+    const sent = [];
+    const toasts = [];
+    const runAction = async (key, work) => {
+      if (key && inFlight.has(key)) {
+        return { skipped: true };
+      }
+      if (key) {
+        inFlight.add(key);
+      }
+      try {
+        return await work();
+      } finally {
+        if (key) {
+          inFlight.delete(key);
+        }
+      }
+    };
+    const api = makeStubApi({
+      fetchOldCredentials: async () => [
+        {
+          path: "quarantine/one.json",
+          area: "quarantine",
+          ageSeconds: 120,
+          sizeBytes: 64,
+        },
+      ],
+      confirm: async () => true,
+      showToast: (text, kind) => toasts.push({ text, kind }),
+      isActionInFlight: (key) => inFlight.has(key),
+      runAction,
+      mutate: (url, method, body, onDone, actionKey) =>
+        runAction(actionKey || `${method}:${url}`, async () => {
+          sent.push({ url, method, body, actionKey });
+          onDone?.({ ok: true, body: { deleted: body.paths, refused: [] } });
+        }),
+    });
+
+    const view = createAccountsView();
+    const render = () =>
+      view.render({
+        dashboard: makeSampleDashboard([makeAccount("a@example.com")]),
+        sides: [],
+        state: { ...DEFAULT_VIEW_V2 },
+        policy: {},
+        api,
+        onStateChange: () => {},
+        onInspect: () => {},
+        onAddAccount: () => {},
+        onRerender: () => {},
+      });
+
+    let dom = render();
+    dom
+      .findAll((n) => n.tagName === "BUTTON" && n.textContent === "Scan files")[0]
+      .dispatch("click");
+    await new Promise((r) => setImmediate(r));
+    dom = render();
+
+    const box = dom
+      .findAll((n) => n.className === "cleanup-row")[0]
+      .findAll((n) => n.type === "checkbox")[0];
+    box.checked = true;
+    box.dispatch("change");
+
+    const delBtn = dom.findAll(
+      (n) => n.tagName === "BUTTON" && n.collectText().includes("Delete selected"),
+    )[0];
+    delBtn.dispatch("click");
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].url, "/api/old-credentials/delete");
+    assert.equal(sent[0].method, "POST");
+    assert.equal(toasts[0].kind, "ok");
+
+    inFlight.add("accounts:delete-old-creds");
+    delBtn.dispatch("click");
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+    inFlight.delete("accounts:delete-old-creds");
+    assert.equal(sent.length, 1);
+    assert.equal(toasts.at(-1).kind, "error");
+  });
+});
+
+test("fleet-peers preserves toggle and scope when api.mutate calls onDone({ok:true}) and resolves undefined, and re-enables Pair on reject/skip", async () => {
+  await withDom(async (doc) => {
+    const { buildThisMachineCard, buildPairedMachinesCard } = await loadMod("views/fleet-peers.js");
+    const dashboard = makeSampleDashboard([makeAccount("a@example.com")]);
+    const config = {
+      machineId: "local-1",
+      machineLabel: "Local",
+      syncPaused: false,
+      apiKeyAutoRotationEnabled: false,
+      remotePeers: [
+        {
+          machine: "peer-1",
+          label: "Peer 1",
+          scope: "fullOperator",
+          paused: false,
+          online: true,
+        },
+      ],
+    };
+
+    let mode = "ok";
+    const api = makeStubApi({
+      mutate: async (_url, _method, _body, onDone) => {
+        if (mode === "ok") {
+          onDone?.({ ok: true, body: {} });
+          return undefined;
+        }
+        if (mode === "skipped") {
+          return { skipped: true };
+        }
+        if (mode === "reject") {
+          throw new Error("network timeout");
+        }
+        onDone?.({ ok: false, body: { error: "denied" } });
+        return undefined;
+      },
+    });
+
+    const machineCard = buildThisMachineCard({ config, dashboard, api });
+    const isoBox = machineCard.findAll((n) => n.tagName === "INPUT" && n.type === "checkbox")[0];
+    isoBox.checked = true;
+    isoBox.dispatch("change");
+    await new Promise((r) => setImmediate(r));
+    assert.equal(
+      isoBox.checked,
+      true,
+      "successful toggle must stay checked when mutate resolves undefined",
+    );
+
+    mode = "fail";
+    isoBox.checked = false;
+    isoBox.dispatch("change");
+    await new Promise((r) => setImmediate(r));
+    assert.equal(isoBox.checked, true, "failed toggle must revert");
+
+    mode = "ok";
+    const peersCard = buildPairedMachinesCard({
+      config,
+      dashboard,
+      sides: [],
+      policy: {},
+      api,
+      at: NOW,
+      testResults: {},
+    });
+    const scopeSelect = peersCard.findAll((n) => n.className.includes("remote-peer-scope"))[0];
+    scopeSelect.value = "readOnlyTelemetry";
+    scopeSelect.dispatch("change");
+    await new Promise((r) => setImmediate(r));
+    assert.equal(
+      scopeSelect.value,
+      "readOnlyTelemetry",
+      "successful scope change must not revert when mutate resolves undefined",
+    );
+
+    mode = "skipped";
+    scopeSelect.value = "fullOperator";
+    scopeSelect.dispatch("change");
+    await new Promise((r) => setImmediate(r));
+    assert.equal(scopeSelect.value, "readOnlyTelemetry", "skipped scope change must revert");
+
+    const pairBtn = peersCard.findAll(
+      (n) => n.tagName === "BUTTON" && n.collectText().includes("Pair a machine"),
+    )[0];
+    pairBtn.dispatch("click");
+    const dialog = doc.body.findAll((n) => n.tagName === "DIALOG")[0];
+    const area = dialog.findAll((n) => n.tagName === "TEXTAREA")[0];
+    const submitBtn = dialog.findAll((n) => n.tagName === "BUTTON" && n.type === "submit")[0];
+    const form = dialog.findAll((n) => n.tagName === "FORM")[0];
+    area.value = JSON.stringify({
+      machine: "laptop-01",
+      label: "Laptop",
+      baseUrl: "https://peer-a.example.test:48215",
+      pinnedPublicKey: "v1:abcdefghijklmnopqrstuvwxyz",
+    });
+    area.dispatch("input");
+    assert.equal(submitBtn.disabled, false);
+
+    mode = "reject";
+    form.dispatch("submit", { preventDefault: () => {} });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(submitBtn.disabled, false, "Pair submit button must re-enable after rejection");
+
+    mode = "skipped";
+    form.dispatch("submit", { preventDefault: () => {} });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(submitBtn.disabled, false, "Pair submit button must re-enable after skipped lock");
+  });
+});
+
+test("fleet-view formats local times via format.js, locks loading diagnostics buttons against syncActionButtons, shows Retrying..., and forwards status AbortSignal", async () => {
+  await withDom(async (doc) => {
+    const { createFleetView } = await loadMod("views/fleet-view.js");
+    const { attachStudioApi } = await loadMod("studio-api.js");
+    const { syncActionButtons } = await loadMod("studio-drawer.js");
+
+    let resolveConfig;
+    let resolveDiag;
+    const statusSignals = [];
+    let configCalls = 0;
+
+    const getHandlers = {
+      "/api/fleet/config": () => {
+        configCalls += 1;
+        return configCalls === 1
+          ? Promise.resolve({ ok: false, status: 503, body: { error: "unavailable" } })
+          : new Promise((resolve) => {
+              resolveConfig = resolve;
+            });
+      },
+      "/api/diagnostics": () =>
+        new Promise((resolve) => {
+          resolveDiag = resolve;
+        }),
+      "/api/status": (opts) => {
+        statusSignals.push(opts?.signal || null);
+        return new Promise(() => {});
+      },
+    };
+
+    const api = makeStubApi({
+      send: (url, method, _body, opts) => {
+        const handler = method === "GET" ? getHandlers[url] : null;
+        return handler ? handler(opts) : Promise.resolve({ ok: true, status: 200, body: {} });
+      },
+    });
+    attachStudioApi(api);
+
+    const view = createFleetView();
+    let currentDom = null;
+    const rerender = () => {
+      currentDom = view.render({
+        dashboard: makeSampleDashboard([makeAccount("a@example.com")]),
+        sides: [],
+        remoteControl: { running: false },
+        state: {},
+        policy: {},
+        api,
+        onStateChange: () => {},
+        onInspect: () => {},
+        onRerender: rerender,
+        onBackgroundRerender: rerender,
+      });
+      doc.body.replaceChildren(currentDom);
+    };
+
+    rerender();
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+
+    const retryBtn = currentDom.findAll(
+      (n) => n.tagName === "BUTTON" && n.textContent === "Retry",
+    )[0];
+    assert.ok(retryBtn);
+    retryBtn.dispatch("click");
+    const retryingBtn = currentDom.findAll(
+      (n) => n.tagName === "BUTTON" && n.textContent === "Retrying...",
+    )[0];
+    assert.ok(retryingBtn, "foreground reloadConfig must immediately render Retrying...");
+    assert.equal(retryingBtn.disabled, true);
+    resolveConfig({
+      ok: true,
+      status: 200,
+      body: { machineId: "m1", remotePeers: [] },
+    });
+    await new Promise((r) => setImmediate(r));
+
+    const loadDiagBtn = currentDom.findAll((n) => n.dataset?.actionKey === "fleet:diagnostics")[0];
+    loadDiagBtn.dispatch("click");
+    const loadingDiagBtn = currentDom.findAll(
+      (n) => n.dataset?.actionKey === "fleet:diagnostics",
+    )[0];
+    assert.equal(loadingDiagBtn.disabled, true);
+    assert.equal(loadingDiagBtn.getAttribute("data-base-disabled"), "true");
+
+    syncActionButtons(new Set());
+    assert.equal(
+      loadingDiagBtn.disabled,
+      true,
+      "syncActionButtons must not unlock fleet:diagnostics while local loading is active",
+    );
+
+    resolveDiag({
+      ok: true,
+      status: 200,
+      body: {
+        entries: [
+          {
+            timestamp: "2026-12-24T12:34:56Z",
+            level: "info",
+            category: "app",
+            message: "ok",
+          },
+          {
+            timestamp: "not-a-date",
+            level: "warn",
+            category: "app",
+            message: "fallback",
+          },
+        ],
+      },
+    });
+    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setImmediate(r));
+
+    const ringItems = currentDom.findAll((n) => n.className === "diag-ring-entry");
+    assert.equal(ringItems.length, 2);
+    assert.match(ringItems[0].children[0].textContent, /^\d{2}:\d{2}:\d{2}$/);
+    assert.equal(ringItems[1].children[0].textContent, "not-a-date");
+
+    const statusBtn = currentDom.findAll((n) => n.dataset?.actionKey === "fleet:status-json")[0];
+    statusBtn.dispatch("click");
+    const loadingStatusBtn = currentDom.findAll(
+      (n) => n.dataset?.actionKey === "fleet:status-json",
+    )[0];
+    assert.equal(loadingStatusBtn.getAttribute("data-base-disabled"), "true");
+    syncActionButtons(new Set());
+    assert.equal(loadingStatusBtn.disabled, true);
+    assert.equal(statusSignals.length, 1);
+    assert.ok(statusSignals[0], "fetchCompactStatus must forward AbortSignal to api.send");
+    assert.equal(statusSignals[0].aborted, false);
+
+    loadingStatusBtn.dispatch("click");
+    assert.equal(statusSignals.length, 2);
+    assert.equal(
+      statusSignals[0].aborted,
+      true,
+      "superseded status request must abort previous signal",
+    );
   });
 });

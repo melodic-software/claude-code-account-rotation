@@ -130,11 +130,16 @@ export function startApp(runtime) {
   let renderedTab = null;
   let uiSyncTimer = null;
   let announceTimer = null;
+  let focusFlushTimer = null;
   let uiDirty = false;
   let pendingViewRender = false;
   let pendingNavRender = false;
   let pendingDrawerRender = false;
-  const staleDomains = { housekeeping: false, fleetConfig: false, diagnostics: false };
+  const staleDomains = {
+    housekeeping: false,
+    fleetConfig: false,
+    diagnostics: false,
+  };
 
   function pruneStaleMachineFilter(nextDashboard) {
     if (!Array.isArray(nextDashboard?.remotePeers)) {
@@ -160,11 +165,8 @@ export function startApp(runtime) {
     if (!r) {
       return false;
     }
-    if (r.inProgress) {
-      return true;
-    }
     const at = Date.parse(currentDashboard.capturedAt) || Date.now();
-    return Boolean(r.lockedUntil && Date.parse(r.lockedUntil) > at);
+    return Boolean(r.inProgress || (r.lockedUntil && Date.parse(r.lockedUntil) > at));
   }
 
   pruneStaleMachineFilter(dashboard);
@@ -250,11 +252,13 @@ export function startApp(runtime) {
     mintTraceContext,
     onDomainInvalidated: handleDomainInvalidated,
     onAuthLost: () => eventStream.stop(),
+    onBootstrapSuccess: () => eventStream.start(),
     onStopCleanup: () => {
       lifecycle?.abort();
       clearInterval(liveAgoTimer);
       clearTimeout(uiSyncTimer);
       clearTimeout(announceTimer);
+      clearTimeout(focusFlushTimer);
       drawer.destroy?.();
       studio.destroy?.();
       changeTracker.destroy?.();
@@ -303,13 +307,8 @@ export function startApp(runtime) {
       page.appendChild(el("h1", null, "Account rotation is stopped"));
       page.appendChild(el("p", null, restartHint));
       for (const side of stoppedSides || []) {
-        page.appendChild(
-          el(
-            "p",
-            "muted",
-            `The ${side.side} side: ${side.detail}. Start it from the page once the tool is running again.`,
-          ),
-        );
+        const msg = `The ${side.side} side: ${side.detail}. Start it from the page once the tool is running again.`;
+        page.appendChild(el("p", "muted", msg));
       }
       document.body.replaceChildren(page);
     },
@@ -433,9 +432,9 @@ export function startApp(runtime) {
   }
 
   function renderDrawer() {
-    const restoreDrawerDisclosures = keepOpenDisclosures(inspectorHost);
+    const restore = keepOpenDisclosures(inspectorHost);
     drawer.render(buildDrawerCtx());
-    restoreDrawerDisclosures();
+    restore();
   }
 
   function attentionBadges() {
@@ -555,6 +554,8 @@ export function startApp(runtime) {
     return tools;
   }
 
+  const selectTab = (id) => onStateChange({ tab: id });
+
   function populatePrimaryNav(state, badges, settingsWasOpen) {
     navHost.replaceChildren();
     const inner = el("div", "primary-nav-inner");
@@ -582,7 +583,7 @@ export function startApp(runtime) {
       syncDot.setAttribute("aria-hidden", "true");
       syncPill.appendChild(syncDot);
       syncPill.appendChild(el("span", "nav-sync-label", syncInfo.label));
-      syncPill.addEventListener("click", () => onStateChange({ tab: "fleet" }));
+      syncPill.addEventListener("click", () => selectTab("fleet"));
       inner.appendChild(syncPill);
     }
 
@@ -591,9 +592,7 @@ export function startApp(runtime) {
     links.setAttribute("aria-label", "Primary navigation");
     for (const tab of NAV_TABS) {
       links.appendChild(
-        buildNavLink(tab, state.tab === tab.id, badges[tab.id] || 0, false, (id) =>
-          onStateChange({ tab: id }),
-        ),
+        buildNavLink(tab, state.tab === tab.id, badges[tab.id] || 0, false, selectTab),
       );
     }
     inner.appendChild(links);
@@ -626,9 +625,7 @@ export function startApp(runtime) {
       bottomNavHost.replaceChildren();
       for (const tab of NAV_TABS) {
         bottomNavHost.appendChild(
-          buildNavLink(tab, state.tab === tab.id, badges[tab.id] || 0, true, (id) =>
-            onStateChange({ tab: id }),
-          ),
+          buildNavLink(tab, state.tab === tab.id, badges[tab.id] || 0, true, selectTab),
         );
       }
     }
@@ -646,12 +643,9 @@ export function startApp(runtime) {
     const activeEl = document.activeElement;
     const filterOpen = Boolean(viewRoot.querySelector("details.filter-flyout[open]"));
     const hasLimitStops = Boolean(viewRoot.querySelector(".limit-stops"));
-    const activeInView =
-      Boolean(activeEl) &&
-      activeEl !== viewRoot &&
-      activeEl !== document.body &&
-      viewRoot.contains(activeEl);
-    return filterOpen || hasLimitStops || hasOpenExplainer(viewRoot) || activeInView;
+    const editingInView =
+      Boolean(activeEl) && viewRoot.contains(activeEl) && isEditableControl(activeEl);
+    return filterOpen || hasLimitStops || hasOpenExplainer(viewRoot) || editingInView;
   }
 
   function restoreViewScroll(tabChanged, savedScroll, savedWindowY) {
@@ -831,14 +825,10 @@ export function startApp(runtime) {
   }
   void reloadAutomationSettings();
 
-  function hasOpenDialog() {
-    return Boolean(document.querySelector("dialog[open]"));
-  }
-
+  const hasOpenDialog = () => Boolean(document.querySelector("dialog[open]"));
   /** @returns {NodeListOf<HTMLDetailsElement>} */
-  function openFlyouts() {
-    return document.querySelectorAll("details.filter-flyout[open], details.settings-flyout[open]");
-  }
+  const openFlyouts = () =>
+    document.querySelectorAll("details.filter-flyout[open], details.settings-flyout[open]");
 
   document.addEventListener(
     "click",
@@ -857,7 +847,27 @@ export function startApp(runtime) {
     listenerOpts,
   );
 
-  document.addEventListener("focusout", () => queueMicrotask(flushPendingRenders), listenerOpts);
+  const inInteractiveHost = (node) =>
+    Boolean(
+      node && (navHost.contains(node) || viewRoot.contains(node) || inspectorHost.contains(node)),
+    );
+
+  document.addEventListener(
+    "focusout",
+    (event) => {
+      if (inInteractiveHost(event?.relatedTarget)) {
+        return;
+      }
+      clearTimeout(focusFlushTimer);
+      focusFlushTimer = setTimeout(() => {
+        focusFlushTimer = null;
+        if (!inInteractiveHost(document.activeElement)) {
+          flushPendingRenders();
+        }
+      }, 0);
+    },
+    listenerOpts,
+  );
   document.addEventListener(
     "toggle",
     () => queueMicrotask(flushPendingRenders),

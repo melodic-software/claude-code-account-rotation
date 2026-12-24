@@ -145,13 +145,17 @@ function deleteOldCredential(api, path, actionKey) {
   );
 }
 
-function safeGet(api, path) {
+function safeGet(api, path, opts) {
   if (typeof api.send !== "function") {
     return Promise.resolve({ ok: false, status: 0 });
   }
-  return api
-    .send(path, "GET", null)
-    .then((res) => ({ ok: Boolean(res?.ok), status: res?.status || 0, data: res?.body }))
+  const req = opts ? api.send(path, "GET", null, opts) : api.send(path, "GET", null);
+  return req
+    .then((res) => ({
+      ok: Boolean(res?.ok),
+      status: res?.status || 0,
+      data: res?.body,
+    }))
     .catch(() => ({ ok: false, status: 0 }));
 }
 
@@ -159,9 +163,11 @@ function safePut(api, path, body) {
   if (typeof api.send !== "function") {
     return Promise.resolve({ ok: false, status: 0 });
   }
-  return api
-    .send(path, "PUT", body)
-    .catch((e) => ({ ok: false, status: 0, body: { error: String(e?.message || e) } }));
+  return api.send(path, "PUT", body).catch((e) => ({
+    ok: false,
+    status: 0,
+    body: { error: String(e?.message || e) },
+  }));
 }
 
 async function clearApiKeyImpl(api, email, admin) {
@@ -269,8 +275,8 @@ function buildMutationMethods(api) {
 
 function buildQueryMethods(api) {
   return {
-    fetchOldCredentials: async () => {
-      const res = await safeGet(api, "/api/old-credentials");
+    fetchOldCredentials: async (opts) => {
+      const res = await safeGet(api, "/api/old-credentials", opts);
       return res.status === HTTP_UNAUTHORIZED
         ? null
         : res.ok
@@ -286,12 +292,12 @@ function buildQueryMethods(api) {
           ? { ok: true, entries: res.data }
           : { ok: false, status: res.status };
     },
-    fetchUiSettings: () => safeGet(api, "/api/settings/ui"),
+    fetchUiSettings: (opts) => safeGet(api, "/api/settings/ui", opts),
     saveUiSettings: (prefs) => safePut(api, "/api/settings/ui", prefs),
-    fetchAutomationSettings: () => safeGet(api, "/api/settings/automation"),
+    fetchAutomationSettings: (opts) => safeGet(api, "/api/settings/automation", opts),
     saveAutomationSettings: (policy) => safePut(api, "/api/settings/automation", policy),
-    fetchDiagnostics: () => safeGet(api, "/api/diagnostics"),
-    fetchCompactStatus: () => safeGet(api, "/api/status"),
+    fetchDiagnostics: (opts) => safeGet(api, "/api/diagnostics", opts),
+    fetchCompactStatus: (opts) => safeGet(api, "/api/status", opts),
   };
 }
 
@@ -374,7 +380,10 @@ export function saveServerSettings(api, uiPrefs, policy) {
       calls.push({ label: "theme", res: await api.saveUiSettings(uiPrefs) });
     }
     if (policy != null && typeof api.saveAutomationSettings === "function") {
-      calls.push({ label: "policy", res: await api.saveAutomationSettings(policy) });
+      calls.push({
+        label: "policy",
+        res: await api.saveAutomationSettings(policy),
+      });
     }
     return reportSettingsSaveOutcome(api, calls);
   };

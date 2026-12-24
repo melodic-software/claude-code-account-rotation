@@ -239,7 +239,10 @@ function buildCleanupItem(entry, selectedPaths, onSelectionChange) {
 
 async function fetchOldCredsPayload(api, signal) {
   if (typeof api?.fetchOldCredentials === "function") {
-    return { ok: true, value: await api.fetchOldCredentials(signal ? { signal } : undefined) };
+    return {
+      ok: true,
+      value: await api.fetchOldCredentials(signal ? { signal } : undefined),
+    };
   }
   if (typeof api?.send !== "function") {
     return { ok: false, value: null };
@@ -248,7 +251,10 @@ async function fetchOldCredsPayload(api, signal) {
     const res = signal
       ? await api.send("/api/old-credentials", "GET", null, { signal })
       : await api.send("/api/old-credentials", "GET", null);
-    return { ok: true, value: res?.ok ? res.body : { failed: res?.status || true } };
+    return {
+      ok: true,
+      value: res?.ok ? res.body : { failed: res?.status || true },
+    };
   } catch {
     return signal?.aborted ? { ok: false, value: null } : { ok: true, value: { failed: true } };
   }
@@ -257,7 +263,10 @@ async function fetchOldCredsPayload(api, signal) {
 function collectSelectedOldCreds(list, entries, selectedOldCredPaths) {
   const checkedBoxes = Array.from(list.querySelectorAll?.("input:checked") || []);
   if (checkedBoxes.length) {
-    return checkedBoxes.map((box) => ({ path: box.value, area: box.dataset.area }));
+    return checkedBoxes.map((box) => ({
+      path: box.value,
+      area: box.dataset.area,
+    }));
   }
   return entries
     .filter((entry) => selectedOldCredPaths.has(entry.path))
@@ -276,6 +285,39 @@ function reportDeleteOldCredsOutcome(api, res) {
     `Deleted ${pluralize(deletedCount, "old credential file")}${keptPart}.`,
     kept ? "error" : "ok",
   );
+}
+
+async function submitDeleteOldCreds(api, paths, actionKey) {
+  let handledOutcome = false;
+  try {
+    const result = await api.mutate(
+      "/api/old-credentials/delete",
+      "POST",
+      { paths, confirm: true },
+      (res) => {
+        handledOutcome = true;
+        reportDeleteOldCredsOutcome(api, res);
+      },
+      actionKey,
+    );
+    if (result?.skipped) {
+      api.showToast("Delete is already in progress. Try again in a moment.", "error");
+      return false;
+    }
+    if (result?.failed && !handledOutcome) {
+      api.showToast("Could not delete the selected old credential files.", "error");
+      return false;
+    }
+    return true;
+  } catch (error) {
+    if (!handledOutcome) {
+      api.showToast(
+        `Could not delete the selected old credential files: ${String(error?.message || error)}`,
+        "error",
+      );
+    }
+    return false;
+  }
 }
 
 export function createAccountsView() {
@@ -486,28 +528,16 @@ export function createAccountsView() {
       if (!ok) {
         return;
       }
-      const runDelete = async () => {
-        setDeleteBusy(true);
-        updateCount();
-        try {
-          await api.mutate(
-            "/api/old-credentials/delete",
-            "POST",
-            { paths, confirm: true },
-            (res) => reportDeleteOldCredsOutcome(api, res),
-            deleteActionKey,
-          );
+      setDeleteBusy(true);
+      updateCount();
+      try {
+        if (await submitDeleteOldCreds(api, paths, deleteActionKey)) {
           await reloadOldCreds(api);
-        } finally {
-          setDeleteBusy(false);
-          updateCount();
-          onRerender();
         }
-      };
-      if (typeof api.runAction === "function") {
-        await api.runAction(deleteActionKey, runDelete);
-      } else {
-        await runDelete();
+      } finally {
+        setDeleteBusy(false);
+        updateCount();
+        onRerender();
       }
     });
 

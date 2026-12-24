@@ -10,6 +10,7 @@ import {
 } from "../domain.js";
 import { fetchFleetConfig } from "../fleet-api.js";
 import { sameEmail, shortVersion } from "../fleet-domain.js";
+import { formatLocalTime } from "../format.js";
 import { renderActionableNotices } from "../notices.js";
 import { appendActionTimeline } from "../ui/client-telemetry.js";
 import { buildPairedMachinesCard, buildThisMachineCard } from "./fleet-peers.js";
@@ -58,7 +59,9 @@ function buildServiceCard(dashboard, remoteControl, api) {
     kv.appendChild(el("dd", null, dashboard.machineLabel));
   }
   kv.appendChild(el("dt", null, "Last updated"));
-  kv.appendChild(el("dd", "mono", new Date(dashboard.capturedAt).toLocaleTimeString()));
+  kv.appendChild(
+    el("dd", "mono", formatLocalTime(dashboard.capturedAt) || String(dashboard.capturedAt)),
+  );
   kv.appendChild(el("dt", null, "Refresh status"));
   const pass = passState(dashboard);
   kv.appendChild(el("dd", null, pass ? pass.charAt(0).toUpperCase() + pass.slice(1) : "Idle"));
@@ -190,7 +193,15 @@ function buildPeersCard({ sides, dashboard, policy, at, api, selectedLocalTarget
   const list = el("ul", "peer-list");
   for (const side of sides) {
     list.appendChild(
-      buildPeerRow({ side, accounts, dashboard, policy, at, api, selectedLocalTargets }),
+      buildPeerRow({
+        side,
+        accounts,
+        dashboard,
+        policy,
+        at,
+        api,
+        selectedLocalTargets,
+      }),
     );
   }
   peersCard.appendChild(list);
@@ -204,11 +215,6 @@ const DIAG_RING_MAX_ENTRIES = 40;
 const TIMELINE_LIMIT = 30;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_NOT_FOUND = 404;
-
-function formatLocalTime(ts) {
-  const parsed = Date.parse(ts);
-  return Number.isNaN(parsed) ? String(ts) : new Date(parsed).toLocaleTimeString();
-}
 
 function formatBytes(bytes) {
   const n = Number(bytes);
@@ -268,7 +274,7 @@ function buildDiagRingEntry(entry) {
   const cat = entry.category || entry.span || entry.source || "app";
   const msg = entry.message || entry.detail || JSON.stringify(entry);
   if (ts) {
-    li.appendChild(el("span", "muted", formatLocalTime(ts)));
+    li.appendChild(el("span", "muted", formatLocalTime(ts) || String(ts)));
   }
   li.appendChild(el("span", `say ${diagToneForLevel(lvl)}`, lvl));
   li.appendChild(el("span", "badge", cat));
@@ -312,6 +318,7 @@ function buildDiagnosticsCard(diagState) {
   loadBtn.disabled = Boolean(loading);
   if (loading) {
     loadBtn.setAttribute("aria-busy", "true");
+    loadBtn.setAttribute("data-base-disabled", "true");
   }
   actions.appendChild(loadBtn);
   const statusBtn = actionButton(
@@ -323,6 +330,7 @@ function buildDiagnosticsCard(diagState) {
   statusBtn.disabled = Boolean(statusLoading);
   if (statusLoading) {
     statusBtn.setAttribute("aria-busy", "true");
+    statusBtn.setAttribute("data-base-disabled", "true");
   }
   actions.appendChild(statusBtn);
   head.appendChild(actions);
@@ -492,7 +500,11 @@ function readOptionalEndpoint(api, path, signal) {
   }
   const req = signal ? api.send(path, "GET", null, { signal }) : api.send(path, "GET", null);
   return req
-    .then((res) => ({ ok: Boolean(res?.ok), status: res?.status || 0, data: res?.body }))
+    .then((res) => ({
+      ok: Boolean(res?.ok),
+      status: res?.status || 0,
+      data: res?.body,
+    }))
     .catch(() => ({ ok: false, status: 0 }));
 }
 
@@ -544,6 +556,9 @@ export function createFleetView() {
       return;
     }
     loading = true;
+    if (!background) {
+      notifyRerender(background);
+    }
     void fetchFleetConfig(lastApi)
       .then((res) => {
         if (res?.ok && res.body) {

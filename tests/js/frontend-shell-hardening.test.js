@@ -137,14 +137,22 @@ test("studio-api.js pluralizes smart-rotate counts with arrow, returns {uiSaved,
       onDone({
         ok: true,
         status: 200,
-        body: { rotatedCount: 1, requeuedRuns: 1, targetAccount: "spare@example.com" },
+        body: {
+          rotatedCount: 1,
+          requeuedRuns: 1,
+          targetAccount: "spare@example.com",
+        },
       }),
     showToast: (text, kind) => toasts.push({ text, kind }),
     confirm: async (opts) => {
       confirms.push(opts);
       return false;
     },
-    saveUiSettings: async () => ({ ok: false, status: 500, body: { error: "disk full" } }),
+    saveUiSettings: async () => ({
+      ok: false,
+      status: 500,
+      body: { error: "disk full" },
+    }),
     saveAutomationSettings: async () => ({ ok: true, status: 200, body: {} }),
   };
 
@@ -702,7 +710,12 @@ test("boot.js scopes Fleet badge to fleet issues, honors keyboardShortcuts=false
         refreshCalls += 1;
       },
     });
-    startApp({ api, initialDashboard: dashboard, initialSides: [], initialRemoteControl: null });
+    startApp({
+      api,
+      initialDashboard: dashboard,
+      initialSides: [],
+      initialRemoteControl: null,
+    });
 
     assert.equal(toast.hidden, false, "#toast unhidden at boot");
     assert.equal(doc.title, "Burn queue - Account rotation");
@@ -724,5 +737,219 @@ test("boot.js scopes Fleet badge to fleet issues, honors keyboardShortcuts=false
 
     hooks.onStopCleanup();
     await flushMicrotasks();
+  });
+});
+
+test("boot.js restores SSE via onBootstrapSuccess after onAuthLost and keeps non-editable button focus live", async () => {
+  const prevEventSource = globalThis.EventSource;
+  const createdSources = [];
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url;
+      this.closed = false;
+      this.readyState = 1;
+      createdSources.push(this);
+    }
+    addEventListener() {}
+    close() {
+      this.closed = true;
+      this.readyState = 2;
+    }
+  }
+  globalThis.EventSource = FakeEventSource;
+  try {
+    await withFakeDom(async (doc) => {
+      const shell = doc.createElement("div");
+      shell.id = "app-shell";
+      const nav = doc.createElement("aside");
+      nav.id = "primary-nav";
+      const bottom = doc.createElement("nav");
+      bottom.id = "bottom-tabs";
+      const viewRoot = doc.createElement("main");
+      viewRoot.id = "view-root";
+      const banner = doc.createElement("div");
+      banner.id = "banner";
+      const status = doc.createElement("p");
+      status.id = "view-status";
+      const inspector = doc.createElement("div");
+      inspector.id = "inspector-host";
+      inspector.hidden = true;
+      const toast = doc.createElement("div");
+      toast.id = "toast";
+      for (const n of [nav, viewRoot, banner, status, bottom]) shell.appendChild(n);
+      doc.body.appendChild(shell);
+      doc.body.appendChild(inspector);
+      doc.body.appendChild(toast);
+
+      const { startApp } = await loadMod("boot.js");
+      const alpha = makeAccount("alpha@example.com", {
+        roster: { alias: "Alpha v1", ciRoles: [] },
+      });
+      let hooks = null;
+      const api = makeStubApi({
+        setHooks: (h) => {
+          hooks = h;
+        },
+      });
+      startApp({
+        api,
+        initialDashboard: makeSampleDashboard([alpha]),
+        initialSides: [],
+        initialRemoteControl: null,
+      });
+
+      assert.equal(createdSources.length, 1);
+      hooks.onBootstrapSuccess();
+      assert.equal(createdSources.length, 1, "idempotent when stream is already running");
+
+      hooks.onAuthLost();
+      assert.equal(createdSources[0].closed, true);
+
+      hooks.onBootstrapSuccess();
+      assert.equal(
+        createdSources.length,
+        2,
+        "second bootstrap after onAuthLost must create a new EventSource",
+      );
+
+      const inspectBtn = viewRoot.findAll(
+        (n) => n.tagName === "BUTTON" && n.className.includes("account-open-btn"),
+      )[0];
+      assert.ok(inspectBtn);
+      inspectBtn.focus();
+      const alphaV2 = makeAccount("alpha@example.com", {
+        roster: { alias: "Alpha v2", ciRoles: [] },
+      });
+      hooks.onDashboard(makeSampleDashboard([alphaV2]), [], null, false);
+      assert.match(
+        viewRoot.collectText(),
+        /Alpha v2/,
+        "background render must proceed when focus is on a non-editable button",
+      );
+      const rebuiltInspectBtn = viewRoot.findAll(
+        (n) => n.tagName === "BUTTON" && n.className.includes("account-open-btn"),
+      )[0];
+      assert.equal(doc.activeElement, rebuiltInspectBtn);
+
+      const searchInput = viewRoot.findAll((n) => n.tagName === "INPUT")[0];
+      assert.ok(searchInput);
+      searchInput.focus();
+      const alphaV3 = makeAccount("alpha@example.com", {
+        roster: { alias: "Alpha v3", ciRoles: [] },
+      });
+      hooks.onDashboard(makeSampleDashboard([alphaV3]), [], null, false);
+      assert.doesNotMatch(
+        viewRoot.collectText(),
+        /Alpha v3/,
+        "background render must defer while focus is in an editable control",
+      );
+
+      doc.dispatch("focusout", { relatedTarget: rebuiltInspectBtn });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.doesNotMatch(
+        viewRoot.collectText(),
+        /Alpha v3/,
+        "focusout moving to another control inside viewRoot must not flush prematurely",
+      );
+
+      searchInput.blur();
+      doc.dispatch("focusout", { relatedTarget: null });
+      await new Promise((r) => setTimeout(r, 10));
+      assert.match(
+        viewRoot.collectText(),
+        /Alpha v3/,
+        "deferred macrotask focusout flush must apply once focus leaves interactive hosts",
+      );
+
+      hooks.onStopCleanup();
+      await flushMicrotasks();
+    });
+  } finally {
+    globalThis.EventSource = prevEventSource;
+  }
+});
+
+test("inspector-drawer treats active inline rename as unsaved state until settled", async () => {
+  await withFakeDom(async (doc) => {
+    const { createInspectorDrawer } = await loadMod("inspector-drawer.js");
+    const host = doc.createElement("div");
+    host.id = "inspector-host";
+    host.hidden = true;
+    doc.body.appendChild(host);
+
+    const account = makeAccount("alpha@example.com", {
+      roster: { alias: "Alpha", ciRoles: [] },
+    });
+    const drawer = createInspectorDrawer(host);
+    drawer.render({
+      mode: "account",
+      email: account.email,
+      dashboard: makeSampleDashboard([account]),
+      sides: [],
+      api: makeStubApi(),
+      onClose: () => drawer.render({ mode: null }),
+    });
+
+    assert.equal(drawer.hasUnsavedState(), false);
+    const renameBtn = host.findAll(
+      (n) => n.tagName === "BUTTON" && n.collectText().trim() === "Rename",
+    )[0];
+    renameBtn.dispatch("click");
+    assert.equal(drawer.hasUnsavedState(), true);
+
+    const cancelBtn = host.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Cancel")[0];
+    cancelBtn.dispatch("click");
+    assert.equal(drawer.hasUnsavedState(), false);
+    drawer.destroy();
+  });
+});
+
+test("restoreFocusState matches ledger row buttons by exact aria-label priority rather than first button", async () => {
+  await withFakeDom(async (doc) => {
+    const { captureFocusState, restoreFocusState } = await loadMod("dom.js");
+
+    function buildLedgerRow() {
+      const container = doc.createElement("div");
+      const row = doc.createElement("div");
+      row.dataset.email = "alpha@example.com";
+
+      const diagBtn = doc.createElement("button");
+      diagBtn.setAttribute("aria-label", "Toggle diagnostics for Alpha");
+      row.appendChild(diagBtn);
+
+      const inspectBtn = doc.createElement("button");
+      inspectBtn.className = "account-open-btn";
+      inspectBtn.setAttribute("aria-label", "Inspect Alpha");
+      row.appendChild(inspectBtn);
+
+      const assignBtn = doc.createElement("button");
+      assignBtn.setAttribute("aria-label", "Assign Alpha");
+      row.appendChild(assignBtn);
+
+      container.appendChild(row);
+      return { container, diagBtn, inspectBtn, assignBtn };
+    }
+
+    const before = buildLedgerRow();
+    doc.body.appendChild(before.container);
+    before.assignBtn.focus();
+    const saved = captureFocusState(before.container);
+    assert.equal(saved.ariaLabel, "Assign Alpha");
+
+    const after = buildLedgerRow();
+    doc.body.appendChild(after.container);
+    restoreFocusState(after.container, saved);
+    assert.equal(doc.activeElement, after.assignBtn);
+    assert.notEqual(doc.activeElement, after.diagBtn);
+
+    const missingLabelRow = buildLedgerRow();
+    missingLabelRow.assignBtn.setAttribute("aria-label", "Different action");
+    doc.body.appendChild(missingLabelRow.container);
+    restoreFocusState(missingLabelRow.container, saved);
+    assert.equal(
+      doc.activeElement,
+      missingLabelRow.inspectBtn,
+      "unmatched saved ariaLabel must fall back to .account-open-btn rather than first tag match",
+    );
   });
 });

@@ -516,6 +516,7 @@ export function createInspectorDrawer(host) {
   let activeLoginSession = null;
   let activeCiGenSession = null;
   let editDirty = false;
+  let renaming = false;
   let lastCtx = null;
   let lastRenderedKey = null;
   let panelNode = null;
@@ -553,6 +554,7 @@ export function createInspectorDrawer(host) {
     activeLoginSession = null;
     activeCiGenSession = null;
     editDirty = false;
+    renaming = false;
     lastRenderedKey = null;
     panelNode = null;
     backdropNode = null;
@@ -614,7 +616,14 @@ export function createInspectorDrawer(host) {
   }
 
   function hasUnsavedState() {
-    return Boolean(editDirty || currentSubpanel || activeLoginSession || activeCiGenSession);
+    return Boolean(
+      editDirty ||
+        renaming ||
+        currentSubpanel ||
+        activeLoginSession ||
+        activeCiGenSession ||
+        panelNode?.querySelector?.(".rename-input"),
+    );
   }
 
   function updateContext(ctx) {
@@ -641,6 +650,7 @@ export function createInspectorDrawer(host) {
     const nameRow = el("div", "drawer-name-row");
 
     function showName(focusRename = false) {
+      renaming = false;
       nameRow.replaceChildren();
       const h2 = el("h2", "drawer-title", uniqueName(account, accounts || [account]));
       h2.id = "drawer-title";
@@ -660,6 +670,7 @@ export function createInspectorDrawer(host) {
     }
 
     function beginRename() {
+      renaming = true;
       nameRow.replaceChildren();
       const controls = el("div", "rename-controls");
       const input = el("input", "rename-input");
@@ -808,6 +819,7 @@ export function createInspectorDrawer(host) {
     abortSubpanelWork();
     currentSubpanel = null;
     editDirty = false;
+    renaming = false;
     if (activeLoginSession?.email !== email) {
       activeLoginSession = null;
     }

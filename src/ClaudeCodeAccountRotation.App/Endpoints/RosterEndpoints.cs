@@ -53,10 +53,11 @@ internal static partial class RosterEndpoints
             if (limit is null && cursor is null && string.IsNullOrWhiteSpace(order))
             {
                 IReadOnlyList<LaneHistoryEntry> entries = await rosterFile.History.ReadAsync(from, cancellationToken);
-                bool truncated = entries.Count > MaxLaneHistoryPageLimit;
+                List<(LaneHistoryEntry Entry, string Key)> ordered = DeduplicateAndOrderLaneHistory(entries, descending: false);
+                bool truncated = ordered.Count > MaxLaneHistoryPageLimit;
                 IEnumerable<LaneHistoryEntry> bounded = truncated
-                    ? entries.TakeLast(MaxLaneHistoryPageLimit)
-                    : entries;
+                    ? ordered.TakeLast(MaxLaneHistoryPageLimit).Select(static item => item.Entry)
+                    : ordered.Select(static item => item.Entry);
                 if (truncated)
                 {
                     http.Response.Headers["X-Truncated"] = "true";

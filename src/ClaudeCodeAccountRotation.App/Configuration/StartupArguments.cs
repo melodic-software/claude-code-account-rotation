@@ -107,6 +107,7 @@ internal sealed record StartupArguments(
         "--scenario" when !string.IsNullOrWhiteSpace(value) => Result<StartupArguments, string>.Success(this with { ScenarioPath = value }),
         "--scenario" => Result<StartupArguments, string>.Failure("--scenario requires a JSON file path"),
         _ when IsKnownHostKey(option) && value is not null => Result<StartupArguments, string>.Success(this),
+        _ when IsKnownHostKey(option) => Result<StartupArguments, string>.Failure(option + ": missing value"),
         _ => null,
     };
 
@@ -118,21 +119,31 @@ internal sealed record StartupArguments(
         "--urls",
     ];
 
+    private static readonly string[] _knownHostConfigPrefixes =
+    [
+        "--ClaudeCodeAccountRotation:",
+        "--Logging:",
+    ];
+
     private static readonly string[] _knownHostAssignmentPrefixes =
     [
         "--environment=",
         "--contentRoot=",
         "--applicationName=",
         "--urls=",
-        "--ClaudeCodeAccountRotation:",
         "--ClaudeCodeAccountRotation=",
     ];
 
     private static bool IsKnownHostKey(string option) =>
-        _knownHostKeys.Any(key => option.Equals(key, StringComparison.OrdinalIgnoreCase));
+        _knownHostKeys.Any(key => option.Equals(key, StringComparison.OrdinalIgnoreCase))
+        || (IsKnownHostConfigPrefix(option) && !option.Contains('=', StringComparison.Ordinal));
 
     private static bool IsKnownHostAssignment(string argument) =>
-        _knownHostAssignmentPrefixes.Any(prefix => argument.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        _knownHostAssignmentPrefixes.Any(prefix => argument.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        || (IsKnownHostConfigPrefix(argument) && argument.Contains('=', StringComparison.Ordinal));
+
+    private static bool IsKnownHostConfigPrefix(string argument) =>
+        _knownHostConfigPrefixes.Any(prefix => argument.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
 
     private static int? ParsePort(string? text) =>
         int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int port) && port is >= 0 and <= 65535

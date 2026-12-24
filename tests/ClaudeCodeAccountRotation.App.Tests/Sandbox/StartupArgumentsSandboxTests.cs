@@ -167,6 +167,40 @@ public sealed class StartupArgumentsSandboxTests
     }
 
     [Fact]
+    public void HostConfigArgumentsSupportEqualsAndSpaceSeparatedFormsAndRejectMissingValues()
+    {
+        Result<StartupArguments, string> equalsForms = StartupArguments.Parse([
+            "--ClaudeCodeAccountRotation:Key=Val",
+            "--Logging:LogLevel:Default=Debug",
+            "--port", "5010",
+        ]);
+        equalsForms.IsSuccess.ShouldBeTrue(equalsForms.IsFailure ? equalsForms.Error : string.Empty);
+        equalsForms.Value.Port.ShouldBe(5010);
+
+        Result<StartupArguments, string> spaceForms = StartupArguments.Parse([
+            "--ClaudeCodeAccountRotation:Key", "Val",
+            "--Logging:LogLevel:Default", "Debug",
+            "--claudecodeaccountrotation:other", "123",
+            "--logging:loglevel:microsoft", "Warning",
+            "--port", "5011",
+        ]);
+        spaceForms.IsSuccess.ShouldBeTrue(spaceForms.IsFailure ? spaceForms.Error : string.Empty);
+        spaceForms.Value.Port.ShouldBe(5011);
+
+        Result<StartupArguments, string> missingAppConfigValue = StartupArguments.Parse(["--ClaudeCodeAccountRotation:Key"]);
+        missingAppConfigValue.IsFailure.ShouldBeTrue();
+        missingAppConfigValue.Error.ShouldContain("missing value");
+
+        Result<StartupArguments, string> missingLoggingValue = StartupArguments.Parse(["--Logging:LogLevel:Default"]);
+        missingLoggingValue.IsFailure.ShouldBeTrue();
+        missingLoggingValue.Error.ShouldContain("missing value");
+
+        Result<StartupArguments, string> missingUrlsValue = StartupArguments.Parse(["--urls"]);
+        missingUrlsValue.IsFailure.ShouldBeTrue();
+        missingUrlsValue.Error.ShouldContain("missing value");
+    }
+
+    [Fact]
     public async Task HelpListsEveryFlagAndDoesNotStartTheServer()
     {
         using Process process = new();

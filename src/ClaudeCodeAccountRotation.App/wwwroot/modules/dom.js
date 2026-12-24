@@ -502,7 +502,9 @@ export function captureScrollState(container) {
     }
   }
   for (const selector of PRESERVED_SCROLL_SELECTORS) {
-    recordScrollPosition(saved, seen, container.querySelector(selector), { selector });
+    recordScrollPosition(saved, seen, container.querySelector(selector), {
+      selector,
+    });
   }
   return saved.length ? saved : null;
 }
@@ -683,6 +685,30 @@ function findAttrMatch(container, attrName, dataKey, value) {
   return null;
 }
 
+function matchEmailCandidate(candidates, saved) {
+  if (saved.ariaLabel) {
+    const byLabel = candidates.find(
+      (node) => node.getAttribute?.("aria-label") === saved.ariaLabel,
+    );
+    if (byLabel) {
+      return byLabel;
+    }
+  }
+  if (saved.role) {
+    const byRole = candidates.find((node) => node.getAttribute?.("role") === saved.role);
+    if (byRole) {
+      return byRole;
+    }
+  }
+  if (!saved.ariaLabel && saved.tag) {
+    const byTag = candidates.find((node) => String(node.tagName || "").toUpperCase() === saved.tag);
+    if (byTag) {
+      return byTag;
+    }
+  }
+  return null;
+}
+
 function findEmailControlMatch(container, saved) {
   const row =
     findAttrMatch(container, "data-email", "email", saved.email) ||
@@ -697,19 +723,7 @@ function findEmailControlMatch(container, saved) {
     }
   }
   const candidates = Array.from(row.querySelectorAll?.("button, a, input, select, summary") || []);
-  return (
-    candidates.find((node) => {
-      if (saved.ariaLabel && node.getAttribute?.("aria-label") === saved.ariaLabel) {
-        return true;
-      }
-      if (saved.role && node.getAttribute?.("role") === saved.role) {
-        return true;
-      }
-      return Boolean(saved.tag && String(node.tagName || "").toUpperCase() === saved.tag);
-    }) ||
-    row.querySelector?.(".account-open-btn") ||
-    null
-  );
+  return matchEmailCandidate(candidates, saved) || row.querySelector?.(".account-open-btn") || null;
 }
 
 function resolveFocusTarget(container, saved) {
@@ -894,7 +908,10 @@ export function observeStickyNavHeight(navHost) {
   }
   if (typeof globalThis.MutationObserver === "function" && shell) {
     shellObserver = new globalThis.MutationObserver(sync);
-    shellObserver.observe(shell, { attributes: true, attributeFilter: ["data-shell"] });
+    shellObserver.observe(shell, {
+      attributes: true,
+      attributeFilter: ["data-shell"],
+    });
   }
   sync();
   return {

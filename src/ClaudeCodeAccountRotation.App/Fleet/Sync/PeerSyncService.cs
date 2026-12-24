@@ -585,23 +585,23 @@ internal sealed partial class PeerSyncService : IDisposable
 
         if (payload["usageSnapshots"] is JsonArray usageArray)
         {
-            List<UsageSnapshot> updatedSnapshots = [];
+            List<UsageSnapshot> mergedSnapshots = [];
+            bool usageChanged = false;
             foreach (UsageSnapshot remoteUsage in usageArray.Select(PeerSyncJson.UsageSnapshotFromJson).OfType<UsageSnapshot>())
             {
                 (UsageSnapshot merged, bool updated) = _quota.MergeSnapshotWithStatus(remoteUsage);
-                if (updated)
-                {
-                    updatedSnapshots.Add(merged);
-                }
+                mergedSnapshots.Add(merged);
+                usageChanged |= updated;
 
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
-            if (updatedSnapshots.Count > 0)
+            if (mergedSnapshots.Count > 0)
             {
-                _ = await _usageCache.MergeBatchAsync(updatedSnapshots, cancellationToken);
-                changed = true;
+                _ = await _usageCache.MergeBatchAsync(mergedSnapshots, cancellationToken);
             }
+
+            changed |= usageChanged;
         }
 
         if (payload["laneHistory"] is JsonArray historyArray)

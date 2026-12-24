@@ -544,6 +544,78 @@ public sealed class BackendDxObservabilityRegressionTests
         mcpLogs["entries"]!.AsArray().Select(static e => e!["level"]!.GetValue<string>()).ShouldBe(["critical", "error", "warning"]);
     }
 
+    [Fact]
+    public async Task BareLaneHistoryOrdersChronologicallyBeforeTruncatingWhenOlderPeerEntriesAreMergedAfterNewerLocalOnes()
+    {
+        await using var factory = new AppFactory();
+        using HttpClient client = factory.CreateClient();
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        DateTimeOffset t0 = factory.Clock.GetUtcNow();
+        CiRole role = new("REVIEWS", CiSecretScope.Organization, "octo");
+
+        List<LaneHistoryEntry> newerLocalEntries =
+        [
+            .. Enumerable.Range(0, BareLaneHistoryOverflowCount).Select(i =>
+                new LaneHistoryEntry(t0.AddMinutes(i), role, LaneHistoryEntry.TokenHalf, $"local{i}@example.com", null, LaneVia.Edit)),
+        ];
+        await rosterFile.History.AppendAsync(newerLocalEntries, Token);
+
+        List<LaneHistoryEntry> olderPeerEntries =
+        [
+            .. Enumerable.Range(1, 25).Select(i =>
+                new LaneHistoryEntry(t0.AddHours(-i), role, LaneHistoryEntry.TokenHalf, $"peer-old-{i}@example.com", null, LaneVia.Assign)),
+        ];
+        int merged = await rosterFile.History.MergeEntriesAsync(olderPeerEntries, Token);
+        merged.ShouldBe(25);
+
+        using HttpResponseMessage response = await client.GetAsync(new Uri("/api/lane-history", UriKind.Relative), Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Headers.TryGetValues("X-Truncated", out IEnumerable<string>? truncatedValues).ShouldBeTrue();
+        truncatedValues.Single().ShouldBe("true");
+
+        JsonArray entries = JsonNode.Parse(await response.Content.ReadAsStringAsync(Token))!.AsArray();
+        entries.Count.ShouldBe(ExpectedBareLaneHistoryCap);
+        List<string> accounts = [.. entries.Select(static e => e!["account"]!.GetValue<string>())];
+        accounts.ShouldNotContain(static account => account.StartsWith("peer-old-", StringComparison.Ordinal));
+        accounts[0].ShouldBe("local20@example.com");
+        accounts[^1].ShouldBe("local219@example.com");
+    }
+
+    [Fact]
+    public async Task PeerSyncSelfHealsUsageCachePersistenceOnIdenticalRetryAfterCacheWriteFailure()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        AccountEmail alice = AccountEmail.Parse("alice@example.com").Value;
+        DateTimeOffset capturedAt = mesh.Desktop.Clock.GetUtcNow();
+        UsageSnapshot snapshot = new(alice, capturedAt, QuotaSource.OnDemandRefresh, [Weekly(42.0, capturedAt.AddDays(3))], null);
+        mesh.Desktop.Services.GetRequiredService<QuotaState>().RecordSnapshot(snapshot);
+
+        string laptopCacheFile = Path.Combine(mesh.Laptop.AppData, "state", UsageSnapshotCache.FileName);
+        Directory.CreateDirectory(laptopCacheFile);
+
+        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        AppEventBus laptopBus = mesh.Laptop.Services.GetRequiredService<AppEventBus>();
+
+        PeerSyncOutcome first = await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token);
+        first.Synced.ShouldBeTrue(first.Error);
+        mesh.Laptop.Services.GetRequiredService<QuotaState>().LatestFor(alice).ShouldNotBeNull();
+        File.Exists(laptopCacheFile).ShouldBeFalse();
+
+        Directory.Delete(laptopCacheFile);
+
+        long seqBeforeRetry = laptopBus.Since(0).LatestSequence;
+        mesh.AdvanceClocks(TimeSpan.FromSeconds(15));
+        PeerSyncOutcome second = await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token);
+        second.Synced.ShouldBeTrue(second.Error);
+
+        File.Exists(laptopCacheFile).ShouldBeTrue();
+        IReadOnlyList<UsageSnapshot> persisted = await mesh.Laptop.Services.GetRequiredService<UsageSnapshotCache>().LoadAsync(Token);
+        UsageSnapshot persistedAlice = persisted.ShouldHaveSingleItem();
+        persistedAlice.Account.ShouldBe(alice);
+        persistedAlice.Limits.ShouldHaveSingleItem().Percent.ShouldBe(42.0);
+        laptopBus.Since(seqBeforeRetry).Events.Where(static e => e.Type == AppEventTypes.PeerSynced).ShouldBeEmpty();
+    }
+
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunCliProcessAsync(
         IReadOnlyList<string> arguments,
         CancellationToken cancellationToken,
@@ -574,7 +646,18 @@ public sealed class BackendDxObservabilityRegressionTests
         Task<string> stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
         using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(20));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
-        await process.WaitForExitAsync(linked.Token);
+        bool exited = true;
+        try
+        {
+            await process.WaitForExitAsync(linked.Token);
+        }
+        catch (OperationCanceledException) when (!process.HasExited)
+        {
+            exited = false;
+            process.Kill(entireProcessTree: true);
+        }
+
+        exited.ShouldBeTrue("CLI process did not exit within the 20s timeout for arguments: " + string.Join(' ', arguments));
         return (process.ExitCode, await stdoutTask, await stderrTask);
     }
 
