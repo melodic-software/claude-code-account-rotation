@@ -56,12 +56,10 @@ internal static class SandboxEndpoints
         SandboxRuntime runtime,
         CancellationToken cancellationToken)
     {
-        bool reset = body is null
-            || body.Count == 0
-            || (body["reset"] is JsonValue resetVal && resetVal.TryGetValue(out bool doReset) && doReset);
-        bool clearSideEffects = body?["clearSideEffects"] is JsonValue clearVal && clearVal.TryGetValue(out bool doClear) && doClear;
-
-        if (body?["scenario"] is JsonObject scenarioObj)
+        body ??= [];
+        bool? clearRequested = TryReadBool(body, "clearSideEffects");
+        bool clearOnReload = body["clearSideEffects"] is null || clearRequested == true;
+        if (body["scenario"] is JsonObject scenarioObj)
         {
             Result<SandboxScenario, string> parsed = SandboxScenario.ParseObject(scenarioObj);
             if (parsed.IsFailure)
@@ -69,90 +67,103 @@ internal static class SandboxEndpoints
                 return Results.BadRequest(new { error = parsed.Error });
             }
 
-            runtime.ReloadScenario(parsed.Value, clearSideEffects: body["clearSideEffects"] is null || clearSideEffects);
-            await SandboxComposition.SeedSandboxFilesAsync(runtime.Configuration, runtime.Scenario, runtime.Options.RealConfigPath, cancellationToken);
-            await SandboxComposition.HydrateLiveStateAsync(services, runtime, cancellationToken);
+            await ReloadAsync(parsed.Value, clearOnReload, services, runtime, cancellationToken);
             return ScenarioOk(runtime, "reloaded");
         }
 
-        if (reset)
+        if (body.Count == 0 || TryReadBool(body, "reset") == true)
         {
-            var defaults = SandboxScenario.CreateDefault(runtime.Clock.GetUtcNow());
-            runtime.ReloadScenario(defaults, clearSideEffects: body?["clearSideEffects"] is null || clearSideEffects);
-            await SandboxComposition.SeedSandboxFilesAsync(runtime.Configuration, runtime.Scenario, runtime.Options.RealConfigPath, cancellationToken);
-            await SandboxComposition.HydrateLiveStateAsync(services, runtime, cancellationToken);
+            await ReloadAsync(SandboxScenario.CreateDefault(runtime.Clock.GetUtcNow()), clearOnReload, services, runtime, cancellationToken);
             return ScenarioOk(runtime, "reset");
         }
 
-        if (clearSideEffects)
+        bool appliedMutation = clearRequested == true;
+        if (appliedMutation)
         {
             runtime.ClearSideEffects();
         }
 
-        bool appliedMutation = clearSideEffects;
-
         if ((TryReadBool(body, "injectRateLimit") ?? TryReadBool(body, "inject429")) is bool enabled)
         {
-            string target = JsonText.NonBlank(body!, "rateLimitTarget") ?? "usage";
-            SandboxFaultState current = runtime.Faults;
-            SandboxFaultState next = target.ToLowerInvariant() switch
-            {
-                "github" or "gh" => current with { GhRateLimited = enabled },
-                "all" or "both" => current with { UsageRateLimited = enabled, GhRateLimited = enabled },
-                _ => current with { UsageRateLimited = enabled },
-            };
-            runtime.SetFaults(next);
+            InjectRateLimit(runtime, JsonText.NonBlank(body, "rateLimitTarget") ?? "usage", enabled);
             appliedMutation = true;
         }
 
-        if (body?["injectUsageAlert"] is JsonObject alertObj)
+        if (body["injectUsageAlert"] is JsonObject alertObj)
         {
-            string? email = JsonText.NonBlank(alertObj, "email");
-            string window = JsonText.NonBlank(alertObj, "window") ?? "weekly_all";
-            double? percent = alertObj["percent"] is JsonValue pctVal && pctVal.TryGetValue(out double parsedPct) ? parsedPct : null;
-            if (email is null || percent is null || percent is < 0 or > 100)
+            if (InjectUsageAlert(runtime, alertObj) is IResult refusal)
             {
-                return Results.BadRequest(new { error = "injectUsageAlert requires email and percent between 0 and 100" });
-            }
-
-            DateTimeOffset? resetsAt = JsonText.NonBlank(alertObj, "resetsAt") is string resetsText
-                && DateTimeOffset.TryParse(resetsText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsedReset)
-                    ? parsedReset
-                    : null;
-
-            if (!runtime.UpdateAccountUsageWindow(email, window, percent.Value, resetsAt))
-            {
-                return Results.NotFound(new { error = "sandbox account not found: " + email });
+                return refusal;
             }
 
             await SandboxComposition.HydrateLiveStateAsync(services, runtime, cancellationToken);
             appliedMutation = true;
         }
 
-        if (body?["toggleKillSwitch"] is JsonObject switchObj)
+        if (body["toggleKillSwitch"] is JsonObject switchObj)
         {
-            string org = JsonText.NonBlank(switchObj, "org") ?? runtime.Scenario.Organization;
-            string? name = JsonText.NonBlank(switchObj, "name");
-            string? value = ReadSwitchValue(switchObj["value"]);
-            if (name is null || value is null)
-            {
-                return Results.BadRequest(new { error = "toggleKillSwitch requires name and boolean/string value" });
-            }
-
-            if (!runtime.TrySetOrgVariable(org, name, value))
-            {
-                return Results.NotFound(new { error = "sandbox kill switch not found: " + org + "/" + name });
-            }
-
-            appliedMutation = true;
+            return ToggleKillSwitch(runtime, switchObj) ?? ScenarioOk(runtime, "updated");
         }
 
-        if (!appliedMutation)
+        return appliedMutation
+            ? ScenarioOk(runtime, "updated")
+            : Results.BadRequest(new { error = "no recognized scenario action provided" });
+    }
+
+    private static async Task ReloadAsync(
+        SandboxScenario scenario,
+        bool clearSideEffects,
+        IServiceProvider services,
+        SandboxRuntime runtime,
+        CancellationToken cancellationToken)
+    {
+        runtime.ReloadScenario(scenario, clearSideEffects);
+        await SandboxComposition.SeedSandboxFilesAsync(runtime.Configuration, runtime.Scenario, runtime.Options.RealConfigPath, cancellationToken);
+        await SandboxComposition.HydrateLiveStateAsync(services, runtime, cancellationToken);
+    }
+
+    private static void InjectRateLimit(SandboxRuntime runtime, string target, bool enabled)
+    {
+        SandboxFaultState current = runtime.Faults;
+        runtime.SetFaults(target.ToLowerInvariant() switch
         {
-            return Results.BadRequest(new { error = "no recognized scenario action provided" });
+            "github" or "gh" => current with { GhRateLimited = enabled },
+            "all" or "both" => current with { UsageRateLimited = enabled, GhRateLimited = enabled },
+            _ => current with { UsageRateLimited = enabled },
+        });
+    }
+
+    private static IResult? InjectUsageAlert(SandboxRuntime runtime, JsonObject alert)
+    {
+        string window = JsonText.NonBlank(alert, "window") ?? "weekly_all";
+        if (JsonText.NonBlank(alert, "email") is not string email
+            || alert["percent"] is not JsonValue percentValue
+            || !percentValue.TryGetValue(out double percent)
+            || percent is < 0 or > 100)
+        {
+            return Results.BadRequest(new { error = "injectUsageAlert requires email and percent between 0 and 100" });
         }
 
-        return ScenarioOk(runtime, "updated");
+        DateTimeOffset? resetsAt = JsonText.NonBlank(alert, "resetsAt") is string resetsText
+            && DateTimeOffset.TryParse(resetsText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsedReset)
+                ? parsedReset
+                : null;
+        return runtime.UpdateAccountUsageWindow(email, window, percent, resetsAt)
+            ? null
+            : Results.NotFound(new { error = "sandbox account not found: " + email });
+    }
+
+    private static IResult? ToggleKillSwitch(SandboxRuntime runtime, JsonObject toggle)
+    {
+        string org = JsonText.NonBlank(toggle, "org") ?? runtime.Scenario.Organization;
+        if (JsonText.NonBlank(toggle, "name") is not string name || ReadSwitchValue(toggle["value"]) is not string value)
+        {
+            return Results.BadRequest(new { error = "toggleKillSwitch requires name and boolean/string value" });
+        }
+
+        return runtime.TrySetOrgVariable(org, name, value)
+            ? null
+            : Results.NotFound(new { error = "sandbox kill switch not found: " + org + "/" + name });
     }
 
     private static IResult ScenarioOk(SandboxRuntime runtime, string action) => Results.Ok(new
@@ -164,8 +175,8 @@ internal static class SandboxEndpoints
         sideEffectCount = runtime.GetSideEffects().Count,
     });
 
-    private static bool? TryReadBool(JsonObject? obj, string key) =>
-        obj is not null && obj[key] is JsonValue value && value.TryGetValue(out bool parsed) ? parsed : null;
+    private static bool? TryReadBool(JsonObject obj, string key) =>
+        obj[key] is JsonValue value && value.TryGetValue(out bool parsed) ? parsed : null;
 
     private static string? ReadSwitchValue(JsonNode? node)
     {

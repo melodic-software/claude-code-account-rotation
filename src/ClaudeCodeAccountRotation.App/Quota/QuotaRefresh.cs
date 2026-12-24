@@ -1,12 +1,9 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
-using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
-using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -15,7 +12,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
-using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -73,70 +69,53 @@ internal sealed partial class QuotaRefresh
     private readonly AppTelemetry? _telemetry;
     private readonly AppEventBus? _eventBus;
     private readonly CiLaneAttributionStore? _attribution;
-    private readonly FleetHolderReader? _holderReader;
+    private readonly FleetHolderReader _holderReader;
 
     public QuotaRefresh(
         ICredentialPairStore pairs,
-        ProfileFolderStore profiles,
-        RosterFile rosterFile,
-        ClaudeStateFile stateFile,
-        IStaleIdentityRepair executor,
-        Func<IUsageEndpointClient> usage,
-        Func<ITokenRefreshClient> tokens,
-        RefreshBudget budget,
-        QuotaState state,
-        UsageSnapshotCache cache,
-        CredentialMutationGate gate,
-        ILoginSessionRunner logins,
-        RecoveryFiles recovery,
-        SharedStoreSlots slots,
-        TimeProvider timeProvider,
-        Func<TimeSpan, CancellationToken, Task> pace,
-        ILogger<QuotaRefresh> logger,
-        TimeSpan? gateWait = null,
-        PeerRegistry? peers = null,
-        UsageAlertNotifier? notifier = null,
-        ILiveUsageReader? liveUsage = null,
-        LiveOwnerRecord? liveOwner = null,
-        IPeerTransport? peerTransport = null,
-        RemotePeerRegistry? remotePeers = null,
-        PeerTelemetryCache? peerTelemetry = null,
-        FleetRuntimeConfig? fleetRuntimeConfig = null,
-        AppTelemetry? telemetry = null,
-        AppEventBus? eventBus = null,
-        CiLaneAttributionStore? attribution = null,
-        FleetHolderReader? holderReader = null)
+        AccountFiles files,
+        RefreshCalls calls,
+        RefreshRecords records,
+        RefreshGate gate,
+        RefreshPeers peers,
+        ILogger<QuotaRefresh> logger)
     {
-        _peers = peers;
-        _liveUsage = liveUsage;
-        _liveOwner = liveOwner;
-        _notifier = notifier;
-        _peerTransport = peerTransport;
-        _remotePeers = remotePeers;
-        _peerTelemetry = peerTelemetry;
-        _fleetRuntimeConfig = fleetRuntimeConfig;
-        _telemetry = telemetry;
-        _eventBus = eventBus;
-        _attribution = attribution;
-        _holderReader = holderReader;
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(calls);
+        ArgumentNullException.ThrowIfNull(records);
+        ArgumentNullException.ThrowIfNull(gate);
+        ArgumentNullException.ThrowIfNull(peers);
+        ArgumentNullException.ThrowIfNull(logger);
         _pairs = pairs;
-        _profiles = profiles;
-        _rosterFile = rosterFile;
-        _stateFile = stateFile;
-        _executor = executor;
-        _usage = usage;
-        _tokens = tokens;
-        _budget = budget;
-        _state = state;
-        _cache = cache;
-        _gate = gate;
-        _logins = logins;
-        _recovery = recovery;
-        _slots = slots;
-        _timeProvider = timeProvider;
-        _pace = pace;
+        _profiles = files.Profiles;
+        _stateFile = files.StateFile;
+        _slots = files.Slots;
+        _recovery = files.Recovery;
+        _usage = calls.Usage;
+        _tokens = calls.Tokens;
+        _pace = calls.Pace;
+        _timeProvider = calls.Clock;
+        _liveUsage = calls.LiveUsage;
+        _rosterFile = records.RosterFile;
+        _state = records.State;
+        _cache = records.Cache;
+        _budget = records.Budget;
+        _attribution = records.Attribution;
+        _notifier = records.Notifier;
+        _holderReader = records.HolderReader;
+        _gate = gate.Gate;
+        _logins = gate.Logins;
+        _executor = gate.Repair;
+        _liveOwner = gate.LiveOwner;
+        _gateWait = gate.Wait ?? _defaultGateWait;
+        _peers = peers.Local;
+        _peerTransport = peers.Transport;
+        _remotePeers = peers.Remote;
+        _peerTelemetry = peers.Telemetry;
+        _fleetRuntimeConfig = peers.RuntimeConfig;
         _logger = logger;
-        _gateWait = gateWait ?? _defaultGateWait;
+        _telemetry = calls.Telemetry;
+        _eventBus = records.EventBus;
 
         if (_eventBus is not null)
         {
@@ -270,101 +249,6 @@ internal sealed partial class QuotaRefresh
         }
     }
 
-    private async Task<(IReadOnlyList<Candidate> Candidates, Roster Roster)> CandidatesAsync(
-        RefreshRequest request,
-        Dictionary<RefreshOutcomeKind, int> summary,
-        CancellationToken stopping)
-    {
-        IdentityRepair? repair;
-        try
-        {
-            repair = await _executor.RepairStaleIdentityAsync(_gateWait, stopping);
-        }
-        catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception))
-        {
-            repair = null;
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
-        {
-            LogLiveRepairFailed(exception.GetType().Name);
-            repair = IdentityRepair.NoProfileBlock;
-        }
-
-        RefreshTokenFingerprint? liveFingerprint = repair is null ? null : await LiveFingerprintAsync(stopping);
-        OAuthAccountBlock? liveAccount = await _stateFile.ReadAccountBlockAsync(stopping);
-        AccountEmail? liveEmail = liveAccount?.Email;
-        IReadOnlyList<ParkedProfile> parked = await _profiles.ListAsync(stopping);
-        Roster roster = await _rosterFile.ReadAsync(stopping);
-        bool Wanted(AccountEmail email)
-        {
-            if (request.CiRoles)
-            {
-                return roster.Find(email) is { BacksCiRole: true };
-            }
-
-            return request.Account is null || request.Account == email;
-        }
-        WindowsHold hold = await ResolveWindowsHoldAsync(liveAccount, liveFingerprint, stopping);
-
-        List<Candidate> candidates = [];
-        if (liveEmail is AccountEmail live && Wanted(live))
-        {
-            if (repair is null)
-            {
-                Record(live, Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.CliLoggedOut), summary);
-            }
-            else if (repair is IdentityRepair.Busy)
-            {
-                LogLiveRepairBusy(live.Value);
-                Record(live, Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.LiveIdentityBusy), summary);
-            }
-            else if (repair is IdentityRepair.NoProfileBlock)
-            {
-                Record(live, Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.LiveIdentityUnverified), summary);
-            }
-            else
-            {
-                candidates.Add(new Candidate(live, parked.FirstOrDefault(profile => profile.Email == live)?.FolderPath, IsLive: true));
-            }
-        }
-
-        foreach (ParkedProfile profile in parked)
-        {
-            if (profile.Email == liveEmail || !Wanted(profile.Email))
-            {
-                continue;
-            }
-
-            if (await ClassifyParkedAccountAsync(profile, hold, roster, summary, stopping) is Candidate candidate)
-            {
-                candidates.Add(candidate);
-            }
-        }
-
-        foreach (AccountEmail email in roster.Entries
-            .Select(static entry => entry.Email)
-            .Where(email => Wanted(email) && email != liveEmail && !parked.Any(profile => profile.Email == email)))
-        {
-            if (roster.Find(email) is { Paused: true })
-            {
-                Record(email, Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.Paused), summary);
-                continue;
-            }
-
-            if (FindOnlineRemoteMeshHolder(email, familySlots: null) is RemotePeerConfiguration meshPeer)
-            {
-                candidates.Add(new Candidate(email, FolderPath: null, IsLive: false, RemoteMeshPeer: meshPeer));
-                continue;
-            }
-
-            Record(email, Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin), summary);
-        }
-
-        IReadOnlyList<RefreshCandidate> order = RefreshOrder.Order(
-            [.. candidates.Select(candidate => new RefreshCandidate(candidate.Email, LastReadAt(candidate.Email)))]);
-        return ([.. order.Select(ordered => candidates.First(candidate => candidate.Email == ordered.Email))], roster);
-    }
-
     private async Task RecordAlertsAsync(Roster roster, CancellationToken stopping)
     {
         DateTimeOffset now = _timeProvider.GetUtcNow();
@@ -381,13 +265,9 @@ internal sealed partial class QuotaRefresh
 
         if (_notifier is not null)
         {
-            IReadOnlyList<FleetHolder> activeHolders = await CollectActiveHoldersAsync(stopping);
-            CiAutomationOptions ciPolicy = _fleetRuntimeConfig?.CiAutomation ?? new CiAutomationOptions();
-            ConflictPolicy conflictPolicy = ciPolicy.AvoidLocalLiveHolders
-                ? ConflictPolicy.AvoidLiveHolders
-                : ConflictPolicy.AllowOverlap;
-            BurnPolicy burnPolicy = new(BurnNowWindowHours: ciPolicy.BurnNowWindowHours);
-            await _notifier.NotifyAsync(alerts, roster, LimitsFor, now, stopping, activeHolders, conflictPolicy, burnPolicy);
+            IReadOnlyList<FleetHolder> activeHolders = await _holderReader.ReadActiveHoldersAsync(stopping);
+            var spareRules = CiSpareRules.From(_fleetRuntimeConfig?.CiAutomation ?? new CiAutomationOptions());
+            await _notifier.NotifyAsync(alerts, roster, LimitsFor, now, stopping, activeHolders, spareRules);
         }
     }
 
@@ -467,33 +347,14 @@ internal sealed partial class QuotaRefresh
                     _state.IsLoginRejected(candidate.Email, pair.Fingerprint) ? RefreshMessages.LoginDead : RefreshMessages.LoginPresumedDead));
             }
 
-            if (pair.AccessTokenExpiresAt <= now)
+            if (pair.AccessTokenExpiresAt > now)
             {
-                if (candidate.IsLive)
-                {
-                    return await ReadExpiredLiveViaCliAsync(candidate, pair, sentRead, stopping);
-                }
-
-                if (!_budget.TryReserve(candidate.Email))
-                {
-                    return new Turn(BudgetRefused(candidate.Email));
-                }
-
-                GatedRefresh refreshed = await RefreshUnderGateAsync(candidate.Email, candidate.FolderPath!, pair);
-                if (refreshed.Outcome is RefreshOutcome refused)
-                {
-                    if (refused.Kind == RefreshOutcomeKind.Skipped)
-                    {
-                        _budget.Release(candidate.Email);
-                    }
-
-                    return new Turn(refused, refreshed.EndsPass);
-                }
-
-                return await ReadAsync(candidate, refreshed.Pair!, sentRead, retried: true, stopping, reserved: true);
+                return await ReadAsync(candidate, pair, sentRead, retried: false, stopping);
             }
 
-            return await ReadAsync(candidate, pair, sentRead, retried: false, stopping);
+            return candidate.IsLive
+                ? await ReadExpiredLiveViaCliAsync(candidate, pair, sentRead, stopping)
+                : await RefreshThenReadAsync(candidate, pair, sentRead, stopping);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -501,6 +362,27 @@ internal sealed partial class QuotaRefresh
             LogTurnFailedDetail(candidate.Email.Value, exception);
             return new Turn(Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedTransport));
         }
+    }
+
+    private async Task<Turn> RefreshThenReadAsync(Candidate candidate, CredentialPair expired, bool sentRead, CancellationToken stopping)
+    {
+        if (!_budget.TryReserve(candidate.Email))
+        {
+            return new Turn(BudgetRefused(candidate.Email));
+        }
+
+        GatedRefresh refreshed = await RefreshUnderGateAsync(candidate.Email, candidate.FolderPath!, expired);
+        if (refreshed.Outcome is not RefreshOutcome refused)
+        {
+            return await ReadAsync(candidate, refreshed.Pair!, sentRead, retried: true, stopping, reserved: true);
+        }
+
+        if (refused.Kind == RefreshOutcomeKind.Skipped)
+        {
+            _budget.Release(candidate.Email);
+        }
+
+        return new Turn(refused, refreshed.EndsPass);
     }
 
     private async Task<Turn> ReadAsync(Candidate candidate, CredentialPair pair, bool sentRead, bool retried, CancellationToken stopping, bool reserved = false)
@@ -517,7 +399,7 @@ internal sealed partial class QuotaRefresh
         }
 
         LiveRead? live = candidate.IsLive
-            ? await LiveUsageRead.ReadAsync(_liveUsage, _usage(), pair.AccessToken, candidate.Email, LiveAccountAsync, _logger, stopping)
+            ? await LiveUsageRead.ReadAsync(_liveUsage, _usage(), LiveSeatOf(candidate.Email, pair), _logger, stopping)
             : null;
         Result<JsonDocument, UsageReadFailure> read = live?.Read ?? await _usage().ReadUsageAsync(pair.AccessToken, stopping);
         if (read.IsFailure)
@@ -575,6 +457,8 @@ internal sealed partial class QuotaRefresh
             EndsPass: true,
             SentRead: true);
     }
+
+    private LiveUsageSeat LiveSeatOf(AccountEmail email, CredentialPair pair) => new(email, pair.AccessToken, LiveAccountAsync);
 
     private async Task<AccountEmail?> LiveAccountAsync(CancellationToken cancellationToken) =>
         (await _stateFile.ReadAccountBlockAsync(cancellationToken))?.Email;

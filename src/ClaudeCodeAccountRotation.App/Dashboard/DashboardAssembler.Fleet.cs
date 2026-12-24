@@ -50,14 +50,14 @@ internal sealed partial class DashboardAssembler
 
     private FleetDashboardSnapshot ReadFleetDashboardSnapshot()
     {
-        MachineConfiguration? machine = fleetRuntimeConfig?.Machine ?? configuration?.Machine;
+        MachineConfiguration? machine = _fleetRuntimeConfig?.Machine ?? _configuration?.Machine;
         List<(RemotePeerConfiguration? Config, PeerTelemetrySnapshot? Telemetry, RemotePeerDashboardView View)> peerEntries = [];
 
-        if (remotePeerRegistry is null)
+        if (_remotePeerRegistry is null)
         {
-            if (peerTelemetryCache is not null)
+            if (_peerTelemetryCache is not null)
             {
-                foreach (PeerTelemetrySnapshot telemetry in peerTelemetryCache.SnapshotAll())
+                foreach (PeerTelemetrySnapshot telemetry in _peerTelemetryCache.SnapshotAll())
                 {
                     RemotePeerDashboardView view = new(
                         telemetry.MachineId.Value,
@@ -76,9 +76,9 @@ internal sealed partial class DashboardAssembler
         }
         else
         {
-            foreach (RemotePeerConfiguration peer in remotePeerRegistry.All.OrderBy(static p => p.Machine.Value, StringComparer.Ordinal))
+            foreach (RemotePeerConfiguration peer in _remotePeerRegistry.All.OrderBy(static p => p.Machine.Value, StringComparer.Ordinal))
             {
-                PeerTelemetrySnapshot? telemetry = peerTelemetryCache?.TryGet(peer.Machine);
+                PeerTelemetrySnapshot? telemetry = _peerTelemetryCache?.TryGet(peer.Machine);
                 peerEntries.Add((peer, telemetry, BuildRemotePeerView(peer, telemetry)));
             }
         }

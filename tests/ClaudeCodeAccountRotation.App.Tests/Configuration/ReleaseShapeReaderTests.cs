@@ -166,20 +166,17 @@ public sealed class ReleaseShapeReaderTests : IDisposable
         ICredentialPairStore pairs = new FileSystemCredentialPairStore(liveDirectory, profilesRoot, TimeProvider.System);
         ProfileFolderStore folders = new(profilesRoot, NullLogger<ProfileFolderStore>.Instance);
         NoLoginRunning logins = new();
+        ManagedLoginPolicyReader policy = new(Path.Combine(_root, "managed-settings.json"), static () => null, static () => null);
         LiveDirectorySwitch repair = new(
             pairs,
-            new ClaudeStateFile(stateFilePath),
-            folders,
+            new AccountFiles(
+                folders,
+                new ClaudeStateFile(stateFilePath),
+                new SharedStoreSlots(profilesRoot, enabled: false, _gate, logins, NullLogger<SharedStoreSlots>.Instance),
+                new RecoveryFiles(options, pairs, folders, new QuotaState(), NullLogger<RecoveryFiles>.Instance)),
+            new SwitchGuards(_gate, logins, policy, new QuotaState(), options, TimeProvider.System),
             new SwitchJournal(appData),
-            _gate,
-            logins,
             new CannedAuthStatus(),
-            new ManagedLoginPolicyReader(Path.Combine(_root, "managed-settings.json"), static () => null, static () => null),
-            new RecoveryFiles(options, pairs, folders, new QuotaState(), NullLogger<RecoveryFiles>.Instance),
-            new QuotaState(),
-            new SharedStoreSlots(profilesRoot, enabled: false, _gate, logins, NullLogger<SharedStoreSlots>.Instance),
-            options,
-            TimeProvider.System,
             NullLogger<LiveDirectorySwitch>.Instance);
 
         IdentityRepair outcome = await repair.RepairStaleIdentityAsync(cancellationToken);

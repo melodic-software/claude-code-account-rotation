@@ -42,15 +42,14 @@ public sealed class ClaudeCliLoginRefusalTests : IDisposable
     {
         AppFactory.CannedCli cli = new();
         return new(
-            StartAndEndWhenSilent,
-            new ProfileFolderStore(Profiles, new RecordingLogger<ProfileFolderStore>()),
-            new ClaudeStateFile(Path.Combine(_root, ".claude.json")),
+            new LoginCommands(StartAndEndWhenSilent, cli, cli),
+            new LoginFolders(
+                new ProfileFolderStore(Profiles, new RecordingLogger<ProfileFolderStore>()),
+                new ClaudeStateFile(Path.Combine(_root, ".claude.json")),
+                SessionFamilies: withFamilies ? _families : null),
             _gate,
-            cli,
-            cli,
             TimeProvider.System,
-            _logger,
-            sessionFamilies: withFamilies ? _families : null);
+            _logger);
     }
 
     private Result<ILoginChild, string> StartAndEndWhenSilent(IReadOnlyList<string> arguments, string configDirectory)

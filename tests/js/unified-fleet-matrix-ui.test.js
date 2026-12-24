@@ -119,8 +119,9 @@ test("fleet-api releaseRemotePeerSide posts to encoded remote release route", as
 });
 
 test("dynamic side labels map windows/wsl/macos/linux/local and eliminate hardcoded Win strings", async () => {
-  const { localNativeSideName, localNativeSideLabel, shortSideLabel } =
-    await loadMod("fleet-domain.js");
+  const { localNativeSideName, localNativeSideLabel, shortSideLabel } = await import(
+    "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/fleet-domain.js"
+  );
   assert.equal(localNativeSideName({}), "local");
   assert.equal(localNativeSideName({ localSide: "macos" }), "macos");
   assert.equal(localNativeSideLabel({ localSide: "macos" }), "Mac");
@@ -144,7 +145,9 @@ test("dynamic side labels map windows/wsl/macos/linux/local and eliminate hardco
 });
 
 test("store.js defaults pageSize to all and isBurnNow suppresses active accounts on any lane", async () => {
-  const { DEFAULT_VIEW_V2, parseViewV2 } = await loadMod("store.js");
+  const { DEFAULT_VIEW_V2, parseViewV2 } = await import(
+    "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/store.js"
+  );
   const { isBurnNow } = await loadMod("domain.js");
 
   assert.equal(DEFAULT_VIEW_V2.pageSize, "all");
@@ -710,7 +713,9 @@ test("review regressions: remote-held login suppression, active peer-pull handof
   const { liveHoldersMap } = await loadMod("assign-logic.js");
   const { renderFleetStrip } = await loadMod("fleet-strip.js");
   const { renderLedgerGrid } = await loadMod("ledger-grid.js");
-  const { resolveMatrixCell } = await loadMod("matrix-cells.js");
+  const { resolveMatrixCell } = await import(
+    "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/matrix-cells.js"
+  );
   const makeTarget = (side, state, canSwitch, canRelease) => ({
     machineId: "laptop",
     machineLabel: "Laptop",

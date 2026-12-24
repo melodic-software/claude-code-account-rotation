@@ -172,9 +172,7 @@ internal static partial class AutomationEndpoints
 
         AccountFindings accounts = FindAccountIssues(dash, quota, now, policy);
 
-        ConflictPolicy conflictPolicy = policy.AvoidLocalLiveHolders
-            ? ConflictPolicy.AvoidLiveHolders
-            : ConflictPolicy.AllowOverlap;
+        ConflictPolicy conflictPolicy = CiSpareRules.From(policy).Conflict;
         AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(
             new CiAccountSearch(roster, now) { ActiveHolders = holders, ConflictPolicy = conflictPolicy },
             cancellationToken);
@@ -415,9 +413,7 @@ internal static partial class AutomationEndpoints
         BurnRankedAccount? localPick = ranked.FirstOrDefault(static item => item.Standing == AvailabilityStanding.Usable && !item.IsHeldLiveOnOnlineSide)
             ?? ranked.FirstOrDefault(static item => item.Standing == AvailabilityStanding.Usable);
 
-        ConflictPolicy conflictPolicy = policy.AvoidLocalLiveHolders
-            ? ConflictPolicy.AvoidLiveHolders
-            : ConflictPolicy.AllowOverlap;
+        ConflictPolicy conflictPolicy = CiSpareRules.From(policy).Conflict;
         HashSet<AccountEmail> excludeLocal = localPick is null ? [] : [localPick.Candidate.Email];
 
         CiAccountSearch search = new(roster, now) { ActiveHolders = holders, ConflictPolicy = conflictPolicy };

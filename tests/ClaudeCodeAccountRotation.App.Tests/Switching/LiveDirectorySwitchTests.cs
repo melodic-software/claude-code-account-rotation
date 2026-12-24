@@ -112,23 +112,23 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         SwitchOptions options = new(_liveDirectory, _stateFilePath, _profilesRoot, _appData, lockWait ?? TimeSpan.FromSeconds(2), gateTimeout ?? TimeSpan.FromMilliseconds(200));
         ICredentialPairStore store = pairs ?? new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System);
         ProfileFolderStore folders = new(_profilesRoot, NullLogger<ProfileFolderStore>.Instance);
+        ILoginSessionRunner runner = logins ?? new NoLoginsRunning();
+        ManagedLoginPolicyReader policy = new(Path.Combine(_root, "managed-settings.json"), static () => null, static () => null);
         return new LiveDirectorySwitch(
             store,
-            new ClaudeStateFile(_stateFilePath),
-            folders,
+            new AccountFiles(
+                folders,
+                new ClaudeStateFile(_stateFilePath),
+                new SharedStoreSlots(_profilesRoot, sharedStore, _gate, runner, NullLogger<SharedStoreSlots>.Instance),
+                new RecoveryFiles(options, store, folders, _quota, NullLogger<RecoveryFiles>.Instance)),
+            new SwitchGuards(_gate, runner, policy, _quota, options, TimeProvider.System),
             new SwitchJournal(_appData),
-            _gate,
-            logins ?? new NoLoginsRunning(),
             _cli,
-            new ManagedLoginPolicyReader(Path.Combine(_root, "managed-settings.json"), static () => null, static () => null),
-            new RecoveryFiles(options, store, folders, _quota, NullLogger<RecoveryFiles>.Instance),
-            _quota,
-            new SharedStoreSlots(_profilesRoot, sharedStore, _gate, logins ?? new NoLoginsRunning(), NullLogger<SharedStoreSlots>.Instance),
-            options,
-            TimeProvider.System,
-            _log,
-            deviceId,
-            rename);
+            _log)
+        {
+            DeviceId = deviceId ?? SameVolume.DeviceId,
+            Rename = rename,
+        };
     }
 
     private async Task<string?> StateFileEmailAsync()

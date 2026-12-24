@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Endpoints;
@@ -10,7 +9,6 @@ using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
-using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -106,9 +104,12 @@ internal static partial class AppComposition
             Gate = provider.GetRequiredService<CredentialMutationGate>(),
             RemoteJournal = provider.GetRequiredService<RemoteSwitchJournal>(),
         });
+        services.AddSingleton<PeerMesh>();
+        services.AddSingleton<PeerSyncStores>();
         services.AddSingleton<PeerSyncService>();
         services.AddSingleton<PeerSyncDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddHostedService<PeerSyncWorker>();
+        services.AddSingleton<HandoffChannel>();
         services.AddSingleton<ParkedFamilyHandoffService>();
         services.AddSingleton<FleetCiDelegationService>();
 

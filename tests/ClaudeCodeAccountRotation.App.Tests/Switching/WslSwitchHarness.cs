@@ -80,21 +80,17 @@ internal sealed class WslSwitchHarness : IDisposable
 #pragma warning disable CA2000 // PeerRegistry owns and disposes the Peer instances it holds.
         PeerRegistry peers = new(withPeer ? [new Peer(Side, null, Store)] : []);
 #pragma warning restore CA2000
+        ManagedLoginPolicyReader policy = new(Path.Combine(Root, "managed-settings.json"), static () => null, static () => null);
         return new WslSwitch(
             peers,
             pairs,
-            profiles,
-            new ClaudeStateFile(StateFilePath),
-            new SharedStoreSlots(Store, enabled: true, Gate, new NoLoginsRunning(), NullLogger<SharedStoreSlots>.Instance) { LocalMachine = localMachine },
-            new WslSwitchJournal(AppData),
-            new SwitchJournal(AppData),
-            new NoLoginsRunning(),
-            new ManagedLoginPolicyReader(Path.Combine(Root, "managed-settings.json"), static () => null, static () => null),
-            new RecoveryFiles(options, pairs, profiles, Quota, NullLogger<RecoveryFiles>.Instance, Clock),
-            Quota,
-            Gate,
-            options,
-            Clock,
+            new AccountFiles(
+                profiles,
+                new ClaudeStateFile(StateFilePath),
+                new SharedStoreSlots(Store, enabled: true, Gate, new NoLoginsRunning(), NullLogger<SharedStoreSlots>.Instance) { LocalMachine = localMachine },
+                new RecoveryFiles(options, pairs, profiles, Quota, NullLogger<RecoveryFiles>.Instance, Clock)),
+            new SwitchGuards(Gate, new NoLoginsRunning(), policy, Quota, options, Clock),
+            new WslSwitchJournals(new WslSwitchJournal(AppData), new SwitchJournal(AppData)),
             NullLogger<WslSwitch>.Instance);
     }
 

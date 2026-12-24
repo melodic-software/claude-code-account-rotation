@@ -14,6 +14,10 @@ internal static partial class CliSnapshotCommand
 {
     public const string SubcommandName = "snapshot-redacted";
 
+    private const string DashboardPath = "/api/dashboard";
+
+    private const string StatusPath = "/api/status";
+
     private static readonly JsonSerializerOptions _indentedOptions = new() { WriteIndented = true };
 
     private static readonly HashSet<string> _knownRolePrefixes = new(
@@ -48,68 +52,20 @@ internal static partial class CliSnapshotCommand
             return 2;
         }
 
-        if (running is not var (url, token))
+        if (running is not (string, string) leader)
         {
             await stderr.WriteLineAsync("No running leader instance found (instance.url missing or stale). Start the service first.".AsMemory(), cancellationToken);
             return 1;
         }
 
-        Result<CliCommands.CliResponse, string> dashResponse = await CliCommands.SendAsync(
-            client,
-            url,
-            token,
-            new CliCommands.CliRequest(HttpMethod.Get, "/api/dashboard", null),
-            cancellationToken);
-        if (dashResponse.IsFailure || !dashResponse.Value.IsSuccess)
+        Result<(JsonObject Dashboard, JsonObject Status), string> read = await ReadLeaderAsync(client, leader, cancellationToken);
+        if (read.IsFailure)
         {
-            string message = dashResponse.IsFailure
-                ? dashResponse.Error
-                : "GET /api/dashboard failed with HTTP " + dashResponse.Value.StatusCode.ToString(CultureInfo.InvariantCulture);
-            await stderr.WriteLineAsync(message.AsMemory(), cancellationToken);
+            await stderr.WriteLineAsync(read.Error.AsMemory(), cancellationToken);
             return 1;
         }
 
-        Result<CliCommands.CliResponse, string> statusResponse = await CliCommands.SendAsync(
-            client,
-            url,
-            token,
-            new CliCommands.CliRequest(HttpMethod.Get, "/api/status", null),
-            cancellationToken);
-        if (statusResponse.IsFailure || !statusResponse.Value.IsSuccess)
-        {
-            string message = statusResponse.IsFailure
-                ? statusResponse.Error
-                : "GET /api/status failed with HTTP " + statusResponse.Value.StatusCode.ToString(CultureInfo.InvariantCulture);
-            await stderr.WriteLineAsync(message.AsMemory(), cancellationToken);
-            return 1;
-        }
-
-        JsonObject dashboardJson;
-        JsonObject statusJson;
-        try
-        {
-            if (JsonNode.Parse(dashResponse.Value.Body) is not JsonObject parsedDash)
-            {
-                await stderr.WriteLineAsync("GET /api/dashboard did not return a JSON object.".AsMemory(), cancellationToken);
-                return 1;
-            }
-
-            if (JsonNode.Parse(statusResponse.Value.Body) is not JsonObject parsedStatus)
-            {
-                await stderr.WriteLineAsync("GET /api/status did not return a JSON object.".AsMemory(), cancellationToken);
-                return 1;
-            }
-
-            dashboardJson = parsedDash;
-            statusJson = parsedStatus;
-        }
-        catch (JsonException exception)
-        {
-            await stderr.WriteLineAsync(("Leader returned malformed JSON: " + exception.Message).AsMemory(), cancellationToken);
-            return 1;
-        }
-
-        SandboxScenario redacted = RedactToScenario(dashboardJson, statusJson);
+        SandboxScenario redacted = RedactToScenario(read.Value.Dashboard, read.Value.Status);
         string outputJson = redacted.ToJson().ToJsonString(_indentedOptions);
 
         if (parsedArgs.Value is string outputPath)
@@ -130,82 +86,81 @@ internal static partial class CliSnapshotCommand
         return 0;
     }
 
+    private static async Task<Result<(JsonObject Dashboard, JsonObject Status), string>> ReadLeaderAsync(
+        HttpClient client,
+        (string Url, string Token) leader,
+        CancellationToken cancellationToken)
+    {
+        Result<string, string> dashboard = await FetchBodyAsync(client, leader, DashboardPath, cancellationToken);
+        if (dashboard.IsFailure)
+        {
+            return Result<(JsonObject, JsonObject), string>.Failure(dashboard.Error);
+        }
+
+        Result<string, string> status = await FetchBodyAsync(client, leader, StatusPath, cancellationToken);
+        if (status.IsFailure)
+        {
+            return Result<(JsonObject, JsonObject), string>.Failure(status.Error);
+        }
+
+        try
+        {
+            if (JsonNode.Parse(dashboard.Value) is not JsonObject dashboardJson)
+            {
+                return Result<(JsonObject, JsonObject), string>.Failure("GET " + DashboardPath + " did not return a JSON object.");
+            }
+
+            return JsonNode.Parse(status.Value) is JsonObject statusJson
+                ? Result<(JsonObject, JsonObject), string>.Success((dashboardJson, statusJson))
+                : Result<(JsonObject, JsonObject), string>.Failure("GET " + StatusPath + " did not return a JSON object.");
+        }
+        catch (JsonException exception)
+        {
+            return Result<(JsonObject, JsonObject), string>.Failure("Leader returned malformed JSON: " + exception.Message);
+        }
+    }
+
+    private static async Task<Result<string, string>> FetchBodyAsync(
+        HttpClient client,
+        (string Url, string Token) leader,
+        string path,
+        CancellationToken cancellationToken)
+    {
+        Result<CliCommands.CliResponse, string> response = await CliCommands.SendAsync(
+            client, leader.Url, leader.Token, new CliCommands.CliRequest(HttpMethod.Get, path, null), cancellationToken);
+        if (response.IsFailure)
+        {
+            return Result<string, string>.Failure(response.Error);
+        }
+
+        return response.Value.IsSuccess
+            ? Result<string, string>.Success(response.Value.Body)
+            : Result<string, string>.Failure(
+                "GET " + path + " failed with HTTP " + response.Value.StatusCode.ToString(CultureInfo.InvariantCulture));
+    }
+
     internal static SandboxScenario RedactToScenario(JsonObject dashboard, JsonObject status, TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(dashboard);
         ArgumentNullException.ThrowIfNull(status);
 
         DateTimeOffset capturedAt = ReadInstant(dashboard, "capturedAt") ?? (clock ?? TimeProvider.System).GetUtcNow();
-        Dictionary<string, string> emailMap = BuildEmailMap(dashboard, status);
         Dictionary<string, string> orgMap = BuildOrganizationMap(dashboard);
-        Dictionary<string, string> rolePrefixMap = BuildRolePrefixMap(dashboard);
-        Dictionary<string, string> customProfileMap = new(StringComparer.OrdinalIgnoreCase);
-        string? rawCatalogOrg = dashboard["laneCatalog"] is JsonObject rawCatalogObj
-            ? JsonText.NonBlank(rawCatalogObj, "organization")
-            : null;
-        string primaryOrg = rawCatalogOrg is not null && orgMap.TryGetValue(rawCatalogOrg, out string? mappedCatalogOrg)
-            ? mappedCatalogOrg
-            : orgMap.Values.FirstOrDefault() ?? SandboxScenario.DefaultOrganization;
-
+        string primaryOrg = PrimaryOrganization(dashboard, orgMap);
         string localMachineId = "machine-01";
         string localMachineLabel = "machine-01";
         string localSide = JsonText.NonBlank(status, "localSide") ?? JsonText.NonBlank(dashboard, "localSide") ?? "local";
 
-        Dictionary<string, List<string>> secondaryHoldersByEmail = CollectSecondaryHolders(status, localSide);
-        List<SandboxAccountScenario> accounts = [];
-        List<SandboxBrowserProfileScenario> browserProfiles = [];
-        HashSet<string> seenProfiles = new(StringComparer.OrdinalIgnoreCase);
-
-        if (dashboard["accounts"] is JsonArray rawAccounts)
-        {
-            foreach (JsonObject card in rawAccounts.OfType<JsonObject>())
-            {
-                string? rawEmail = JsonText.NonBlank(card, "email");
-                if (rawEmail is null || !emailMap.TryGetValue(rawEmail, out string? anonEmail))
-                {
-                    continue;
-                }
-
-                string alias = anonEmail[..anonEmail.IndexOf('@', StringComparison.Ordinal)];
-                bool isLive = ReadBool(card, "isLive");
-                bool hasCredentials = ReadBool(card, "hasCredentials");
-                var rosterObj = card["roster"] as JsonObject;
-                string? browser = SanitizeBrowserFamily(rosterObj is null ? null : JsonText.NonBlank(rosterObj, "browser"));
-                string? profileDir = SanitizeProfileDirectory(rosterObj is null ? null : JsonText.NonBlank(rosterObj, "browserProfileDirectory"), customProfileMap);
-                bool paused = rosterObj is not null && ReadBool(rosterObj, "paused");
-                bool hasConsoleKey = rosterObj is not null && JsonText.NonBlank(rosterObj, "consoleApiKeySetOn") is not null;
-                bool hasCiToken = rosterObj is not null && JsonText.NonBlank(rosterObj, "ciTokenStoredOn") is not null;
-                bool costConfirmed = rosterObj is not null && JsonText.NonBlank(rosterObj, "costSettingsConfirmedOn") is not null;
-                int? resetDay = rosterObj is null ? null : ReadInt(rosterObj, "apiCreditResetDay");
-
-                List<SandboxUsageWindowScenario> windows = ExtractUsageWindows(card["usage"] as JsonObject);
-                List<SandboxCiRoleScenario> ciRoles = ExtractCiRoles(rosterObj?["ciRoles"] as JsonArray, orgMap, rolePrefixMap, primaryOrg);
-                List<string>? extraHolders = secondaryHoldersByEmail.TryGetValue(rawEmail, out List<string>? foundHolders) && foundHolders.Count > 0
-                    ? foundHolders
-                    : null;
-
-                accounts.Add(new SandboxAccountScenario(
-                    anonEmail,
-                    alias,
-                    isLive,
-                    hasCredentials,
-                    browser,
-                    profileDir,
-                    paused,
-                    windows,
-                    ciRoles,
-                    hasConsoleKey,
-                    hasCiToken,
-                    costConfirmed,
-                    resetDay,
-                    extraHolders));
-
-                if (browser is not null && profileDir is not null && seenProfiles.Add(browser + "::" + profileDir))
-                {
-                    browserProfiles.Add(new SandboxBrowserProfileScenario(browser, profileDir, profileDir, anonEmail));
-                }
-            }
-        }
+        RedactionMaps maps = new(
+            BuildEmailMap(dashboard, status),
+            orgMap,
+            BuildRolePrefixMap(dashboard),
+            primaryOrg,
+            CollectSecondaryHolders(status, localSide));
+        List<SandboxAccountScenario> accounts =
+        [
+            .. JsonText.Objects(dashboard["accounts"]).Select(card => RedactAccount(card, maps)).OfType<SandboxAccountScenario>(),
+        ];
 
         List<SandboxOrgSecretScenario> orgSecrets = BuildSecretsForAccounts(accounts, capturedAt);
         List<SandboxKillSwitchScenario> orgSwitches =
@@ -225,7 +180,7 @@ internal static partial class CliSnapshotCommand
             new(laneRepos[1], "PR_REVIEW_DISABLED", "true"),
         ];
 
-        JsonObject laneCatalog = BuildRedactedLaneCatalog(dashboard["laneCatalog"] as JsonObject, accounts, rolePrefixMap, primaryOrg);
+        JsonObject laneCatalog = BuildRedactedLaneCatalog(dashboard["laneCatalog"] as JsonObject, accounts, maps.RolePrefixes, primaryOrg);
 
         return new SandboxScenario(
             SandboxScenario.CurrentVersion,
@@ -240,8 +195,67 @@ internal static partial class CliSnapshotCommand
             orgSecrets,
             laneCatalog,
             [],
-            browserProfiles,
+            BrowserProfilesOf(accounts),
             new SandboxFaultState());
+    }
+
+    private sealed record RedactionMaps(
+        Dictionary<string, string> Emails,
+        Dictionary<string, string> Organizations,
+        Dictionary<string, string> RolePrefixes,
+        string FallbackOrganization,
+        Dictionary<string, List<string>> SecondaryHolders)
+    {
+        public Dictionary<string, string> CustomProfiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string PrimaryOrganization(JsonObject dashboard, Dictionary<string, string> orgMap) =>
+        JsonText.NonBlank(dashboard["laneCatalog"] as JsonObject, "organization") is string rawOrg
+        && orgMap.TryGetValue(rawOrg, out string? mapped)
+            ? mapped
+            : orgMap.Values.FirstOrDefault() ?? SandboxScenario.DefaultOrganization;
+
+    private static SandboxAccountScenario? RedactAccount(JsonObject card, RedactionMaps maps)
+    {
+        string? rawEmail = JsonText.NonBlank(card, "email");
+        if (rawEmail is null || !maps.Emails.TryGetValue(rawEmail, out string? anonEmail))
+        {
+            return null;
+        }
+
+        JsonObject roster = card["roster"] as JsonObject ?? [];
+        return new SandboxAccountScenario(
+            anonEmail,
+            anonEmail[..anonEmail.IndexOf('@', StringComparison.Ordinal)],
+            ReadBool(card, "isLive"),
+            ReadBool(card, "hasCredentials"),
+            SanitizeBrowserFamily(JsonText.NonBlank(roster, "browser")),
+            SanitizeProfileDirectory(JsonText.NonBlank(roster, "browserProfileDirectory"), maps.CustomProfiles),
+            ReadBool(roster, "paused"),
+            ExtractUsageWindows(card["usage"] as JsonObject),
+            ExtractCiRoles(roster["ciRoles"] as JsonArray, maps.Organizations, maps.RolePrefixes, maps.FallbackOrganization),
+            JsonText.NonBlank(roster, "consoleApiKeySetOn") is not null,
+            JsonText.NonBlank(roster, "ciTokenStoredOn") is not null,
+            JsonText.NonBlank(roster, "costSettingsConfirmedOn") is not null,
+            ReadInt(roster, "apiCreditResetDay"),
+            maps.SecondaryHolders.GetValueOrDefault(rawEmail));
+    }
+
+    private static List<SandboxBrowserProfileScenario> BrowserProfilesOf(List<SandboxAccountScenario> accounts)
+    {
+        List<SandboxBrowserProfileScenario> profiles = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        foreach (SandboxAccountScenario account in accounts)
+        {
+            if (account.Browser is string browser
+                && account.BrowserProfileDirectory is string directory
+                && seen.Add(browser + "::" + directory))
+            {
+                profiles.Add(new SandboxBrowserProfileScenario(browser, directory, directory, account.Email));
+            }
+        }
+
+        return profiles;
     }
 
     private static Result<string?, string> ParseOutputOption(IReadOnlyList<string> args)
@@ -313,30 +327,17 @@ internal static partial class CliSnapshotCommand
         return map;
     }
 
+    private static IEnumerable<JsonObject> RosterRoles(JsonObject dashboard) =>
+        JsonText.Objects(dashboard["accounts"]).SelectMany(static card => JsonText.Objects((card["roster"] as JsonObject)?["ciRoles"]));
+
     private static Dictionary<string, string> BuildOrganizationMap(JsonObject dashboard)
     {
-        SortedSet<string> orgs = new(StringComparer.OrdinalIgnoreCase);
-        if (dashboard["laneCatalog"] is JsonObject catalog && JsonText.NonBlank(catalog, "organization") is string catalogOrg)
-        {
-            orgs.Add(catalogOrg);
-        }
-
-        if (dashboard["accounts"] is JsonArray accounts)
-        {
-            foreach (JsonObject card in accounts.OfType<JsonObject>())
-            {
-                if (card["roster"] is JsonObject roster && roster["ciRoles"] is JsonArray roles)
-                {
-                    foreach (JsonObject role in roles.OfType<JsonObject>())
-                    {
-                        if (JsonText.NonBlank(role, "organization") is string org)
-                        {
-                            orgs.Add(org);
-                        }
-                    }
-                }
-            }
-        }
+        SortedSet<string> orgs = new(
+            RosterRoles(dashboard)
+                .Append(dashboard["laneCatalog"] as JsonObject)
+                .Select(static source => JsonText.NonBlank(source, "organization"))
+                .OfType<string>(),
+            StringComparer.OrdinalIgnoreCase);
 
         Dictionary<string, string> map = new(StringComparer.OrdinalIgnoreCase);
         int sequence = 1;
@@ -353,34 +354,12 @@ internal static partial class CliSnapshotCommand
 
     private static Dictionary<string, string> BuildRolePrefixMap(JsonObject dashboard)
     {
-        SortedSet<string> prefixes = new(StringComparer.OrdinalIgnoreCase);
-        if (dashboard["laneCatalog"] is JsonObject catalog && catalog["roles"] is JsonArray catalogRoles)
-        {
-            foreach (JsonObject role in catalogRoles.OfType<JsonObject>())
-            {
-                if (JsonText.NonBlank(role, "prefix") is string prefix)
-                {
-                    prefixes.Add(prefix.Trim());
-                }
-            }
-        }
-
-        if (dashboard["accounts"] is JsonArray accounts)
-        {
-            foreach (JsonObject card in accounts.OfType<JsonObject>())
-            {
-                if (card["roster"] is JsonObject roster && roster["ciRoles"] is JsonArray roles)
-                {
-                    foreach (JsonObject role in roles.OfType<JsonObject>())
-                    {
-                        if (JsonText.NonBlank(role, "prefix") is string prefix)
-                        {
-                            prefixes.Add(prefix.Trim());
-                        }
-                    }
-                }
-            }
-        }
+        SortedSet<string> prefixes = new(
+            JsonText.Objects((dashboard["laneCatalog"] as JsonObject)?["roles"])
+                .Concat(RosterRoles(dashboard))
+                .Select(static role => JsonText.NonBlank(role, "prefix")?.Trim())
+                .OfType<string>(),
+            StringComparer.OrdinalIgnoreCase);
 
         Dictionary<string, string> map = new(StringComparer.OrdinalIgnoreCase);
         int unknownSequence = 1;
@@ -552,89 +531,55 @@ internal static partial class CliSnapshotCommand
         Dictionary<string, string> rolePrefixMap,
         string primaryOrg)
     {
-        JsonArray roles = [];
-        HashSet<string> added = new(StringComparer.OrdinalIgnoreCase);
-
-        if (rawCatalog?["roles"] is JsonArray rawRoles)
-        {
-            foreach (JsonObject role in rawRoles.OfType<JsonObject>())
-            {
-                string? rawPrefix = JsonText.NonBlank(role, "prefix")?.Trim();
-                if (rawPrefix is null)
-                {
-                    continue;
-                }
-
-                string prefix = rolePrefixMap.TryGetValue(rawPrefix, out string? mappedPrefix)
-                    ? mappedPrefix
-                    : "ROLE_00";
-                if (!added.Add(prefix))
-                {
-                    continue;
-                }
-
-                bool keyed = ReadBool(role, "keyed");
-                string? rawCategory = JsonText.NonBlank(role, "category")?.Trim();
-                string defaultCategory = keyed ? "pr-pipeline" : "review";
-                string category = rawCategory is not null && _knownLaneCategories.Contains(rawCategory)
-                    ? rawCategory.ToLowerInvariant()
-                    : defaultCategory;
-                string id = prefix.ToLowerInvariant().Replace('_', '-');
-                string tokenSecret = prefix + "_" + CiRole.TokenSuffix;
-                string keySecret = prefix + "_" + CiRole.KeySuffix;
-
-                roles.Add(new JsonObject
-                {
-                    ["id"] = id,
-                    ["secretPrefix"] = prefix,
-                    ["tokenSecret"] = tokenSecret,
-                    ["keySecret"] = keySecret,
-                    ["keyed"] = keyed,
-                    ["category"] = category,
-                    ["lanes"] = new JsonArray(new JsonObject
-                    {
-                        ["id"] = id + "-lane",
-                        ["workflow"] = id + ".yml",
-                        ["launcher"] = keyed ? "run-claude-cli" : "claude-code-action",
-                        ["currentSecrets"] = keyed ? new JsonArray(tokenSecret, keySecret) : new JsonArray(tokenSecret),
-                    }),
-                });
-            }
-        }
-
-        foreach (SandboxCiRoleScenario role in accounts.SelectMany(static a => a.CiRoles))
-        {
-            if (string.IsNullOrWhiteSpace(role.Prefix) || !added.Add(role.Prefix))
-            {
-                continue;
-            }
-
-            string id = role.Prefix.ToLowerInvariant().Replace('_', '-');
-            string tokenSecret = role.Prefix + "_" + CiRole.TokenSuffix;
-            string keySecret = role.Prefix + "_" + CiRole.KeySuffix;
-            roles.Add(new JsonObject
-            {
-                ["id"] = id,
-                ["secretPrefix"] = role.Prefix,
-                ["tokenSecret"] = tokenSecret,
-                ["keySecret"] = keySecret,
-                ["keyed"] = role.Keyed,
-                ["category"] = role.Keyed ? "pr-pipeline" : "review",
-                ["lanes"] = new JsonArray(new JsonObject
-                {
-                    ["id"] = id + "-lane",
-                    ["workflow"] = id + ".yml",
-                    ["launcher"] = role.Keyed ? "run-claude-cli" : "claude-code-action",
-                    ["currentSecrets"] = role.Keyed ? new JsonArray(tokenSecret, keySecret) : new JsonArray(tokenSecret),
-                }),
-            });
-        }
+        IEnumerable<(string Prefix, bool Keyed, string? Category)> catalogRoles = JsonText.Objects(rawCatalog?["roles"])
+            .Where(static role => JsonText.NonBlank(role, "prefix") is not null)
+            .Select(role => (
+                rolePrefixMap.GetValueOrDefault(JsonText.NonBlank(role, "prefix")!.Trim(), "ROLE_00"),
+                ReadBool(role, "keyed"),
+                KnownCategory(JsonText.NonBlank(role, "category")?.Trim())));
+        IEnumerable<(string Prefix, bool Keyed, string? Category)> accountRoles = accounts
+            .SelectMany(static account => account.CiRoles)
+            .Where(static role => !string.IsNullOrWhiteSpace(role.Prefix))
+            .Select(static role => (role.Prefix, role.Keyed, (string?)null));
+        JsonArray roles =
+        [
+            .. catalogRoles
+                .Concat(accountRoles)
+                .DistinctBy(static role => role.Prefix, StringComparer.OrdinalIgnoreCase)
+                .Select(static role => LaneRole(role.Prefix, role.Keyed, role.Category)),
+        ];
 
         return new JsonObject
         {
             ["version"] = 1,
             ["org"] = primaryOrg,
             ["roles"] = roles,
+        };
+    }
+
+    private static string? KnownCategory(string? category) =>
+        category is not null && _knownLaneCategories.Contains(category) ? category.ToLowerInvariant() : null;
+
+    private static JsonObject LaneRole(string prefix, bool keyed, string? category)
+    {
+        string id = prefix.ToLowerInvariant().Replace('_', '-');
+        string tokenSecret = prefix + "_" + CiRole.TokenSuffix;
+        string keySecret = prefix + "_" + CiRole.KeySuffix;
+        return new JsonObject
+        {
+            ["id"] = id,
+            ["secretPrefix"] = prefix,
+            ["tokenSecret"] = tokenSecret,
+            ["keySecret"] = keySecret,
+            ["keyed"] = keyed,
+            ["category"] = category ?? (keyed ? "pr-pipeline" : "review"),
+            ["lanes"] = new JsonArray(new JsonObject
+            {
+                ["id"] = id + "-lane",
+                ["workflow"] = id + ".yml",
+                ["launcher"] = keyed ? "run-claude-cli" : "claude-code-action",
+                ["currentSecrets"] = keyed ? new JsonArray(tokenSecret, keySecret) : new JsonArray(tokenSecret),
+            }),
         };
     }
 

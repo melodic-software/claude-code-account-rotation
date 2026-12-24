@@ -132,7 +132,9 @@ test("app.js always strips #t= fragment via replaceState even when meta tag alre
 });
 
 test("boot.js startup UI settings hydration does not clobber existing localStorage when server UI is unconfigured (#21)", async () => {
-  const { statePatchFromUiPreferences, VIEW_KEY_V2 } = await loadMod("store.js");
+  const { statePatchFromUiPreferences, VIEW_KEY_V2 } = await import(
+    "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/store.js"
+  );
   const { startApp } = await loadMod("boot.js");
 
   assert.equal(statePatchFromUiPreferences({ configured: false, mode: "dark" }), null);

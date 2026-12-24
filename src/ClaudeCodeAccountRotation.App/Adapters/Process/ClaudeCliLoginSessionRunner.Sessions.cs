@@ -73,11 +73,8 @@ internal sealed partial class ClaudeCliLoginSessionRunner
             session = new Session(
                 id,
                 email,
-                stagingFolder,
+                new LoginFolder(stagingFolder),
                 child.Value,
-                credentialFileAtStart: null,
-                accountAtStart: null,
-                _clock.GetUtcNow() + SessionLifetime,
                 _clock,
                 sessionFamily: targetFamily,
                 destinationSlotFolder: destinationSlot);
@@ -163,28 +160,27 @@ internal sealed partial class ClaudeCliLoginSessionRunner
         return Result<LoginSession, string>.Success(Snapshot(session));
     }
 
+    private sealed record LoginFolder(string Path, byte[]? CredentialFileAtStart = null, OAuthAccountBlock? AccountAtStart = null);
+
     private sealed class Session : IDisposable
     {
         public Session(
             LoginSessionId id,
             AccountEmail email,
-            string folder,
+            LoginFolder folder,
             ILoginChild child,
-            byte[]? credentialFileAtStart,
-            OAuthAccountBlock? accountAtStart,
-            DateTimeOffset expiresAt,
             TimeProvider clock,
             SessionFamilyId? sessionFamily = null,
             string? destinationSlotFolder = null)
         {
             Id = id;
             Email = email;
-            Folder = folder;
+            Folder = folder.Path;
             Child = child;
-            CredentialFileAtStart = credentialFileAtStart;
-            AccountAtStart = accountAtStart;
-            CredentialFileDigestAtStart = Digest(credentialFileAtStart);
-            ExpiresAt = expiresAt;
+            CredentialFileAtStart = folder.CredentialFileAtStart;
+            AccountAtStart = folder.AccountAtStart;
+            CredentialFileDigestAtStart = Digest(folder.CredentialFileAtStart);
+            ExpiresAt = clock.GetUtcNow() + SessionLifetime;
             Lifetime = new CancellationTokenSource(SessionLifetime, clock);
             SessionFamily = sessionFamily;
             DestinationSlotFolder = destinationSlotFolder;

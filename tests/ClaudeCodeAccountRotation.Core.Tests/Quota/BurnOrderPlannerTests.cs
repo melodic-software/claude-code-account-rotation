@@ -132,7 +132,7 @@ public sealed class BurnOrderPlannerTests
         FleetHolder[] holders = [new(liveLocal, "desktop-01", "windows", Online: true, IsLocal: true)];
 
         UsageAlerts.BestSpare(roster, ci, email => limits[email], _now, holders).ShouldBe(idle);
-        UsageAlerts.BestSpare(roster, ci, email => limits[email], _now, holders, ConflictPolicy.AllowOverlap).ShouldBe(liveLocal);
+        UsageAlerts.BestSpare(roster, ci, email => limits[email], _now, holders, new CiSpareRules(ConflictPolicy.AllowOverlap)).ShouldBe(liveLocal);
     }
 
     [Fact]

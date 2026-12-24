@@ -62,7 +62,7 @@ export function toastResult(api, res, okText) {
   api.showToast?.(res.ok ? okText : refused(res.body), res.ok ? "ok" : "error");
 }
 
-export function ciRoleLabel(role) {
+function ciRoleLabel(role) {
   const base = role.prefix ? role.name.toLowerCase() : role.name;
   return base + (role.repository ? ` (${role.repository.split("/")[1]})` : "");
 }

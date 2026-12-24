@@ -108,80 +108,20 @@ internal sealed class SandboxGhApiReader(SandboxRuntime runtime) : IGhApiReader
         (string route, Dictionary<string, string> query) = SplitPathAndQuery(path);
         string[] segments = route.Trim('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
 
-        if (segments.Length >= 5
-            && string.Equals(segments[0], "repos", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[3], "contents", StringComparison.OrdinalIgnoreCase))
+        string[] shape = [.. segments.Select(static segment => segment.ToLowerInvariant())];
+        return Task.FromResult(shape switch
         {
-            return Task.FromResult(ReadLaneCatalogResponse());
-        }
-
-        if (segments.Length == 4
-            && string.Equals(segments[0], "orgs", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[2], "actions", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[3], "secrets", StringComparison.OrdinalIgnoreCase))
-        {
-            return Task.FromResult(ListOrgSecretsResponse(segments[1], query));
-        }
-
-        if (segments.Length == 5
-            && string.Equals(segments[0], "orgs", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[2], "actions", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[3], "secrets", StringComparison.OrdinalIgnoreCase))
-        {
-            return Task.FromResult(GetOrgSecretResponse(segments[1], segments[4], path));
-        }
-
-        if (segments.Length == 6
-            && string.Equals(segments[0], "orgs", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[2], "actions", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[3], "secrets", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[5], "repositories", StringComparison.OrdinalIgnoreCase))
-        {
-            return Task.FromResult(ListSecretSelectedReposResponse(segments[1], segments[4]));
-        }
-
-        if (segments.Length == 5
-            && string.Equals(segments[0], "orgs", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[2], "actions", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[3], "variables", StringComparison.OrdinalIgnoreCase))
-        {
-            return Task.FromResult(GetOrgVariableResponse(segments[1], segments[4], path));
-        }
-
-        if (segments.Length == 6
-            && string.Equals(segments[0], "orgs", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[2], "actions", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[3], "variables", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[5], "repositories", StringComparison.OrdinalIgnoreCase))
-        {
-            return Task.FromResult(ListVariableSelectedReposResponse(segments[1], segments[4]));
-        }
-
-        if (segments.Length == 6
-            && string.Equals(segments[0], "repos", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[3], "actions", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[4], "variables", StringComparison.OrdinalIgnoreCase))
-        {
-            string repo = segments[1] + "/" + segments[2];
-            return Task.FromResult(GetRepoVariableResponse(repo, segments[5], path));
-        }
-
-        if (segments.Length >= 5
-            && string.Equals(segments[0], "repos", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[3], "actions", StringComparison.OrdinalIgnoreCase))
-        {
-            return Task.FromResult(HandleRepoActionsRead(segments));
-        }
-
-        if (segments.Length >= 6
-            && string.Equals(segments[0], "repos", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[3], "check-runs", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(segments[5], "annotations", StringComparison.OrdinalIgnoreCase))
-        {
-            return Task.FromResult(Result<JsonNode, GhApiFailure>.Success(new JsonArray()));
-        }
-
-        return Task.FromResult(NotFound(path));
+            ["repos", _, _, "contents", _, ..] => ReadLaneCatalogResponse(),
+            ["orgs", _, "actions", "secrets"] => ListOrgSecretsResponse(segments[1], query),
+            ["orgs", _, "actions", "secrets", _] => GetOrgSecretResponse(segments[1], segments[4], path),
+            ["orgs", _, "actions", "secrets", _, "repositories"] => ListSecretSelectedReposResponse(segments[1], segments[4]),
+            ["orgs", _, "actions", "variables", _] => GetOrgVariableResponse(segments[1], segments[4], path),
+            ["orgs", _, "actions", "variables", _, "repositories"] => ListVariableSelectedReposResponse(segments[1], segments[4]),
+            ["repos", _, _, "actions", "variables", _] => GetRepoVariableResponse(segments[1] + "/" + segments[2], segments[5], path),
+            ["repos", _, _, "actions", _, ..] => HandleRepoActionsRead(segments),
+            ["repos", _, _, "check-runs", _, "annotations", ..] => Result<JsonNode, GhApiFailure>.Success(new JsonArray()),
+            _ => NotFound(path),
+        });
     }
 
     private Result<JsonNode, GhApiFailure> ReadLaneCatalogResponse()

@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
@@ -11,7 +10,6 @@ using ClaudeCodeAccountRotation.App.Adapters.SecretStore;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Endpoints;
-using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
@@ -30,7 +28,6 @@ using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.FileProviders;
@@ -93,18 +90,10 @@ internal static partial class AppComposition
             return await ReadCiUsageAsync(arguments, configuration, cancellationToken);
         }
 
-        bool needsSandboxMarker = false;
-        if (sandboxRuntime is not null)
+        Result<bool, string> needsSandboxMarker = SandboxRootLacksMarker(sandboxRuntime);
+        if (needsSandboxMarker.IsFailure)
         {
-            Result<Unit, string> rootCheck = SandboxComposition.ValidateSandboxRootForSeeding(
-                sandboxRuntime.Options.RootDirectory,
-                sandboxRuntime.Options.RealConfigPath);
-            if (rootCheck.IsFailure)
-            {
-                return Result<bool, string>.Failure(rootCheck.Error);
-            }
-
-            needsSandboxMarker = !File.Exists(Path.Combine(sandboxRuntime.Options.RootDirectory, SandboxComposition.MarkerFileName));
+            return needsSandboxMarker;
         }
 
         int bindPort = arguments.Port == 0 || (arguments.IsSandbox && arguments.Port is null) ? 0 : configuration.ListenPort;
@@ -115,7 +104,7 @@ internal static partial class AppComposition
             return OpenRunningInstance(arguments, configuration) ? Result<bool, string>.Success(false) : Result<bool, string>.Failure(instance.Error);
         }
 
-        if (sandboxRuntime is not null && needsSandboxMarker)
+        if (sandboxRuntime is not null && needsSandboxMarker.Value)
         {
             SandboxComposition.WriteSandboxMarker(sandboxRuntime.Options.RootDirectory);
         }
@@ -146,6 +135,21 @@ internal static partial class AppComposition
         }
 
         return ComposeLeader(builder, configuration, configPath, bindPort, sandboxRuntime);
+    }
+
+    private static Result<bool, string> SandboxRootLacksMarker(SandboxRuntime? sandbox)
+    {
+        if (sandbox is null)
+        {
+            return Result<bool, string>.Success(false);
+        }
+
+        Result<Unit, string> rootCheck = SandboxComposition.ValidateSandboxRootForSeeding(
+            sandbox.Options.RootDirectory,
+            sandbox.Options.RealConfigPath);
+        return rootCheck.IsFailure
+            ? Result<bool, string>.Failure(rootCheck.Error)
+            : Result<bool, string>.Success(!File.Exists(Path.Combine(sandbox.Options.RootDirectory, SandboxComposition.MarkerFileName)));
     }
 
     private static async Task<Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>> LoadConfigurationAsync(
@@ -359,18 +363,17 @@ internal static partial class AppComposition
         LoginChildFactory loginChild = cli.IsSuccess
             ? ProcessLoginChild.Factory(cli.Value)
             : (_, _) => Result<ILoginChild, string>.Failure(cli.Error);
+        services.AddSingleton<LoginFolders>();
         services.AddSingleton(provider => new ClaudeCliLoginSessionRunner(
-            loginChild,
-            provider.GetRequiredService<ProfileFolderStore>(),
-            provider.GetRequiredService<ClaudeStateFile>(),
+            new LoginCommands(
+                loginChild,
+                provider.GetRequiredService<IClaudeCliAuthStatus>(),
+                provider.GetRequiredService<IClaudeCliLogout>()),
+            provider.GetRequiredService<LoginFolders>(),
             provider.GetRequiredService<CredentialMutationGate>(),
-            provider.GetRequiredService<IClaudeCliAuthStatus>(),
-            provider.GetRequiredService<IClaudeCliLogout>(),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>(),
-            provider.GetRequiredService<SubscriptionTierPolicy>(),
-            provider.GetRequiredService<ICredentialPairStore>(),
-            provider.GetRequiredService<SessionFamilyStore>()));
+            provider.GetRequiredService<SubscriptionTierPolicy>()));
         services.AddSingleton<ILoginSessionRunner>(static provider => provider.GetRequiredService<ClaudeCliLoginSessionRunner>());
         services.AddSingleton<ISessionFamilyLoginRunner>(static provider => provider.GetRequiredService<ClaudeCliLoginSessionRunner>());
         LoginChildFactory setupTokenChild = cli.IsSuccess
@@ -404,6 +407,8 @@ internal static partial class AppComposition
             configuration.AppDataDirectory,
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<LiveOwnerRecord>>()));
+        services.AddSingleton<AccountFiles>();
+        services.AddSingleton<SwitchGuards>();
         services.AddSingleton<LiveDirectorySwitch>();
         services.AddSingleton<IStaleIdentityRepair>(static provider => provider.GetRequiredService<LiveDirectorySwitch>());
         services.AddSingleton<IRemoteControlTask>(provider => OperatingSystem.IsWindows() && configuration.RemoteControlTask is string remoteControlTask
@@ -423,6 +428,7 @@ internal static partial class AppComposition
         ComposePeers(services, configuration);
         services.AddSingleton(new WslSwitchJournal(configuration.AppDataDirectory));
         services.AddSingleton(new RemoteSwitchJournal(configuration.AppDataDirectory));
+        services.AddSingleton<WslSwitchJournals>();
         services.AddSingleton<WslSwitch>();
         services.AddSingleton<WslReconciliationScheduler>();
         Result<PeerKeyMaterial, string> peerKeyCheck = ComposeRemotePeerServices(services, configuration, fullConfigPath);
@@ -433,6 +439,9 @@ internal static partial class AppComposition
 
         ComposeLeaderAutomationAndFailover(services, configuration, gh, isSandbox: sandboxRuntime is not null);
         services.AddSingleton<DashboardState>();
+        services.AddSingleton<DashboardFigures>();
+        services.AddSingleton<DashboardSwitches>();
+        services.AddSingleton<DashboardFleet>();
         services.AddSingleton<DashboardAssembler>();
         AddRefresh(services);
         services.AddHostedService<InstanceLockHolder>();
@@ -747,6 +756,10 @@ internal static partial class AppComposition
             provider.GetRequiredService<ClaudeCodeAccountRotationConfiguration>().AppDataDirectory,
             provider.GetRequiredService<IDesktopNotifier>(),
             provider.GetRequiredService<ILogger<UsageAlertNotifier>>()));
+        services.AddSingleton<RefreshCalls>();
+        services.AddSingleton<RefreshRecords>();
+        services.AddSingleton<RefreshGate>();
+        services.AddSingleton<RefreshPeers>();
         services.AddSingleton<QuotaRefresh>();
     }
 

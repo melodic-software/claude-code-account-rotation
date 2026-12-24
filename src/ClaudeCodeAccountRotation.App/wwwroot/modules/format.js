@@ -2,7 +2,7 @@ export const MS_PER_SECOND = 1000;
 export const SECONDS_PER_MINUTE = 60;
 export const SECONDS_PER_HOUR = 3600;
 export const HOURS_PER_DAY = 24;
-export const DAYS_PER_WEEK = 7;
+const DAYS_PER_WEEK = 7;
 export const PERCENT_MAX = 100;
 export const BYTES_PER_KB = 1024;
 
@@ -20,8 +20,8 @@ const WEEK_ELAPSED_MAX = 98;
 
 export const STALE_SECONDS = STALE_MINUTES * SECONDS_PER_MINUTE;
 export const LOGIN_WARN_SECONDS = DAYS_PER_WEEK * HOURS_PER_DAY * SECONDS_PER_HOUR;
-export const WEEK_MS = DAYS_PER_WEEK * HOURS_PER_DAY * SECONDS_PER_HOUR * MS_PER_SECOND;
-export const HERE = "This machine";
+const WEEK_MS = DAYS_PER_WEEK * HOURS_PER_DAY * SECONDS_PER_HOUR * MS_PER_SECOND;
+const HERE = "This machine";
 
 const OLD_CREDENTIAL_AREAS = {
   quarantine: "quarantined",

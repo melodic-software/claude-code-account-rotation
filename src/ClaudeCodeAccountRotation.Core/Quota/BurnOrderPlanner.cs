@@ -1,4 +1,5 @@
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Routing;
 
@@ -36,6 +37,19 @@ public sealed record FleetHolder(
     bool Online = true,
     bool IsLocal = false);
 
+public sealed record CiSpareRules(ConflictPolicy Conflict = ConflictPolicy.AvoidLiveHolders, BurnPolicy? Burn = null)
+{
+    public static CiSpareRules From(CiAutomationOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return new CiSpareRules(
+            options.AvoidLocalLiveHolders ? ConflictPolicy.AvoidLiveHolders : ConflictPolicy.AllowOverlap,
+            new BurnPolicy(BurnNowWindowHours: options.BurnNowWindowHours));
+    }
+}
+
+public readonly record struct CiSecretNeeds(bool CiToken = false, bool ApiKey = false);
+
 public sealed record BurnCandidate(
     AccountEmail Email,
     bool IsPaused,
@@ -53,10 +67,6 @@ public sealed record BurnCandidate(
         RosterEntry entry,
         IReadOnlyList<UsageLimit> limits,
         DateTimeOffset now,
-        bool hasCredentials = true,
-        bool isLive = false,
-        bool heldElsewhere = false,
-        bool cliLoggedOut = false,
         int rosterOrder = 0)
     {
         ArgumentNullException.ThrowIfNull(entry);
@@ -65,10 +75,6 @@ public sealed record BurnCandidate(
             entry.Email,
             entry.Paused,
             limits,
-            HasCredentials: hasCredentials,
-            IsLive: isLive,
-            HeldElsewhere: heldElsewhere,
-            CliLoggedOut: cliLoggedOut,
             HasStoredCiToken: entry.CiTokenStoredOn is not null,
             HasStoredApiKey: entry.ConsoleApiKeySetOn is not null,
             ApiCreditExhausted: ApiCreditPool.IsExhausted(entry, now),
@@ -173,9 +179,7 @@ public static class BurnOrderPlanner
         DateTimeOffset now,
         BurnPolicy? policy = null,
         ConflictPolicy conflictPolicy = ConflictPolicy.AvoidLiveHolders,
-        bool requireStoredCiToken = false,
-        bool requireStoredApiKey = false,
-        bool excludeApiCreditExhausted = false)
+        CiSecretNeeds needs = default)
     {
         ArgumentNullException.ThrowIfNull(accounts);
         BurnPolicy effective = policy ?? BurnPolicy.Default;
@@ -184,33 +188,9 @@ public static class BurnOrderPlanner
         List<BurnRankedAccount> eligible = [];
         foreach (BurnCandidate candidate in accounts)
         {
-            if (candidate.IsPaused || candidate.CliLoggedOut)
-            {
-                continue;
-            }
-
-            if (excluded is not null && excluded.Contains(candidate.Email))
-            {
-                continue;
-            }
-
-            if (requireStoredCiToken && !candidate.HasStoredCiToken)
-            {
-                continue;
-            }
-
-            if (requireStoredApiKey && !candidate.HasStoredApiKey)
-            {
-                continue;
-            }
-
-            if (excludeApiCreditExhausted && candidate.ApiCreditExhausted)
-            {
-                continue;
-            }
-
-            bool heldOnline = candidate.IsLive || candidate.HeldElsewhere || onlineHolders.Contains(candidate.Email);
-            if (conflictPolicy == ConflictPolicy.AvoidLiveHolders && heldOnline)
+            if (excluded?.Contains(candidate.Email) == true
+                || !CanBackCi(candidate, needs)
+                || (conflictPolicy == ConflictPolicy.AvoidLiveHolders && IsHeldLive(candidate, onlineHolders)))
             {
                 continue;
             }
@@ -233,13 +213,22 @@ public static class BurnOrderPlanner
         return eligible[0].Candidate.Email;
     }
 
+    private static bool CanBackCi(BurnCandidate candidate, CiSecretNeeds needs) =>
+        !candidate.IsPaused
+        && !candidate.CliLoggedOut
+        && (!needs.CiToken || candidate.HasStoredCiToken)
+        && (!needs.ApiKey || (candidate.HasStoredApiKey && !candidate.ApiCreditExhausted));
+
+    private static bool IsHeldLive(BurnCandidate candidate, IReadOnlySet<AccountEmail> onlineHolders) =>
+        candidate.IsLive || candidate.HeldElsewhere || onlineHolders.Contains(candidate.Email);
+
     private static BurnRankedAccount EvaluateCandidate(
         BurnCandidate candidate,
         IReadOnlySet<AccountEmail> onlineHolders,
         DateTimeOffset now,
         BurnPolicy policy)
     {
-        bool heldOnline = candidate.IsLive || candidate.HeldElsewhere || onlineHolders.Contains(candidate.Email);
+        bool heldOnline = IsHeldLive(candidate, onlineHolders);
         List<UsageLimit> open = [.. UsageAlerts.Open(candidate.Limits, now)];
         UsageLimit? session = open.FirstOrDefault(static limit => limit.Kind == LimitKind.Session);
         UsageLimit? weekly = open.FirstOrDefault(static limit => limit.Kind == LimitKind.WeeklyAll);

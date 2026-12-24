@@ -12,7 +12,6 @@ using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
-using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -198,7 +197,7 @@ internal static class SideEndpoints
         Result<WslSwitchOutcome, SwitchRefusal> outcome =
             await services.Coordinator.SwitchToAsync(side, target, quarantineForeignFamily, cancellationToken);
         if (outcome.IsSuccess
-            || outcome.Error is not (SwitchRefusal.TargetHasNoCredentials or SwitchRefusal.NoFreeSessionFamily or SwitchRefusal.HeldByOtherSide)
+            || !NeedsCredentials(outcome.Error)
             || (await services.RosterFile.ReadAsync(cancellationToken)).Find(target) is null)
         {
             return outcome;

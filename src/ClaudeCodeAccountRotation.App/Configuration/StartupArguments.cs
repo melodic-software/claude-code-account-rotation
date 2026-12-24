@@ -62,55 +62,14 @@ internal sealed record StartupArguments(
         {
             string current = arguments[index++];
             string? next = index < arguments.Count ? arguments[index] : null;
-            if (current == "--config" && next is not null)
+            if (parsed.WithValue(current, next) is Result<StartupArguments, string> valued)
             {
-                parsed = parsed with { ConfigPath = next };
-                index++;
-            }
-            else if (current == "--port")
-            {
-                if (next is null || ParsePort(next) is not int port)
+                if (valued.IsFailure)
                 {
-                    return Result<StartupArguments, string>.Failure("--port expects a number between 0 and 65535");
+                    return valued;
                 }
 
-                parsed = parsed with { Port = port };
-                index++;
-            }
-            else if (current == "--sandbox")
-            {
-                if (string.IsNullOrWhiteSpace(next))
-                {
-                    return Result<StartupArguments, string>.Failure("--sandbox requires a directory path");
-                }
-
-                parsed = parsed with { SandboxDirectory = next };
-                index++;
-            }
-            else if (current == "--provider")
-            {
-                if (string.IsNullOrWhiteSpace(next))
-                {
-                    return Result<StartupArguments, string>.Failure("--provider expects 'fake' or 'replay'");
-                }
-
-                string rawProvider = next.Trim().ToLowerInvariant();
-                if (rawProvider is not (SandboxProvider.Fake or SandboxProvider.Replay))
-                {
-                    return Result<StartupArguments, string>.Failure("--provider expects 'fake' or 'replay'");
-                }
-
-                parsed = parsed with { Provider = rawProvider };
-                index++;
-            }
-            else if (current == "--scenario")
-            {
-                if (string.IsNullOrWhiteSpace(next))
-                {
-                    return Result<StartupArguments, string>.Failure("--scenario requires a JSON file path");
-                }
-
-                parsed = parsed with { ScenarioPath = next };
+                parsed = valued.Value;
                 index++;
             }
             else if (parsed.Subcommand is not null && !IsHelp(current))
@@ -128,7 +87,22 @@ internal sealed record StartupArguments(
             : parsed.Validated();
     }
 
-    private static int? ParsePort(string text) =>
+    private Result<StartupArguments, string>? WithValue(string option, string? value) => option switch
+    {
+        "--config" when value is not null => Result<StartupArguments, string>.Success(this with { ConfigPath = value }),
+        "--port" when ParsePort(value) is int port => Result<StartupArguments, string>.Success(this with { Port = port }),
+        "--port" => Result<StartupArguments, string>.Failure("--port expects a number between 0 and 65535"),
+        "--sandbox" when !string.IsNullOrWhiteSpace(value) => Result<StartupArguments, string>.Success(this with { SandboxDirectory = value }),
+        "--sandbox" => Result<StartupArguments, string>.Failure("--sandbox requires a directory path"),
+        "--provider" when value?.Trim().ToLowerInvariant() is (SandboxProvider.Fake or SandboxProvider.Replay) and string provider =>
+            Result<StartupArguments, string>.Success(this with { Provider = provider }),
+        "--provider" => Result<StartupArguments, string>.Failure("--provider expects 'fake' or 'replay'"),
+        "--scenario" when !string.IsNullOrWhiteSpace(value) => Result<StartupArguments, string>.Success(this with { ScenarioPath = value }),
+        "--scenario" => Result<StartupArguments, string>.Failure("--scenario requires a JSON file path"),
+        _ => null,
+    };
+
+    private static int? ParsePort(string? text) =>
         int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int port) && port is >= 0 and <= 65535
             ? port
             : null;

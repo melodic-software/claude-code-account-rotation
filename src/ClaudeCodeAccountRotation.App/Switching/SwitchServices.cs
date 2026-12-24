@@ -1,0 +1,23 @@
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.Core.Ports;
+
+namespace ClaudeCodeAccountRotation.App.Switching;
+
+internal sealed record AccountFiles(
+    ProfileFolderStore Profiles,
+    ClaudeStateFile StateFile,
+    SharedStoreSlots Slots,
+    RecoveryFiles Recovery);
+
+internal sealed record SwitchGuards(
+    CredentialMutationGate Gate,
+    ILoginSessionRunner Logins,
+    ManagedLoginPolicyReader PolicyReader,
+    QuotaState Quota,
+    SwitchOptions Options,
+    TimeProvider Clock,
+    CliLogoutMonitor? CliLogout = null);
+
+internal sealed record WslSwitchJournals(WslSwitchJournal HandOff, SwitchJournal Windows);

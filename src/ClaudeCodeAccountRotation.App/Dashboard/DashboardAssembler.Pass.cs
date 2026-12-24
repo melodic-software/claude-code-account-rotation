@@ -7,11 +7,11 @@ internal sealed partial class DashboardAssembler
 {
     private RefreshView Pass(DateTimeOffset capturedAt, IReadOnlyList<AccountCardView> cards)
     {
-        DateTimeOffset? lockedUntil = quota.LockedUntil(capturedAt);
-        IReadOnlyDictionary<RefreshOutcomeKind, int>? summary = quota.LastPassSummary;
+        DateTimeOffset? lockedUntil = _quota.LockedUntil(capturedAt);
+        IReadOnlyDictionary<RefreshOutcomeKind, int>? summary = _quota.LastPassSummary;
         if (summary is null || summary.Count == 0)
         {
-            return new RefreshView(quota.InProgress, lockedUntil, Summary: null);
+            return new RefreshView(_quota.InProgress, lockedUntil, Summary: null);
         }
 
         int cooldownCount = cards.Count(static card => IsCooldownBudgetSkip(card.Refresh));
@@ -32,7 +32,7 @@ internal sealed partial class DashboardAssembler
         ];
         if (counts.Count == 0 && upToDateCount > 0)
         {
-            return new RefreshView(quota.InProgress, lockedUntil, "all up to date");
+            return new RefreshView(_quota.InProgress, lockedUntil, "all up to date");
         }
 
         if (upToDateCount > 0)
@@ -41,7 +41,7 @@ internal sealed partial class DashboardAssembler
         }
 
         return new RefreshView(
-            quota.InProgress,
+            _quota.InProgress,
             lockedUntil,
             counts.Count == 0 ? null : "last pass: " + string.Join(", ", counts));
     }

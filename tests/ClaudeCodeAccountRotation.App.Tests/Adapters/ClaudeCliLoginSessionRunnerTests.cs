@@ -44,12 +44,11 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         LoginChildFactory? start = null,
         TimeProvider? clock = null,
         ILogger<ClaudeCliLoginSessionRunner>? logger = null) => new(
-        start ?? _script.Start,
-        new ProfileFolderStore(_profilesRoot, NullLogger<ProfileFolderStore>.Instance),
-        new ClaudeStateFile(_stateFilePath),
+        new LoginCommands(start ?? _script.Start, _cli, _cli),
+        new LoginFolders(
+            new ProfileFolderStore(_profilesRoot, NullLogger<ProfileFolderStore>.Instance),
+            new ClaudeStateFile(_stateFilePath)),
         _gate,
-        _cli,
-        _cli,
         clock ?? TimeProvider.System,
         logger ?? NullLogger<ClaudeCliLoginSessionRunner>.Instance);
 

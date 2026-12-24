@@ -56,8 +56,7 @@ public static class UsageAlerts
         Func<AccountEmail, IReadOnlyList<UsageLimit>> limits,
         DateTimeOffset now,
         IEnumerable<FleetHolder>? activeLocalHolders = null,
-        ConflictPolicy conflictPolicy = ConflictPolicy.AvoidLiveHolders,
-        BurnPolicy? policy = null,
+        CiSpareRules? rules = null,
         bool requireStoredCiToken = false)
     {
         ArgumentNullException.ThrowIfNull(roster);
@@ -75,9 +74,9 @@ public static class UsageAlerts
             activeLocalHolders,
             new HashSet<AccountEmail> { except },
             now,
-            policy,
-            conflictPolicy,
-            requireStoredCiToken: requireStoredCiToken);
+            rules?.Burn,
+            rules?.Conflict ?? ConflictPolicy.AvoidLiveHolders,
+            new CiSecretNeeds(CiToken: requireStoredCiToken));
     }
 
     public static IEnumerable<UsageLimit> Open(IReadOnlyList<UsageLimit> limits, DateTimeOffset now)

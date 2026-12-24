@@ -9,24 +9,24 @@ namespace ClaudeCodeAccountRotation.App.Quota;
 
 internal sealed record LiveRead(Result<JsonDocument, UsageReadFailure> Read, DateTimeOffset? CapturedAt);
 
+internal sealed record LiveUsageSeat(AccountEmail Expected, string AccessToken, Func<CancellationToken, Task<AccountEmail?>> LiveAccount);
+
 internal static partial class LiveUsageRead
 {
     public static async Task<LiveRead> ReadAsync(
         ILiveUsageReader? cli,
         IUsageEndpointClient endpoint,
-        string accessToken,
-        AccountEmail expected,
-        Func<CancellationToken, Task<AccountEmail?>> liveAccount,
+        LiveUsageSeat seat,
         ILogger logger,
         CancellationToken cancellationToken,
         bool allowEndpointFallback = true)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
-        ArgumentNullException.ThrowIfNull(liveAccount);
+        ArgumentNullException.ThrowIfNull(seat);
         string? cliReason = null;
         if (cli is not null)
         {
-            Result<LiveRead, string> read = await ReadThroughCliAsync(cli, expected, liveAccount, cancellationToken);
+            Result<LiveRead, string> read = await ReadThroughCliAsync(cli, seat, cancellationToken);
             if (read.IsSuccess)
             {
                 return read.Value;
@@ -35,11 +35,11 @@ internal static partial class LiveUsageRead
             cliReason = read.Error;
             if (allowEndpointFallback)
             {
-                LogFellBack(logger, expected.Value, cliReason);
+                LogFellBack(logger, seat.Expected.Value, cliReason);
             }
             else
             {
-                LogCliDeclinedNoFallback(logger, expected.Value, cliReason);
+                LogCliDeclinedNoFallback(logger, seat.Expected.Value, cliReason);
             }
         }
 
@@ -51,16 +51,15 @@ internal static partial class LiveUsageRead
                 CapturedAt: null);
         }
 
-        return new LiveRead(await endpoint.ReadUsageAsync(accessToken, cancellationToken), CapturedAt: null);
+        return new LiveRead(await endpoint.ReadUsageAsync(seat.AccessToken, cancellationToken), CapturedAt: null);
     }
 
     private static async Task<Result<LiveRead, string>> ReadThroughCliAsync(
         ILiveUsageReader cli,
-        AccountEmail expected,
-        Func<CancellationToken, Task<AccountEmail?>> liveAccount,
+        LiveUsageSeat seat,
         CancellationToken cancellationToken)
     {
-        if (await liveAccount(cancellationToken) != expected)
+        if (await seat.LiveAccount(cancellationToken) != seat.Expected)
         {
             return Result<LiveRead, string>.Failure("the live directory no longer holds that account");
         }
@@ -80,7 +79,7 @@ internal static partial class LiveUsageRead
             return Result<LiveRead, string>.Failure(answer.Error);
         }
 
-        if (await liveAccount(cancellationToken) != expected)
+        if (await seat.LiveAccount(cancellationToken) != seat.Expected)
         {
             return Result<LiveRead, string>.Failure("the live account changed while the CLI ran, so its figures may be another account's");
         }

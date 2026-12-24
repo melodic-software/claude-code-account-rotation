@@ -407,7 +407,7 @@ test("dynamic labels, unique compact prefixes, pluralization, and offline/paused
     localMachineLabel,
     localNativeSideName,
     shortSideLabel,
-  } = await loadMod("fleet-domain.js");
+  } = await import("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/fleet-domain.js");
   const { fleetSummary, isBurnNow, loginOffered, matchesLocation, sentence } =
     await loadMod("domain.js");
   const { arrange, filterCounts, needsAttention } = await loadMod("roles.js");

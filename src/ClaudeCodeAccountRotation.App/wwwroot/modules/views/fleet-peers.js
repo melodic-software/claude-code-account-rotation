@@ -122,7 +122,7 @@ function updatePairPreview(rawText, previewBox, submitBtn, bundleInput) {
   return parsed.bundle;
 }
 
-export function openPairMachineDialog(options) {
+function openPairMachineDialog(options) {
   const { api, onPaired } = options;
   const opener = document.activeElement;
   const dialog = document.createElement("dialog");

@@ -24,6 +24,18 @@ internal sealed record CardSessionSummary(
     public bool HasUsableParkedFamily => UsableParkedPair is not null;
 }
 
+internal sealed record CardContext(
+    Roster Roster,
+    IReadOnlyList<WslSideState> Sides,
+    WindowsHold Hold,
+    DateTimeOffset CapturedAt,
+    string? CliLoggedOutSentence,
+    Func<HolderRecord, string> FormatHolder,
+    List<string> Warnings)
+{
+    public bool CliLoggedOut => CliLoggedOutSentence is not null;
+}
+
 internal sealed class SessionFamilyAssembler(
     ICredentialPairStore pairs,
     SharedStoreSlots slots,
@@ -33,18 +45,13 @@ internal sealed class SessionFamilyAssembler(
     public async Task<CardSessionSummary> ReadAsync(
         AccountEmail email,
         string accountFolder,
-        WindowsHold hold,
-        IReadOnlyList<WslSideState> sides,
-        RosterEntry? rosterEntry,
-        DateTimeOffset capturedAt,
-        bool cliLoggedOut,
-        List<string> warnings,
-        CancellationToken cancellationToken,
-        Func<HolderRecord, string>? formatHolder = null)
+        CardContext context,
+        CancellationToken cancellationToken)
     {
+        WindowsHold hold = context.Hold;
         IReadOnlyList<SessionFamilySlotDetail> details = await SessionFamilyStore.ReadSlotsAsync(
             email, accountFolder, hold, slots, cancellationToken);
-        if (cliLoggedOut)
+        if (context.CliLoggedOut)
         {
             details =
             [
@@ -70,18 +77,18 @@ internal sealed class SessionFamilyAssembler(
         }
         else if (superseded is not null)
         {
-            warnings.Add(email.Value + " has a second token family on the " + superseded.Record.Side.Value
+            context.Warnings.Add(email.Value + " has a second token family on the " + superseded.Record.Side.Value
                 + " side, superseded here on " + superseded.Record.Since.ToString("u", CultureInfo.InvariantCulture)
                 + ". Switching that side away from the account quarantines that family; nothing else touches it.");
         }
 
-        CredentialPair? usableParkedPair = await FirstUsableParkedPairAsync(email, details, rosterEntry, capturedAt, cancellationToken);
+        CredentialPair? usableParkedPair = await FirstUsableParkedPairAsync(email, details, context.Roster.Find(email), context.CapturedAt, cancellationToken);
 
         SessionFamilySummary summary = MultiSessionPolicy.Summarize([.. details.Select(static detail => detail.ToCoreSlot())]);
-        List<string> activeHolderLabels = ActiveHolderLabels(email, details, sides, formatHolder);
+        List<string> activeHolderLabels = ActiveHolderLabels(email, details, context.Sides, context.FormatHolder);
 
         var detailById = details.ToDictionary(static detail => detail.Id);
-        IReadOnlyList<SessionFamilyView> views = [.. summary.Families.Select(slot => ToView(slot, detailById.GetValueOrDefault(slot.Id), formatHolder))];
+        IReadOnlyList<SessionFamilyView> views = [.. summary.Families.Select(slot => ToView(slot, detailById.GetValueOrDefault(slot.Id), context.FormatHolder))];
         bool anyHeldElsewhere = details.Any(static detail => detail.EffectiveState is SlotState.HeldElsewhere or SlotState.InTransit);
         HolderRecord? heldElsewhereRecord = details.FirstOrDefault(static detail => detail.EffectiveState == SlotState.HeldElsewhere)?.Snapshot?.Record
             ?? (primary.EffectiveState == SlotState.InTransit ? primary.Snapshot?.Record : null);
@@ -119,7 +126,7 @@ internal sealed class SessionFamilyAssembler(
         AccountEmail email,
         IReadOnlyList<SessionFamilySlotDetail> details,
         IReadOnlyList<WslSideState> sides,
-        Func<HolderRecord, string>? formatHolder)
+        Func<HolderRecord, string> formatHolder)
     {
         IEnumerable<string> slotHolders = details
             .Where(static detail => detail.EffectiveState != SlotState.InTransit)
@@ -172,7 +179,7 @@ internal sealed class SessionFamilyAssembler(
     private static SessionFamilyView ToView(
         SessionFamilySlot slot,
         SessionFamilySlotDetail? detail,
-        Func<HolderRecord, string>? formatHolder)
+        Func<HolderRecord, string> formatHolder)
     {
         string state = slot.State switch
         {
@@ -186,10 +193,10 @@ internal sealed class SessionFamilyAssembler(
     private static string? HolderLabel(
         SessionFamilySlot slot,
         SessionFamilySlotDetail? detail,
-        Func<HolderRecord, string>? formatHolder) => slot.State switch
+        Func<HolderRecord, string> formatHolder) => slot.State switch
         {
             SlotState.HeldHere => SessionFamilyStore.HolderDisplayLabel(PeerV2ImportHandler.LocalSideName),
-            SlotState.HeldElsewhere or SlotState.InTransit when detail?.Snapshot?.Record is HolderRecord record && formatHolder is not null => formatHolder(record),
+            SlotState.HeldElsewhere or SlotState.InTransit when detail?.Snapshot?.Record is HolderRecord record => formatHolder(record),
             SlotState.HeldElsewhere or SlotState.InTransit when slot.HeldBy is SideName side => SessionFamilyStore.HolderDisplayLabel(side),
             _ => null,
         };
