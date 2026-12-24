@@ -34,6 +34,12 @@ internal interface ICiTokenSessionRunner
     LoginSession? Status(LoginSessionId id);
 }
 
+internal sealed record StoredKeyAccess(
+    ISecretStore Keys,
+    CredentialMutationGate Gate,
+    KeyCreditMarks Marks,
+    TimeSpan? GateTimeout = null);
+
 internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner, IDisposable
 {
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromMinutes(10);
@@ -81,10 +87,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         TimeProvider clock,
         ILogger<ClaudeCliSetupTokenRunner> logger,
         TimeSpan? replyBudget = null,
-        ISecretStore? keys = null,
-        CredentialMutationGate? gate = null,
-        TimeSpan? gateTimeout = null,
-        KeyCreditMarks? marks = null)
+        StoredKeyAccess? storedKeys = null)
     {
         ArgumentNullException.ThrowIfNull(start);
         ArgumentNullException.ThrowIfNull(secrets);
@@ -97,10 +100,10 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         _clock = clock;
         _logger = logger;
         _replyBudget = replyBudget ?? TimeSpan.FromSeconds(30);
-        _keys = keys ?? new UnavailableSecretStore("no OS store was given to read the key from");
-        _gate = gate;
-        _gateTimeout = gateTimeout ?? TimeSpan.FromSeconds(10);
-        _marks = marks;
+        _keys = storedKeys?.Keys ?? new UnavailableSecretStore("no OS store was given to read the key from");
+        _gate = storedKeys?.Gate;
+        _gateTimeout = storedKeys?.GateTimeout ?? TimeSpan.FromSeconds(10);
+        _marks = storedKeys?.Marks;
     }
 
     [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Awaits the session's Started TaskCompletionSource signaled by the background pump started in this method; this host has no SynchronizationContext.")]

@@ -254,8 +254,7 @@ public sealed class PeerSyncEndToEndTests
     public async Task ReadOnlyTelemetryPeerIsBlockedFromSyncWriteButPermittedSyncRead()
     {
         await using var mesh = InProcessPeerMesh.Create(
-            desktopSeesLaptopScope: PeerScope.ReadOnlyTelemetry,
-            laptopSeesDesktopScope: PeerScope.FullOperator);
+            desktopPairing: new MeshPairing(PeerScope.ReadOnlyTelemetry));
 
         IPeerTransport laptopTransport = mesh.Laptop.Services.GetRequiredService<IPeerTransport>();
         var target = new TargetId(InProcessPeerMesh.DesktopId, SideName.Windows);

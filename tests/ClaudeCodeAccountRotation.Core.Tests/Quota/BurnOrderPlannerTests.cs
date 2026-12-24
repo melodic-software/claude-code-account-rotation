@@ -112,7 +112,7 @@ public sealed class BurnOrderPlannerTests
         BurnOrderPlanner.SelectNextCiAccount(all, holders, excluded: new HashSet<AccountEmail> { idleSpare.Email }, _now)
             .ShouldBeNull();
 
-        BurnOrderPlanner.SelectNextCiAccount(all, holders, excluded: null, _now, requirements: new CiAccountRequirements(ConflictPolicy.AllowOverlap))
+        BurnOrderPlanner.SelectNextCiAccount(all, holders, excluded: null, _now, conflictPolicy: ConflictPolicy.AllowOverlap)
             .ShouldBe(desktopWin.Email);
     }
 

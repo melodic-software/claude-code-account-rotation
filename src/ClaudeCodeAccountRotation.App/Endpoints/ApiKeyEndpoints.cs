@@ -463,7 +463,8 @@ internal static partial class ApiKeyEndpoints
             return Refused("KeyStoreUnavailable", written.Error);
         }
 
-        LogKeyStored(services.Logger, Label(kind), target.Value);
+        string label = Label(kind);
+        LogKeyStored(services.Logger, label, target.Value);
         return await RecordStoredKeyAsync(kind, target, confirmCostSettings, services);
     }
 

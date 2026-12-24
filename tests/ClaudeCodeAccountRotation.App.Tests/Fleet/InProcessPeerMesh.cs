@@ -15,10 +15,15 @@ using Microsoft.Extensions.Hosting;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
 
+internal sealed record MeshPairing(PeerScope Scope = PeerScope.FullOperator, bool Paused = false);
+
 internal sealed class InProcessPeerMesh : IAsyncDisposable
 {
     public static readonly MachineId DesktopId = MachineId.Parse("desktop-01").Value;
     public static readonly MachineId LaptopId = MachineId.Parse("laptop-01").Value;
+
+    private static readonly (MachineId Id, string Label) _desktopMachine = (DesktopId, "Desktop");
+    private static readonly (MachineId Id, string Label) _laptopMachine = (LaptopId, "Laptop");
 
     private readonly PeerKeyMaterial _desktopKeys;
     private readonly PeerKeyMaterial _laptopKeys;
@@ -56,10 +61,8 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
     public static SideName LocalSide => PeerV2ImportHandler.LocalSideName;
 
     public static InProcessPeerMesh Create(
-        PeerScope desktopSeesLaptopScope = PeerScope.FullOperator,
-        PeerScope laptopSeesDesktopScope = PeerScope.FullOperator,
-        bool desktopPaused = false,
-        bool laptopPaused = false,
+        MeshPairing? desktopPairing = null,
+        MeshPairing? laptopPairing = null,
         TimeSpan? syncTimeoutOverride = null,
         Action<IServiceCollection>? desktopOverrides = null,
         Action<IServiceCollection>? laptopOverrides = null,
@@ -74,23 +77,17 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
 
         ConfigurePeerConfig(
             desktop,
-            DesktopId,
-            "Desktop",
-            LaptopId,
-            "Laptop",
+            _desktopMachine,
+            _laptopMachine,
             laptopKeys.PublicBundle.ToPinnedString(),
-            desktopSeesLaptopScope,
-            desktopPaused);
+            desktopPairing ?? new MeshPairing());
 
         ConfigurePeerConfig(
             laptop,
-            LaptopId,
-            "Laptop",
-            DesktopId,
-            "Desktop",
+            _laptopMachine,
+            _desktopMachine,
             desktopKeys.PublicBundle.ToPinnedString(),
-            laptopSeesDesktopScope,
-            laptopPaused);
+            laptopPairing ?? new MeshPairing());
 
         desktop.Overrides = services =>
         {
@@ -190,30 +187,27 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
 
     private static void ConfigurePeerConfig(
         AppFactory factory,
-        MachineId selfId,
-        string selfLabel,
-        MachineId peerId,
-        string peerLabel,
+        (MachineId Id, string Label) self,
+        (MachineId Id, string Label) peer,
         string peerPinnedKey,
-        PeerScope peerScope,
-        bool peerPaused)
+        MeshPairing pairing)
     {
         JsonObject raw = JsonNode.Parse(File.ReadAllText(factory.ConfigPath))!.AsObject();
         raw["machine"] = new JsonObject
         {
-            ["id"] = selfId.Value,
-            ["label"] = selfLabel,
+            ["id"] = self.Id.Value,
+            ["label"] = self.Label,
             ["role"] = "peer",
             ["syncPaused"] = false,
         };
         raw["remotePeers"] = new JsonArray(new JsonObject
         {
-            ["machine"] = peerId.Value,
-            ["label"] = peerLabel,
+            ["machine"] = peer.Id.Value,
+            ["label"] = peer.Label,
             ["transport"] = "directMesh",
             ["baseUrl"] = "https://100.64.0.10:48215",
             ["pinnedPublicKey"] = peerPinnedKey,
-            ["scope"] = peerScope switch
+            ["scope"] = pairing.Scope switch
             {
                 PeerScope.FullOperator => "fullOperator",
                 PeerScope.ReadOnlyTelemetry => "readOnlyTelemetry",
@@ -221,7 +215,7 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
                 _ => "localWsl",
             },
             ["sides"] = new JsonArray(LocalSide.Value, SideName.Wsl.Value),
-            ["paused"] = peerPaused,
+            ["paused"] = pairing.Paused,
         });
         File.WriteAllText(factory.ConfigPath, raw.ToJsonString());
     }

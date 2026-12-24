@@ -99,27 +99,19 @@ internal static partial class AssignEndpoints
             return Result<AssignGuardOptions, string>.Failure("string fields (conflictPolicy, expectedCurrentAccount) must be JSON strings");
         }
 
-        string? conflictPolicy = request.Query.ContainsKey("conflictPolicy")
-            ? request.Query["conflictPolicy"].ToString()
-            : bodyConflictPolicy;
-        if (!string.IsNullOrWhiteSpace(conflictPolicy)
-            && !string.Equals(conflictPolicy, "allowOverlap", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(conflictPolicy, "avoidLive", StringComparison.OrdinalIgnoreCase))
+        Result<bool, string> overlapPolicy = PolicyAllowsOverlap(QueryOrBody(request, "conflictPolicy", bodyConflictPolicy));
+        if (overlapPolicy.IsFailure)
         {
-            return Result<AssignGuardOptions, string>.Failure("conflictPolicy must be allowOverlap or avoidLive");
+            return Result<AssignGuardOptions, string>.Failure(overlapPolicy.Error);
         }
 
-        bool allowOverlap = queryAllowOverlap == true
-            || bodyAllowOverlap == true
-            || string.Equals(conflictPolicy, "allowOverlap", StringComparison.OrdinalIgnoreCase);
+        bool allowOverlap = queryAllowOverlap == true || bodyAllowOverlap == true || overlapPolicy.Value;
 
         bool dryRun = queryDryRun == true || bodyDryRun == true;
 
         bool hasExpectedCurrent = request.Query.ContainsKey("expectedCurrentAccount")
             || body.ContainsKey("expectedCurrentAccount");
-        string? expectedCurrent = request.Query.ContainsKey("expectedCurrentAccount")
-            ? request.Query["expectedCurrentAccount"].ToString()
-            : bodyExpectedCurrent;
+        string? expectedCurrent = QueryOrBody(request, "expectedCurrentAccount", bodyExpectedCurrent);
 
         return Result<AssignGuardOptions, string>.Success(new AssignGuardOptions(
             allowOverlap ? ConflictPolicy.AllowOverlap : ConflictPolicy.AvoidLiveHolders,
@@ -280,46 +272,18 @@ internal static partial class AssignEndpoints
 
     private static Result<SmartRotateRequest, string> ParseSmartRotateRequest(HttpRequest request, JsonObject body)
     {
-        List<string>? rolePrefixes = null;
-        if (body.TryGetPropertyValue("roles", out JsonNode? rolesNode) && rolesNode is not null)
+        static Result<SmartRotateRequest, string> Fail(string error) => Result<SmartRotateRequest, string>.Failure(error);
+
+        Result<List<string>?, string> rolePrefixes = ParseRolePrefixes(body);
+        if (rolePrefixes.IsFailure)
         {
-            if (rolesNode is not JsonArray rolesArray)
-            {
-                return Result<SmartRotateRequest, string>.Failure("roles must be an array of non-empty strings");
-            }
-
-            rolePrefixes = [];
-            foreach (JsonNode? item in rolesArray)
-            {
-                if (item is not JsonValue val || !val.TryGetValue(out string? text) || string.IsNullOrWhiteSpace(text))
-                {
-                    return Result<SmartRotateRequest, string>.Failure("roles must contain only non-empty strings");
-                }
-
-                rolePrefixes.Add(text.Trim());
-            }
-
-            if (rolePrefixes.Count == 0)
-            {
-                return Result<SmartRotateRequest, string>.Failure("roles must contain at least one role name");
-            }
+            return Fail(rolePrefixes.Error);
         }
 
-        if (!TryReadStrictBodyBool(body, "avoidLiveHolders", out bool? avoidLiveHolders)
-            || !TryReadStrictBodyBool(body, "allowLiveOverlap", out bool? bodyAllowOverlap)
-            || !TryReadStrictBodyBool(body, "requeueFailedRuns", out bool? bodyRequeue)
-            || !TryReadStrictBodyBool(body, "dryRun", out bool? bodyDryRun)
-            || !TryReadStrictBodyBool(body, "force", out bool? bodyForce))
+        Result<SmartRotateFlags, string> flags = ReadSmartRotateFlags(request, body);
+        if (flags.IsFailure)
         {
-            return Result<SmartRotateRequest, string>.Failure("boolean fields (avoidLiveHolders, allowLiveOverlap, requeueFailedRuns, dryRun, force) must be JSON booleans");
-        }
-
-        if (!TryReadStrictQueryBool(request, "allowLiveOverlap", out bool? queryAllowOverlap)
-            || !TryReadStrictQueryBool(request, "requeueFailedRuns", out bool? queryRequeue)
-            || !TryReadStrictQueryBool(request, "dryRun", out bool? queryDryRun)
-            || !TryReadStrictQueryBool(request, "force", out bool? queryForce))
-        {
-            return Result<SmartRotateRequest, string>.Failure("boolean query parameters must be true or false");
+            return Fail(flags.Error);
         }
 
         if (!TryReadStrictBodyString(body, "conflictPolicy", out string? bodyConflictPolicy)
@@ -327,78 +291,128 @@ internal static partial class AssignEndpoints
             || !TryReadStrictBodyString(body, "expectedCurrentAccount", out string? bodyExpectedText)
             || !TryReadStrictBodyString(body, "sourceAccount", out string? bodySourceText))
         {
-            return Result<SmartRotateRequest, string>.Failure("string fields (conflictPolicy, targetAccount, expectedCurrentAccount, sourceAccount) must be JSON strings");
+            return Fail("string fields (conflictPolicy, targetAccount, expectedCurrentAccount, sourceAccount) must be JSON strings");
         }
 
-        string? conflictPolicy = request.Query.ContainsKey("conflictPolicy")
-            ? request.Query["conflictPolicy"].ToString()
-            : bodyConflictPolicy;
-        if (!string.IsNullOrWhiteSpace(conflictPolicy)
-            && !string.Equals(conflictPolicy, "allowOverlap", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(conflictPolicy, "avoidLive", StringComparison.OrdinalIgnoreCase))
+        Result<bool, string> overlapPolicy = PolicyAllowsOverlap(QueryOrBody(request, "conflictPolicy", bodyConflictPolicy));
+        if (overlapPolicy.IsFailure)
         {
-            return Result<SmartRotateRequest, string>.Failure("conflictPolicy must be allowOverlap or avoidLive");
+            return Fail(overlapPolicy.Error);
         }
 
-        bool allowLiveOverlap = queryAllowOverlap == true
-            || bodyAllowOverlap == true
-            || string.Equals(conflictPolicy, "allowOverlap", StringComparison.OrdinalIgnoreCase);
-        bool? requeueFailedRuns = queryRequeue ?? bodyRequeue;
-        bool dryRun = queryDryRun == true || bodyDryRun == true;
-        bool force = queryForce == true || bodyForce == true;
-
-        AccountEmail? explicitTarget = null;
-        if (!string.IsNullOrWhiteSpace(targetText))
+        Result<AccountEmail?, string> explicitTarget = ParseOptionalAccount("targetAccount", targetText);
+        if (explicitTarget.IsFailure)
         {
-            Result<AccountEmail, string> parsedTarget = AccountEmail.Parse(targetText);
-            if (parsedTarget.IsFailure)
-            {
-                return Result<SmartRotateRequest, string>.Failure("targetAccount: " + parsedTarget.Error);
-            }
-
-            explicitTarget = parsedTarget.Value;
+            return Fail(explicitTarget.Error);
         }
 
-        AccountEmail? expectedCurrent = null;
-        string? expectedText = request.Query.ContainsKey("expectedCurrentAccount")
-            ? request.Query["expectedCurrentAccount"].ToString()
-            : bodyExpectedText;
-        if (!string.IsNullOrWhiteSpace(expectedText))
+        Result<AccountEmail?, string> expectedCurrent = ParseOptionalAccount(
+            "expectedCurrentAccount", QueryOrBody(request, "expectedCurrentAccount", bodyExpectedText));
+        if (expectedCurrent.IsFailure)
         {
-            Result<AccountEmail, string> parsedExpected = AccountEmail.Parse(expectedText);
-            if (parsedExpected.IsFailure)
-            {
-                return Result<SmartRotateRequest, string>.Failure("expectedCurrentAccount: " + parsedExpected.Error);
-            }
-
-            expectedCurrent = parsedExpected.Value;
+            return Fail(expectedCurrent.Error);
         }
 
-        AccountEmail? sourceAccount = null;
-        string? sourceText = request.Query.ContainsKey("sourceAccount")
-            ? request.Query["sourceAccount"].ToString()
-            : bodySourceText;
-        if (!string.IsNullOrWhiteSpace(sourceText))
+        Result<AccountEmail?, string> sourceAccount = ParseOptionalAccount(
+            "sourceAccount", QueryOrBody(request, "sourceAccount", bodySourceText));
+        if (sourceAccount.IsFailure)
         {
-            Result<AccountEmail, string> parsedSource = AccountEmail.Parse(sourceText);
-            if (parsedSource.IsFailure)
-            {
-                return Result<SmartRotateRequest, string>.Failure("sourceAccount: " + parsedSource.Error);
-            }
-
-            sourceAccount = parsedSource.Value;
+            return Fail(sourceAccount.Error);
         }
 
         return Result<SmartRotateRequest, string>.Success(new SmartRotateRequest(
-            RolePrefixes: rolePrefixes,
-            AvoidLiveHolders: avoidLiveHolders,
-            AllowLiveOverlap: allowLiveOverlap,
-            RequeueFailedRuns: requeueFailedRuns,
-            DryRun: dryRun,
-            ExplicitTargetAccount: explicitTarget,
-            ExpectedCurrentAccount: expectedCurrent,
-            Force: force,
-            SourceAccount: sourceAccount));
+            RolePrefixes: rolePrefixes.Value,
+            AvoidLiveHolders: flags.Value.AvoidLiveHolders,
+            AllowLiveOverlap: flags.Value.AllowLiveOverlap || overlapPolicy.Value,
+            RequeueFailedRuns: flags.Value.RequeueFailedRuns,
+            DryRun: flags.Value.DryRun,
+            ExplicitTargetAccount: explicitTarget.Value,
+            ExpectedCurrentAccount: expectedCurrent.Value,
+            Force: flags.Value.Force,
+            SourceAccount: sourceAccount.Value));
+    }
+
+    private static Result<List<string>?, string> ParseRolePrefixes(JsonObject body)
+    {
+        if (!body.TryGetPropertyValue("roles", out JsonNode? rolesNode) || rolesNode is null)
+        {
+            return Result<List<string>?, string>.Success(null);
+        }
+
+        if (rolesNode is not JsonArray rolesArray)
+        {
+            return Result<List<string>?, string>.Failure("roles must be an array of non-empty strings");
+        }
+
+        List<string> rolePrefixes = [];
+        foreach (JsonNode? item in rolesArray)
+        {
+            if (item is not JsonValue val || !val.TryGetValue(out string? text) || string.IsNullOrWhiteSpace(text))
+            {
+                return Result<List<string>?, string>.Failure("roles must contain only non-empty strings");
+            }
+
+            rolePrefixes.Add(text.Trim());
+        }
+
+        return rolePrefixes.Count == 0
+            ? Result<List<string>?, string>.Failure("roles must contain at least one role name")
+            : Result<List<string>?, string>.Success(rolePrefixes);
+    }
+
+    private static Result<SmartRotateFlags, string> ReadSmartRotateFlags(HttpRequest request, JsonObject body)
+    {
+        if (!TryReadStrictBodyBool(body, "avoidLiveHolders", out bool? avoidLiveHolders)
+            || !TryReadStrictBodyBool(body, "allowLiveOverlap", out bool? bodyAllowOverlap)
+            || !TryReadStrictBodyBool(body, "requeueFailedRuns", out bool? bodyRequeue)
+            || !TryReadStrictBodyBool(body, "dryRun", out bool? bodyDryRun)
+            || !TryReadStrictBodyBool(body, "force", out bool? bodyForce))
+        {
+            return Result<SmartRotateFlags, string>.Failure("boolean fields (avoidLiveHolders, allowLiveOverlap, requeueFailedRuns, dryRun, force) must be JSON booleans");
+        }
+
+        if (!TryReadStrictQueryBool(request, "allowLiveOverlap", out bool? queryAllowOverlap)
+            || !TryReadStrictQueryBool(request, "requeueFailedRuns", out bool? queryRequeue)
+            || !TryReadStrictQueryBool(request, "dryRun", out bool? queryDryRun)
+            || !TryReadStrictQueryBool(request, "force", out bool? queryForce))
+        {
+            return Result<SmartRotateFlags, string>.Failure("boolean query parameters must be true or false");
+        }
+
+        return Result<SmartRotateFlags, string>.Success(new SmartRotateFlags(
+            avoidLiveHolders,
+            AllowLiveOverlap: queryAllowOverlap == true || bodyAllowOverlap == true,
+            RequeueFailedRuns: queryRequeue ?? bodyRequeue,
+            DryRun: queryDryRun == true || bodyDryRun == true,
+            Force: queryForce == true || bodyForce == true));
+    }
+
+    private static string? QueryOrBody(HttpRequest request, string key, string? bodyValue) =>
+        request.Query.ContainsKey(key) ? request.Query[key].ToString() : bodyValue;
+
+    private static Result<bool, string> PolicyAllowsOverlap(string? conflictPolicy)
+    {
+        if (string.Equals(conflictPolicy, "allowOverlap", StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<bool, string>.Success(true);
+        }
+
+        return string.IsNullOrWhiteSpace(conflictPolicy) || string.Equals(conflictPolicy, "avoidLive", StringComparison.OrdinalIgnoreCase)
+            ? Result<bool, string>.Success(false)
+            : Result<bool, string>.Failure("conflictPolicy must be allowOverlap or avoidLive");
+    }
+
+    private static Result<AccountEmail?, string> ParseOptionalAccount(string field, string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return Result<AccountEmail?, string>.Success(null);
+        }
+
+        Result<AccountEmail, string> parsed = AccountEmail.Parse(text);
+        return parsed.IsFailure
+            ? Result<AccountEmail?, string>.Failure(field + ": " + parsed.Error)
+            : Result<AccountEmail?, string>.Success(parsed.Value);
     }
 
     private static bool TryReadStrictQueryBool(HttpRequest request, string key, out bool? value)
@@ -451,6 +465,13 @@ internal static partial class AssignEndpoints
 
         return false;
     }
+
+    private sealed record SmartRotateFlags(
+        bool? AvoidLiveHolders,
+        bool AllowLiveOverlap,
+        bool? RequeueFailedRuns,
+        bool DryRun,
+        bool Force);
 
     internal sealed record AssignGuardOptions(
         ConflictPolicy ConflictPolicy = ConflictPolicy.AvoidLiveHolders,

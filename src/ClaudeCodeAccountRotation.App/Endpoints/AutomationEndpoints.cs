@@ -132,54 +132,12 @@ internal static partial class AutomationEndpoints
         DashboardView dash = await assembler.AssembleAsync(cancellationToken);
         DateTimeOffset now = clock.GetUtcNow();
         CiAutomationOptions policy = runtimeConfig.CiAutomation;
-        BurnPolicy burnPolicy = new(BurnNowWindowHours: policy.BurnNowWindowHours);
         Roster roster = await rosterFile.ReadAsync(cancellationToken);
         IReadOnlyList<FleetHolder> holders = await holderReader.ReadActiveHoldersAsync(cancellationToken);
 
-        string localMachineId = dash.MachineId ?? "local";
-        string localMachineLabel = dash.MachineLabel ?? "This machine";
-        string localSide = dash.LocalSide ?? "local";
+        LocalMachine local = new(dash.MachineId ?? "local", dash.MachineLabel ?? "This machine", dash.LocalSide ?? "local");
 
-        List<object> activeSides = [];
-        if (dash.LiveAccount?.Email is string localLive)
-        {
-            activeSides.Add(new
-            {
-                machineId = localMachineId,
-                machineLabel = localMachineLabel,
-                side = localSide,
-                online = true,
-                account = localLive,
-            });
-        }
-
-        foreach (FleetHolder localHolder in holders.Where(h =>
-            h.IsLocal && !string.Equals(h.Side, localSide, StringComparison.OrdinalIgnoreCase)))
-        {
-            activeSides.Add(new
-            {
-                machineId = localMachineId,
-                machineLabel = localMachineLabel,
-                side = localHolder.Side,
-                online = localHolder.Online,
-                account = localHolder.Account.Value,
-            });
-        }
-
-        foreach (RemotePeerDashboardView peer in dash.RemotePeers ?? [])
-        {
-            foreach (RemotePeerSideView side in peer.Sides.Where(static s => s.LiveAccount is not null))
-            {
-                activeSides.Add(new
-                {
-                    machineId = peer.MachineId,
-                    machineLabel = peer.Label,
-                    side = side.Side,
-                    online = peer.Online && side.Online,
-                    account = side.LiveAccount,
-                });
-            }
-        }
+        List<object> activeSides = ActiveSides(dash, holders, local);
 
         List<object> peers =
         [
@@ -210,66 +168,7 @@ internal static partial class AutomationEndpoints
             }),
         ];
 
-        List<object> burnNow = [];
-        List<object> stale = [];
-        List<object> stableStale = [];
-        List<object> refreshErrors = [];
-        double staleSecondsThreshold = policy.StaleThresholdMinutes * 60.0;
-
-        foreach (AccountCardView card in dash.Accounts)
-        {
-            AccountEmail? parsed = AccountEmail.Parse(card.Email).Match(static ok => (AccountEmail?)ok, static _ => null);
-            if (parsed is null)
-            {
-                continue;
-            }
-
-            MergedUsage? merged = quota.MergedFor(parsed.Value);
-            IReadOnlyList<UsageLimit> limits = merged?.Rows.Select(static r => r.Limit).ToList() ?? [];
-            if (card.Roster is not { Paused: true } && BurnOrderPlanner.IsBurnNow(limits, now, burnPolicy))
-            {
-                UsageLimit? weekly = limits.FirstOrDefault(l => l.Kind == LimitKind.WeeklyAll && !l.HasResetBy(now));
-                burnNow.Add(new
-                {
-                    email = card.Email,
-                    weeklyPercent = weekly?.Percent,
-                    headroomPercent = weekly is null ? (double?)null : Math.Max(0.0, 100.0 - weekly.Percent),
-                    weeklyResetsAt = weekly?.ResetsAt,
-                });
-            }
-
-            if (quota.LatestFor(parsed.Value) is UsageSnapshot latest)
-            {
-                double ageSeconds = Math.Max(0.0, (now - latest.CapturedAt).TotalSeconds);
-                if (ageSeconds >= staleSecondsThreshold)
-                {
-                    stale.Add(new
-                    {
-                        email = card.Email,
-                        capturedAt = latest.CapturedAt,
-                        stalenessSeconds = (int)Math.Round(ageSeconds),
-                        failureReason = card.Refresh.FailureReason,
-                    });
-                    stableStale.Add(new
-                    {
-                        email = card.Email,
-                        capturedAt = latest.CapturedAt,
-                        failureReason = card.Refresh.FailureReason,
-                    });
-                }
-            }
-
-            if (!string.IsNullOrWhiteSpace(card.Refresh.FailureReason))
-            {
-                refreshErrors.Add(new
-                {
-                    email = card.Email,
-                    reason = card.Refresh.FailureReason,
-                    message = card.Refresh.Message,
-                    recoveryHint = card.Refresh.RecoveryHint,
-                });
-            }
-        }
+        AccountFindings accounts = FindAccountIssues(dash, quota, now, policy);
 
         ConflictPolicy conflictPolicy = policy.AvoidLocalLiveHolders
             ? ConflictPolicy.AvoidLiveHolders
@@ -309,7 +208,7 @@ internal static partial class AutomationEndpoints
             })];
         var errors = new
         {
-            refresh = refreshErrors,
+            refresh = accounts.RefreshErrors,
             diagnosticsCount = diagnostics.TotalRecorded,
             recent = recentErrors,
         };
@@ -321,16 +220,16 @@ internal static partial class AutomationEndpoints
 
         object stableForEtag = new
         {
-            machineId = localMachineId,
-            machineLabel = localMachineLabel,
-            localSide,
+            machineId = local.Id,
+            machineLabel = local.Label,
+            localSide = local.Side,
             version = dash.Version ?? AppComposition.Version,
             activeSides,
             peers = stablePeers,
             notices,
             alerts,
-            burnNow,
-            stale = stableStale,
+            burnNow = accounts.BurnNow,
+            stale = accounts.StableStale,
             errors,
             nextCiPick = nextCiPick?.Value,
             laneAttribution,
@@ -341,16 +240,16 @@ internal static partial class AutomationEndpoints
 
         object payload = new
         {
-            machineId = localMachineId,
-            machineLabel = localMachineLabel,
-            localSide,
+            machineId = local.Id,
+            machineLabel = local.Label,
+            localSide = local.Side,
             version = dash.Version ?? AppComposition.Version,
             activeSides,
             peers,
             notices,
             alerts,
-            burnNow,
-            stale,
+            burnNow = accounts.BurnNow,
+            stale = accounts.Stale,
             errors,
             nextCiPick = nextCiPick?.Value,
             laneAttribution,
@@ -360,6 +259,132 @@ internal static partial class AutomationEndpoints
         string json = JsonSerializer.Serialize(payload, JsonSerializerOptions.Web);
         return (etag, json);
     }
+
+    private static List<object> ActiveSides(DashboardView dash, IReadOnlyList<FleetHolder> holders, LocalMachine local)
+    {
+        List<object> activeSides = [];
+        if (dash.LiveAccount?.Email is string localLive)
+        {
+            activeSides.Add(new
+            {
+                machineId = local.Id,
+                machineLabel = local.Label,
+                side = local.Side,
+                online = true,
+                account = localLive,
+            });
+        }
+
+        foreach (FleetHolder localHolder in holders.Where(h =>
+            h.IsLocal && !string.Equals(h.Side, local.Side, StringComparison.OrdinalIgnoreCase)))
+        {
+            activeSides.Add(new
+            {
+                machineId = local.Id,
+                machineLabel = local.Label,
+                side = localHolder.Side,
+                online = localHolder.Online,
+                account = localHolder.Account.Value,
+            });
+        }
+
+        foreach (RemotePeerDashboardView peer in dash.RemotePeers ?? [])
+        {
+            foreach (RemotePeerSideView side in peer.Sides.Where(static s => s.LiveAccount is not null))
+            {
+                activeSides.Add(new
+                {
+                    machineId = peer.MachineId,
+                    machineLabel = peer.Label,
+                    side = side.Side,
+                    online = peer.Online && side.Online,
+                    account = side.LiveAccount,
+                });
+            }
+        }
+
+        return activeSides;
+    }
+
+    private static AccountFindings FindAccountIssues(DashboardView dash, QuotaState quota, DateTimeOffset now, CiAutomationOptions policy)
+    {
+        BurnPolicy burnPolicy = new(BurnNowWindowHours: policy.BurnNowWindowHours);
+        List<object> burnNow = [];
+        List<object> stale = [];
+        List<object> stableStale = [];
+        List<object> refreshErrors = [];
+        double staleSecondsThreshold = policy.StaleThresholdMinutes * 60.0;
+
+        foreach (AccountCardView card in dash.Accounts)
+        {
+            AccountEmail? parsed = AccountEmail.Parse(card.Email).Match(static ok => (AccountEmail?)ok, static _ => null);
+            if (parsed is null)
+            {
+                continue;
+            }
+
+            MergedUsage? merged = quota.MergedFor(parsed.Value);
+            IReadOnlyList<UsageLimit> limits = merged?.Rows.Select(static r => r.Limit).ToList() ?? [];
+            if (card.Roster is not { Paused: true } && BurnOrderPlanner.IsBurnNow(limits, now, burnPolicy))
+            {
+                burnNow.Add(BurnNowView(card.Email, limits, now));
+            }
+
+            if (quota.LatestFor(parsed.Value) is UsageSnapshot latest)
+            {
+                double ageSeconds = Math.Max(0.0, (now - latest.CapturedAt).TotalSeconds);
+                if (ageSeconds >= staleSecondsThreshold)
+                {
+                    stale.Add(new
+                    {
+                        email = card.Email,
+                        capturedAt = latest.CapturedAt,
+                        stalenessSeconds = (int)Math.Round(ageSeconds),
+                        failureReason = card.Refresh.FailureReason,
+                    });
+                    stableStale.Add(new
+                    {
+                        email = card.Email,
+                        capturedAt = latest.CapturedAt,
+                        failureReason = card.Refresh.FailureReason,
+                    });
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(card.Refresh.FailureReason))
+            {
+                refreshErrors.Add(new
+                {
+                    email = card.Email,
+                    reason = card.Refresh.FailureReason,
+                    message = card.Refresh.Message,
+                    recoveryHint = card.Refresh.RecoveryHint,
+                });
+            }
+        }
+
+        return new AccountFindings(burnNow, stale, stableStale, refreshErrors);
+    }
+
+    private static object BurnNowView(string email, IReadOnlyList<UsageLimit> limits, DateTimeOffset now)
+    {
+        UsageLimit? weekly = limits.FirstOrDefault(l => l.Kind == LimitKind.WeeklyAll && !l.HasResetBy(now));
+        return new
+        {
+            email,
+            weeklyPercent = weekly?.Percent,
+            headroomPercent = weekly is null ? (double?)null : Math.Max(0.0, 100.0 - weekly.Percent),
+            weeklyResetsAt = weekly?.ResetsAt,
+        };
+    }
+
+    private sealed record LocalMachine(string Id, string Label, string Side);
+
+    private sealed record AccountFindings(
+        IReadOnlyList<object> BurnNow,
+        IReadOnlyList<object> Stale,
+        IReadOnlyList<object> StableStale,
+        IReadOnlyList<object> RefreshErrors);
 
     private static async Task<IResult> HandleRecommendationsAsync(
         FleetRuntimeConfig runtimeConfig,
@@ -381,7 +406,7 @@ internal static partial class AutomationEndpoints
         foreach (RosterEntry entry in roster.Entries)
         {
             IReadOnlyList<UsageLimit> limits = quota.MergedFor(entry.Email)?.Rows.Select(static r => r.Limit).ToList() ?? [];
-            candidates.Add(BurnCandidate.From(entry, limits, now, order++));
+            candidates.Add(BurnCandidate.From(entry, limits, now, rosterOrder: order++));
         }
 
         IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(candidates, holders, now, burnPolicy);
@@ -396,8 +421,8 @@ internal static partial class AutomationEndpoints
         CiAccountSearch search = new(roster, now) { ActiveHolders = holders, ConflictPolicy = conflictPolicy };
         AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(search with { Excluded = excludeLocal }, cancellationToken)
             ?? await failover.SelectNextCiAccountAsync(search, cancellationToken)
-            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excludeLocal, now, burnPolicy, new CiAccountRequirements(conflictPolicy))
-            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excluded: null, now, burnPolicy, new CiAccountRequirements(conflictPolicy));
+            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excludeLocal, now, burnPolicy, conflictPolicy)
+            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excluded: null, now, burnPolicy, conflictPolicy);
 
         return Results.Ok(new
         {

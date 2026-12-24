@@ -43,10 +43,11 @@ public sealed class SwitchEndpointTests
     private static void UseScriptedTask(AppFactory factory, ScheduledTaskRemoteControlTests.Script script, ScheduledTaskRemoteControlTests.Killer killer, IReadOnlyList<ProcessEntry> table) =>
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(new ScheduledTaskRemoteControl(
             "claude-remote-control",
-            script.RunAsync,
-            script.RunAsync,
-            _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success(table)),
-            killer.KillAsync,
+            new ScheduledTaskTools(
+                script.RunAsync,
+                script.RunAsync,
+                _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success(table)),
+                killer.KillAsync),
             TimeProvider.System,
             TimeSpan.FromSeconds(5),
             TimeSpan.FromMilliseconds(1),

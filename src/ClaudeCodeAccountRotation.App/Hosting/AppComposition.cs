@@ -71,6 +71,56 @@ internal static partial class AppComposition
         builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
         builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
 
+        Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path), string> loaded =
+            await LoadConfigurationAsync(builder, arguments, cancellationToken);
+        if (loaded.IsFailure)
+        {
+            return Result<bool, string>.Failure(loaded.Error);
+        }
+
+        (ClaudeCodeAccountRotationConfiguration configuration, string configPath) = loaded.Value;
+        if (await TryHandleCliSubcommandAsync(arguments, configuration, cancellationToken) is Result<bool, string> cliHandled)
+        {
+            return cliHandled;
+        }
+
+        if (arguments.ReadCiUsage)
+        {
+            return await ReadCiUsageAsync(arguments, configuration, cancellationToken);
+        }
+
+        int bindPort = arguments.Port == 0 ? 0 : configuration.ListenPort;
+        string listenUrl = Uri.UriSchemeHttp + "://" + IPAddress.Loopback + ":" + bindPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Result<InstanceLock, string> instance = InstanceLock.TryAcquire(configuration.AppDataDirectory, listenUrl);
+        if (instance.IsFailure)
+        {
+            return OpenRunningInstance(arguments, configuration) ? Result<bool, string>.Success(false) : Result<bool, string>.Failure(instance.Error);
+        }
+
+        if (DetachedLeader.Applies(arguments.Open, OperatingSystem.IsWindows(), configuration.Role))
+        {
+            instance.Value.Dispose();
+            return await StartDetachedLeaderAsync(configuration, commandLine, bindPort, cancellationToken);
+        }
+
+        AddSharedServices(builder.Services, configuration, instance.Value);
+        if (configuration.Role == RotationRole.Follower)
+        {
+            ComposeObservability(builder, configuration, isFollower: true);
+            ComposeFollower(builder.Services, configuration);
+            ListenOn(builder, bindPort, meshEndpoint: null, meshCertificate: null);
+            builder.Services.Configure<HostFilteringOptions>(static options => options.AllowedHosts = ["localhost", "127.0.0.1", "[::1]"]);
+            return Result<bool, string>.Success(true);
+        }
+
+        return ComposeLeader(builder, configuration, configPath, bindPort);
+    }
+
+    private static async Task<Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path), string>> LoadConfigurationAsync(
+        WebApplicationBuilder builder,
+        StartupArguments arguments,
+        CancellationToken cancellationToken)
+    {
         ClaudeCodeAccountRotationConfiguration defaults = ConfigurationDefaults.ForCurrentUser();
         string configPath = arguments.ConfigPath
             ?? builder.Configuration[ConfigPathSettingKey]
@@ -86,7 +136,7 @@ internal static partial class AppComposition
             configNotices.Add);
         if (loaded.IsFailure)
         {
-            return Result<bool, string>.Failure(loaded.Error);
+            return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path), string>.Failure(loaded.Error);
         }
 
         if (created)
@@ -109,63 +159,64 @@ internal static partial class AppComposition
             Environment.GetEnvironmentVariable);
         if (verdict.IsFailure)
         {
-            return Result<bool, string>.Failure("configuration refused (" + configPath + "): " + verdict.Error);
+            return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path), string>.Failure("configuration refused (" + configPath + "): " + verdict.Error);
         }
 
-        if (await TryHandleCliSubcommandAsync(arguments, configuration, cancellationToken) is Result<bool, string> cliHandled)
+        return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path), string>.Success((configuration, fullConfigPath));
+    }
+
+    private static async Task<Result<bool, string>> ReadCiUsageAsync(
+        StartupArguments arguments,
+        ClaudeCodeAccountRotationConfiguration configuration,
+        CancellationToken cancellationToken)
+    {
+        using HttpClient client = new() { Timeout = CiUsageTrigger.ClientTimeout };
+        Result<CiUsageReport, string> read = await CiUsageTrigger.PostAsync(client, configuration.Role, InstanceLock.ReadRunning(configuration.AppDataDirectory), arguments.AllAccounts, cancellationToken);
+        if (read.IsFailure)
         {
-            return cliHandled;
+            return Result<bool, string>.Failure(read.Error);
         }
 
-        if (arguments.ReadCiUsage)
+        await Console.Out.WriteLineAsync(CiUsageTrigger.Format(read.Value, arguments.Emails, arguments.AllAccounts), cancellationToken);
+        return Result<bool, string>.Success(false);
+    }
+
+    private static bool OpenRunningInstance(StartupArguments arguments, ClaudeCodeAccountRotationConfiguration configuration)
+    {
+        if (!arguments.Open || InstanceLock.ReadRunning(configuration.AppDataDirectory) is not var (url, token))
         {
-            using HttpClient client = new() { Timeout = CiUsageTrigger.ClientTimeout };
-            Result<CiUsageReport, string> read = await CiUsageTrigger.PostAsync(client, configuration.Role, InstanceLock.ReadRunning(configuration.AppDataDirectory), arguments.AllAccounts, cancellationToken);
-            if (read.IsFailure)
-            {
-                return Result<bool, string>.Failure(read.Error);
-            }
-
-            await Console.Out.WriteLineAsync(CiUsageTrigger.Format(read.Value, arguments.Emails, arguments.AllAccounts), cancellationToken);
-            return Result<bool, string>.Success(false);
+            return false;
         }
 
-        int bindPort = arguments.Port == 0 ? 0 : configuration.ListenPort;
-        string listenUrl = Uri.UriSchemeHttp + "://" + IPAddress.Loopback + ":" + bindPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        Result<InstanceLock, string> instance = InstanceLock.TryAcquire(configuration.AppDataDirectory, listenUrl);
-        if (instance.IsFailure)
+        OpenDashboard(url, token);
+        return true;
+    }
+
+    private static async Task<Result<bool, string>> StartDetachedLeaderAsync(
+        ClaudeCodeAccountRotationConfiguration configuration,
+        IReadOnlyList<string> commandLine,
+        int bindPort,
+        CancellationToken cancellationToken)
+    {
+        if (DetachedLeader.PortInUse(bindPort) is string busy)
         {
-            if (arguments.Open && InstanceLock.ReadRunning(configuration.AppDataDirectory) is var (runningUrl, runningToken))
-            {
-                OpenDashboard(runningUrl, runningToken);
-                return Result<bool, string>.Success(false);
-            }
-
-            return Result<bool, string>.Failure(instance.Error);
+            return Result<bool, string>.Failure(busy);
         }
 
-        if (DetachedLeader.Applies(arguments.Open, OperatingSystem.IsWindows(), configuration.Role))
+        Result<(string Url, string Token), string> leader = await DetachedLeader.StartAsync(
+            ProcessLeaderChild.Start, commandLine, configuration.AppDataDirectory, DetachedLeader.ProbeAsync, DetachedLeader.StartBound, cancellationToken);
+        if (leader.IsFailure)
         {
-            instance.Value.Dispose();
-            if (DetachedLeader.PortInUse(bindPort) is string busy)
-            {
-                return Result<bool, string>.Failure(busy);
-            }
-
-            Result<(string Url, string Token), string> leader = await DetachedLeader.StartAsync(
-                ProcessLeaderChild.Start, commandLine, configuration.AppDataDirectory, DetachedLeader.ProbeAsync, DetachedLeader.StartBound, cancellationToken);
-            if (leader.IsFailure)
-            {
-                return Result<bool, string>.Failure(leader.Error);
-            }
-
-            OpenDashboard(leader.Value.Url, leader.Value.Token);
-            return Result<bool, string>.Success(false);
+            return Result<bool, string>.Failure(leader.Error);
         }
 
-        IServiceCollection services = builder.Services;
-        InstanceLock acquired = instance.Value;
-        services.AddSingleton(_ => acquired);
+        OpenDashboard(leader.Value.Url, leader.Value.Token);
+        return Result<bool, string>.Success(false);
+    }
+
+    private static void AddSharedServices(IServiceCollection services, ClaudeCodeAccountRotationConfiguration configuration, InstanceLock instance)
+    {
+        services.AddSingleton(_ => instance);
         services.AddSingleton(configuration);
         services.AddSingleton(SubscriptionTierPolicy.Create(configuration.AdmittedSubscriptionTiers, configuration.AdmittedRateLimitTiers).Value);
         services.AddSingleton(new LoopbackOrigins(configuration.ListenPort));
@@ -184,15 +235,15 @@ internal static partial class AppComposition
         // https://learn.microsoft.com/en-us/aspnet/core/fundamentals/host/generic-host#shutdown-timeout
         services.Configure<Microsoft.Extensions.Hosting.HostOptions>(
             static options => options.ShutdownTimeout = TimeSpan.FromSeconds(45));
-        if (configuration.Role == RotationRole.Follower)
-        {
-            ComposeObservability(builder, configuration, isFollower: true);
-            ComposeFollower(services, configuration);
-            ListenOn(builder, bindPort, meshEndpoint: null, meshCertificate: null);
-            services.Configure<HostFilteringOptions>(static options => options.AllowedHosts = ["localhost", "127.0.0.1", "[::1]"]);
-            return Result<bool, string>.Success(true);
-        }
+    }
 
+    private static Result<bool, string> ComposeLeader(
+        WebApplicationBuilder builder,
+        ClaudeCodeAccountRotationConfiguration configuration,
+        string fullConfigPath,
+        int bindPort)
+    {
+        IServiceCollection services = builder.Services;
         ComposeObservability(builder, configuration, isFollower: false);
 
         services.AddSingleton(new ClaudeStateFile(configuration.StateFilePath));
@@ -263,6 +314,8 @@ internal static partial class AppComposition
         services.AddSingleton<KeyCreditMarks>();
         services.AddSingleton<AssignJobs>();
         services.AddSingleton<ApiKeyAutoRotationStateFile>();
+        services.AddSingleton<CiSecretServices>();
+        services.AddSingleton<ApiKeyAutoRotationSettings>();
         services.AddSingleton<ApiKeyAutoRotationCoordinator>();
         services.AddSingleton<ICiTokenSessionRunner>(provider => new ClaudeCliSetupTokenRunner(
             setupTokenChild,
@@ -270,23 +323,12 @@ internal static partial class AppComposition
             provider.GetRequiredService<RosterFile>(),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<ClaudeCliSetupTokenRunner>>(),
-            keys: provider.GetRequiredService<ISecretStore>(),
-            gate: provider.GetRequiredService<CredentialMutationGate>(),
-            gateTimeout: provider.GetRequiredService<SwitchOptions>().MutationGateTimeout,
-            marks: provider.GetRequiredService<KeyCreditMarks>()));
-        ISecretStore secretStore;
-        if (OperatingSystem.IsWindows())
-        {
-            secretStore = new WindowsCredentialStore();
-        }
-        else
-        {
-            secretStore = OperatingSystem.IsLinux()
-                ? LibsecretStore.ForCurrentProcess()
-                : new UnavailableSecretStore("this platform has no OS secret store this tool supports");
-        }
-
-        services.AddSingleton<ISecretStore>(secretStore);
+            storedKeys: new StoredKeyAccess(
+                provider.GetRequiredService<ISecretStore>(),
+                provider.GetRequiredService<CredentialMutationGate>(),
+                provider.GetRequiredService<KeyCreditMarks>(),
+                provider.GetRequiredService<SwitchOptions>().MutationGateTimeout)));
+        services.AddSingleton(PlatformSecretStore());
         services.AddSingleton(provider => new LiveOwnerRecord(
             configuration.AppDataDirectory,
             provider.GetRequiredService<TimeProvider>(),
@@ -296,10 +338,11 @@ internal static partial class AppComposition
         services.AddSingleton<IRemoteControlTask>(provider => OperatingSystem.IsWindows() && configuration.RemoteControlTask is string remoteControlTask
             ? new ScheduledTaskRemoteControl(
                 remoteControlTask,
-                ScheduledTaskRemoteControl.WindowsRunner(Path.Combine(Environment.SystemDirectory, "schtasks.exe")),
-                ScheduledTaskRemoteControl.WindowsPowerShell(Environment.SystemDirectory),
-                ScheduledTaskRemoteControl.WindowsProcessLister(ScheduledTaskRemoteControl.WindowsPowerShell(Environment.SystemDirectory)),
-                ScheduledTaskRemoteControl.KillRecordedAsync,
+                new ScheduledTaskTools(
+                    ScheduledTaskRemoteControl.WindowsRunner(Path.Combine(Environment.SystemDirectory, "schtasks.exe")),
+                    ScheduledTaskRemoteControl.WindowsPowerShell(Environment.SystemDirectory),
+                    ScheduledTaskRemoteControl.WindowsProcessLister(ScheduledTaskRemoteControl.WindowsPowerShell(Environment.SystemDirectory)),
+                    ScheduledTaskRemoteControl.KillRecordedAsync),
                 TimeProvider.System,
                 ScheduledTaskRemoteControl.StopBound,
                 TimeSpan.FromMilliseconds(500),
@@ -340,29 +383,54 @@ internal static partial class AppComposition
         services.AddSingleton<ApiKeyAutoRotationDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddHostedService<ApiKeyAutoRotationSchedule>();
 
-        MeshListenEndpoint? meshEndpoint = null;
-        X509Certificate2? meshCertificate = null;
-        if (configuration.Machine?.MeshListenAddress is string meshListen)
+        Result<Unit, string> listening = ListenOnConfigured(builder, bindPort, configuration.Machine?.MeshListenAddress, peerKeyCheck.Value);
+        if (listening.IsFailure)
         {
-            Result<MeshListenEndpoint, string> parsedMesh = MeshListenEndpoint.Parse(meshListen);
-            if (parsedMesh.IsFailure)
-            {
-                return Result<bool, string>.Failure(parsedMesh.Error);
-            }
-
-            meshEndpoint = parsedMesh.Value;
-            X509Certificate2 ownedCert = peerKeyCheck.Value.CreateSelfSignedTlsCertificate(
-                meshEndpoint.Address,
-                meshEndpoint.Host,
-                TimeProvider.System.GetUtcNow());
-            services.AddSingleton(_ => ownedCert);
-            meshCertificate = ownedCert;
+            return Result<bool, string>.Failure(listening.Error);
         }
 
-        ListenOn(builder, bindPort, meshEndpoint, meshCertificate);
         IReadOnlyList<string> allowedHosts = MeshListenEndpoint.BuildAllowedHosts(configuration);
         services.Configure<HostFilteringOptions>(options => options.AllowedHosts = [.. allowedHosts]);
         return Result<bool, string>.Success(true);
+    }
+
+    private static ISecretStore PlatformSecretStore()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return new WindowsCredentialStore();
+        }
+
+        return OperatingSystem.IsLinux()
+            ? LibsecretStore.ForCurrentProcess()
+            : new UnavailableSecretStore("this platform has no OS secret store this tool supports");
+    }
+
+    private static Result<Unit, string> ListenOnConfigured(
+        WebApplicationBuilder builder,
+        int port,
+        string? meshListenAddress,
+        PeerKeyMaterial peerKeys)
+    {
+        if (meshListenAddress is null)
+        {
+            ListenOn(builder, port, meshEndpoint: null, meshCertificate: null);
+            return Result<Unit, string>.Success(Unit.Value);
+        }
+
+        Result<MeshListenEndpoint, string> mesh = MeshListenEndpoint.Parse(meshListenAddress);
+        if (mesh.IsFailure)
+        {
+            return Result<Unit, string>.Failure(mesh.Error);
+        }
+
+        X509Certificate2 certificate = peerKeys.CreateSelfSignedTlsCertificate(
+            mesh.Value.Address,
+            mesh.Value.Host,
+            TimeProvider.System.GetUtcNow());
+        builder.Services.AddSingleton(_ => certificate);
+        ListenOn(builder, port, mesh.Value, certificate);
+        return Result<Unit, string>.Success(Unit.Value);
     }
 
     public static void AnnounceDashboard(WebApplication app, bool open)
@@ -528,6 +596,7 @@ internal static partial class AppComposition
         services.AddSingleton(provider => new StagedImportCredentialPairStore(
             configuration.LiveConfigDirectory,
             provider.GetRequiredService<TimeProvider>()));
+        services.AddSingleton<FollowerFiles>();
         services.AddSingleton<ImportReconciler>();
         services.AddSingleton<FollowerImport>();
         services.AddSingleton<IStaleIdentityRepair>(static provider => provider.GetRequiredService<FollowerImport>());

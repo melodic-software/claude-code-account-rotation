@@ -26,22 +26,17 @@ internal sealed record ApiKeyAutoRotationPassResult(
     string Summary,
     string? Error);
 
+internal sealed record ApiKeyAutoRotationSettings(
+    ClaudeCodeAccountRotationConfiguration Configuration,
+    FleetRuntimeConfig? RuntimeConfig = null);
+
 internal sealed partial class ApiKeyAutoRotationCoordinator(
-    ClaudeCodeAccountRotationConfiguration configuration,
-    RosterFile rosterFile,
-    QuotaState quota,
-    LaneCatalogStore laneCatalog,
-    ISecretStore secretStore,
-    IGhApiReader reader,
-    ICiSecretWriter secretWriter,
+    ApiKeyAutoRotationSettings settings,
+    CiSecretServices ci,
     IGhVariableWriter variableWriter,
-    AssignJobs assignJobs,
-    KeyCreditMarks marks,
     ApiKeyAutoRotationStateFile stateFile,
     IDesktopNotifier notifier,
-    TimeProvider clock,
     ILogger<ApiKeyAutoRotationCoordinator> logger,
-    FleetRuntimeConfig? runtimeConfig = null,
     FleetHolderReader? holderReader = null) : IDisposable
 {
     private const int FailedStopPassesBeforeNotifying = 2;
@@ -51,12 +46,12 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
     private static ConfigurationSwitchDefinition CostGate => ConfigurationSwitchCatalog.Default.CostGate;
 
-    public bool IsEnabled => runtimeConfig?.ApiKeyAutoRotationEnabled
-        ?? (configuration.ApiKeyAutoRotation?.Enabled == true);
+    public bool IsEnabled => settings.RuntimeConfig?.ApiKeyAutoRotationEnabled
+        ?? (settings.Configuration.ApiKeyAutoRotation?.Enabled == true);
 
     public TimeSpan PollInterval => TimeSpan.FromMinutes(
-        runtimeConfig?.ApiKeyAutoRotationPollIntervalMinutes
-        ?? configuration.ApiKeyAutoRotation?.PollIntervalMinutes
+        settings.RuntimeConfig?.ApiKeyAutoRotationPollIntervalMinutes
+        ?? settings.Configuration.ApiKeyAutoRotation?.PollIntervalMinutes
         ?? ApiKeyAutoRotationConfiguration.DefaultPollIntervalMinutes);
 
     public bool InProgress => _passGate.CurrentCount == 0;
@@ -94,7 +89,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     private async Task<int> ClearResetAccountsAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
         List<AccountEmail> cleared = [];
-        await rosterFile.UpdateAsync(
+        await ci.RosterFile.UpdateAsync(
             roster =>
             {
                 cleared.Clear();
@@ -127,7 +122,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 .Select(static assignment => assignment.Role)
                 .Where(role => role.Scope == CiSecretScope.Organization && isKeyed(role) && role.KeySecretName is not null));
 
-        if (laneCatalog.Snapshot.Catalog is LaneCatalog catalog)
+        if (ci.LaneCatalog.Snapshot.Catalog is LaneCatalog catalog)
         {
             foreach (LaneCatalogRole catalogRole in catalog.Roles)
             {
@@ -166,13 +161,13 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         List<string> errors,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<string> repositories = configuration.LaneRepositories ?? [];
+        IReadOnlyList<string> repositories = settings.Configuration.LaneRepositories ?? [];
         if (repositories.Count == 0)
         {
             return (0, false);
         }
 
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
         int detected = 0;
 
         foreach (RosterEntry entry in roster.Entries)
@@ -205,7 +200,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             if (stop is not null)
             {
                 DateTimeOffset exhaustedAt = stop.CreatedAt;
-                await rosterFile.UpdateAsync(
+                await ci.RosterFile.UpdateAsync(
                     current => current.Find(entry.Email) is RosterEntry existing
                         ? current.With(existing with { ApiCreditExhaustedAt = exhaustedAt })
                         : current,
@@ -229,7 +224,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         {
             string secretName = assignment.Role.KeySecretName!;
             Result<IReadOnlyList<CreditStopArtifact>, GhApiFailure> artifacts =
-                await reader.ListRepositoryCreditStopArtifactsAsync(repository, secretName, cancellationToken);
+                await ci.Reader.ListRepositoryCreditStopArtifactsAsync(repository, secretName, cancellationToken);
             if (artifacts.IsFailure)
             {
                 errors.Add($"{repository} ({secretName}): {artifacts.Error.Message}");
@@ -260,20 +255,20 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         IReadOnlyList<FleetHolder> activeHolders = holderReader is not null
             ? await holderReader.ReadActiveHoldersAsync(cancellationToken)
             : [];
-        ConflictPolicy conflictPolicy = (runtimeConfig?.CiAutomation ?? configuration.EffectiveCiAutomation).AvoidLocalLiveHolders
+        ConflictPolicy conflictPolicy = (settings.RuntimeConfig?.CiAutomation ?? settings.Configuration.EffectiveCiAutomation).AvoidLocalLiveHolders
             ? ConflictPolicy.AvoidLiveHolders
             : ConflictPolicy.AllowOverlap;
 
         Dictionary<AccountEmail, string> storedKeys = [];
         foreach (RosterEntry entry in roster.Entries)
         {
-            ExtraUsageState? extraUsage = quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
+            ExtraUsageState? extraUsage = ci.Quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
             if (!ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, now, activeHolders, conflictPolicy).Eligible)
             {
                 continue;
             }
 
-            Result<string?, string> read = await secretStore.ReadAsync(SecretKind.ConsoleApiKey, entry.Email, cancellationToken);
+            Result<string?, string> read = await ci.Store.ReadAsync(SecretKind.ConsoleApiKey, entry.Email, cancellationToken);
             if (read.IsSuccess && !string.IsNullOrWhiteSpace(read.Value))
             {
                 storedKeys[entry.Email] = read.Value;
@@ -282,7 +277,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
         IReadOnlyList<RosterEntry> ranked = ApiCreditPool.RankEligible(
             roster,
-            email => quota.MergedFor(email)?.Merged.ExtraUsage,
+            email => ci.Quota.MergedFor(email)?.Merged.ExtraUsage,
             storedKeys.ContainsKey,
             isKeyed,
             now,
@@ -304,7 +299,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         List<string> errors,
         CancellationToken cancellationToken)
     {
-        Result<(int Sent, bool RateLimited), AssignRefusal> held = await assignJobs.HoldingAllAsync(
+        Result<(int Sent, bool RateLimited), AssignRefusal> held = await ci.AssignJobs.HoldingAllAsync(
             transfer.Roles,
             () => SendKeyAsync(transfer, maySend, errors, cancellationToken));
         if (held.IsFailure)
@@ -330,7 +325,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 continue;
             }
 
-            Result<SecretTarget, GhApiFailure> access = await reader.ReadAccessAsync(keySecret, cancellationToken);
+            Result<SecretTarget, GhApiFailure> access = await ci.Reader.ReadAccessAsync(keySecret, cancellationToken);
             if (access.IsSuccess)
             {
                 writes.Add((role, access.Value, transfer.ApiKey));
@@ -346,8 +341,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
         SecretWriteBatch<CiRole> batch = await SecretWrites.SendAsync(
             writes,
-            secretWriter,
-            clock,
+            ci.Writer,
+            ci.Clock,
             onSet: static (_, _) => { },
             onFailed: static (_, _) => { },
             maySend);
@@ -364,8 +359,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
     private async Task RecordSentKeysAsync(AccountEmail account, SecretWriteBatch<CiRole> batch)
     {
-        var setOn = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
-        await rosterFile.UpdateAsync(
+        var setOn = DateOnly.FromDateTime(ci.Clock.GetLocalNow().DateTime);
+        await ci.RosterFile.UpdateAsync(
             current => current.Find(account) is RosterEntry existing
                 ? current.With(batch.Sent.Aggregate(existing, (entry, sent) => entry.ClaimingKey(sent.Item, setOn, sent.SetAt)))
                 : current,
@@ -377,11 +372,11 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
     {
         if (!transfer.StampSynchronously)
         {
-            marks.Start(batch.Sent.Select(static item => item.Secret.Secret), batch.RateLimited);
+            ci.Marks.Start(batch.Sent.Select(static item => item.Secret.Secret), batch.RateLimited);
             return false;
         }
 
-        return !batch.RateLimited && await KeyCreditReset.MarkAsync([transfer.Organization], reader, variableWriter, clock, logger);
+        return !batch.RateLimited && await KeyCreditReset.MarkAsync([transfer.Organization], ci.Reader, variableWriter, ci.Clock, logger);
     }
 
     private sealed record KeyTransfer(
@@ -403,7 +398,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
 
     private async Task<Result<string?, GhApiFailure>> ReadCostGateAsync(string organization, List<string> errors, CancellationToken cancellationToken)
     {
-        Result<string?, GhApiFailure> read = await reader.GetVariableAsync(GitHubScopeTarget.Organization(organization), CostGate.Name, cancellationToken);
+        Result<string?, GhApiFailure> read = await ci.Reader.GetVariableAsync(GitHubScopeTarget.Organization(organization), CostGate.Name, cancellationToken);
         if (read.IsFailure)
         {
             errors.Add($"{organization}: could not read {CostGate.Name}: {read.Error.Message}");
@@ -439,7 +434,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         List<string> errors,
         CancellationToken cancellationToken)
     {
-        Result<VariableVisibility, GhApiFailure> visibility = await reader.GetOrganizationVariableVisibilityAsync(
+        Result<VariableVisibility, GhApiFailure> visibility = await ci.Reader.GetOrganizationVariableVisibilityAsync(
             organization,
             CostGate.Name,
             cancellationToken);

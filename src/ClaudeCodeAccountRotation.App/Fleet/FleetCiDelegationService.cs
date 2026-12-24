@@ -20,6 +20,11 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Fleet;
 
+internal sealed record LocalCiAccess(RosterFile RosterFile, ISecretStore Store, ICiSecretWriter Writer, IGhApiReader Reader)
+{
+    public bool HasGitHub => Reader is not UnavailableGhApiReader && Writer is not UnavailableCiSecretWriter;
+}
+
 internal sealed partial class FleetCiDelegationService(
     IPeerTransport transport,
     RemotePeerRegistry peers,
@@ -37,15 +42,11 @@ internal sealed partial class FleetCiDelegationService(
         bool wantToken,
         bool wantKey,
         JsonObject body,
-        RosterFile rosterFile,
-        ISecretStore store,
-        ICiSecretWriter writer,
-        IGhApiReader reader,
+        LocalCiAccess local,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(body);
-        ArgumentNullException.ThrowIfNull(rosterFile);
-        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(local);
 
         if (runtimeConfig.SyncPaused)
         {
@@ -53,9 +54,8 @@ internal sealed partial class FleetCiDelegationService(
         }
 
         IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows = [(email, wantToken, wantKey)];
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
-        bool hasLocalGh = reader is not UnavailableGhApiReader && writer is not UnavailableCiSecretWriter;
-        if (hasLocalGh && await LocalHasSecretsForAllAsync(roster, store, rows, cancellationToken))
+        Roster roster = await local.RosterFile.ReadAsync(cancellationToken);
+        if (local.HasGitHub && await LocalHasSecretsForAllAsync(roster, local.Store, rows, cancellationToken))
         {
             return null;
         }
@@ -98,25 +98,20 @@ internal sealed partial class FleetCiDelegationService(
     public async Task<IResult?> TryDelegateBatchAssignAsync(
         IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows,
         JsonObject body,
-        RosterFile rosterFile,
-        ISecretStore store,
-        ICiSecretWriter writer,
-        IGhApiReader reader,
+        LocalCiAccess local,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(rows);
         ArgumentNullException.ThrowIfNull(body);
-        ArgumentNullException.ThrowIfNull(rosterFile);
-        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(local);
 
         if (runtimeConfig.SyncPaused || rows.Count == 0)
         {
             return null;
         }
 
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
-        bool hasLocalGh = reader is not UnavailableGhApiReader && writer is not UnavailableCiSecretWriter;
-        if (hasLocalGh && await LocalHasSecretsForAllAsync(roster, store, rows, cancellationToken))
+        Roster roster = await local.RosterFile.ReadAsync(cancellationToken);
+        if (local.HasGitHub && await LocalHasSecretsForAllAsync(roster, local.Store, rows, cancellationToken))
         {
             return null;
         }
@@ -263,35 +258,19 @@ internal sealed partial class FleetCiDelegationService(
             return null;
         }
 
-        JsonNode? parsed = null;
-        if (response.Value.Payload.Length > 0)
+        Result<JsonNode?, IResult?> payloadCheck = CheckForwardedPayload(peerMachine, operation, response.Value.Payload);
+        if (payloadCheck.IsFailure)
         {
-            if (!TryParseJson(response.Value.Payload.Span, out parsed))
-            {
-                LogDelegatedMalformedJson(peerMachine.Value, operation);
-                return null;
-            }
-
-            if (PeerPayloadSanitizer.ContainsForbiddenSecretKey(parsed))
-            {
-                return Results.Json(
-                    new { error = "delegated peer response failed sanitization check" },
-                    statusCode: StatusCodes.Status502BadGateway);
-            }
+            return payloadCheck.Error;
         }
 
-        if (expectDryRun && statusCode is >= 200 and < 300)
+        JsonNode? parsed = payloadCheck.Value;
+        bool succeeded = statusCode is >= 200 and < 300;
+        if (expectDryRun && succeeded && !ConfirmsDryRun(parsed))
         {
-            bool confirmedDryRun = parsed is JsonObject dryObj
-                && dryObj["dryRun"] is JsonValue dryVal
-                && dryVal.TryGetValue(out bool isDry)
-                && isDry;
-            if (!confirmedDryRun)
-            {
-                return Results.Json(
-                    new { error = "delegated peer did not confirm dryRun: true" },
-                    statusCode: StatusCodes.Status502BadGateway);
-            }
+            return Results.Json(
+                new { error = "delegated peer did not confirm dryRun: true" },
+                statusCode: StatusCodes.Status502BadGateway);
         }
 
         string? acceptedJobId = trackAssignJob && statusCode == StatusCodes.Status202Accepted && parsed is JsonObject accepted
@@ -303,7 +282,7 @@ internal sealed partial class FleetCiDelegationService(
             _delegatedJobs[acceptedJobId] = (peerMachine, clock.GetUtcNow());
         }
 
-        if (statusCode is >= 200 and < 300)
+        if (succeeded)
         {
             await syncService.SyncPeerBestEffortAsync(peerMachine, cancellationToken);
         }
@@ -312,6 +291,28 @@ internal sealed partial class FleetCiDelegationService(
             ? BuildForwardedResult(statusCode, parsed)
             : Results.Accepted("/api/assign/" + Uri.EscapeDataString(acceptedJobId), parsed);
     }
+
+    private Result<JsonNode?, IResult?> CheckForwardedPayload(MachineId peerMachine, string operation, ReadOnlyMemory<byte> payload)
+    {
+        if (payload.Length == 0)
+        {
+            return Result<JsonNode?, IResult?>.Success(null);
+        }
+
+        if (!TryParseJson(payload.Span, out JsonNode? parsed))
+        {
+            LogDelegatedMalformedJson(peerMachine.Value, operation);
+            return Result<JsonNode?, IResult?>.Failure(null);
+        }
+
+        return PeerPayloadSanitizer.ContainsForbiddenSecretKey(parsed)
+            ? Result<JsonNode?, IResult?>.Failure(Results.Json(
+                new { error = "delegated peer response failed sanitization check" },
+                statusCode: StatusCodes.Status502BadGateway))
+            : Result<JsonNode?, IResult?>.Success(parsed);
+    }
+
+    private static bool ConfirmsDryRun(JsonNode? payload) => payload is JsonObject body && IsDryRunBody(body);
 
     private List<(RemotePeerConfiguration Peer, PeerTelemetrySnapshot Snapshot)> FindOnlinePeersWithSecrets(
         IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows) =>

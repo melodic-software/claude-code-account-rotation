@@ -19,10 +19,10 @@ internal sealed partial class ApiKeyAutoRotationCoordinator
 {
     private async Task<ApiKeyAutoRotationPassResult> ExecutePassAsync(CancellationToken cancellationToken)
     {
-        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset now = ci.Clock.GetUtcNow();
         int accountsCleared = await ClearResetAccountsAsync(now, cancellationToken);
 
-        Result<Func<CiRole, bool>, string> keyedRead = await laneCatalog.KeyedForWriteAsync(cancellationToken);
+        Result<Func<CiRole, bool>, string> keyedRead = await ci.LaneCatalog.KeyedForWriteAsync(cancellationToken);
         if (keyedRead.IsFailure)
         {
             LogCatalogUnavailable(logger, keyedRead.Error);
@@ -30,7 +30,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator
             return new ApiKeyAutoRotationPassResult(false, false, accountsCleared, 0, 0, 0, 0, "Skipped: lane catalog unreadable.", keyedRead.Error);
         }
 
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
         Dictionary<string, List<CiRole>> rolesByOrg = KeyedRolesByOrganization(roster, keyedRead.Value);
         if (rolesByOrg.Count == 0)
         {
@@ -142,7 +142,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator
             return;
         }
 
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
         List<RosterEntry> holders = [.. check.Roles.Select(role => KeyHolder(roster, role)).OfType<RosterEntry>()];
         List<CiRole> exhaustedRoles = [.. check.Roles.Where(role => KeyHolder(roster, role) is RosterEntry holder && ApiCreditPool.IsExhausted(holder, pass.Now))];
         if (exhaustedRoles.Count == 0)
@@ -215,7 +215,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator
 
     private async Task ReenableAsync(RotationPass pass, OrganizationCheck check, CancellationToken cancellationToken)
     {
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
         if (await SelectTopSpareAsync(roster, pass.IsKeyed, pass.Now, cancellationToken) is not (RosterEntry account, string apiKey))
         {
             return;
@@ -249,7 +249,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator
     {
         if (transfer.Roles.Count == 0)
         {
-            pass.RateLimited = await KeyCreditReset.MarkAsync([check.Organization], reader, variableWriter, clock, logger);
+            pass.RateLimited = await KeyCreditReset.MarkAsync([check.Organization], ci.Reader, variableWriter, ci.Clock, logger);
             return !pass.RateLimited;
         }
 

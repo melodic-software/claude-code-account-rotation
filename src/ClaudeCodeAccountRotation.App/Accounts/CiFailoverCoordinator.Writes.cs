@@ -19,8 +19,8 @@ internal sealed partial class CiFailoverCoordinator
         List<BurnCandidate> candidates = [];
         foreach (RosterEntry entry in search.Roster.Entries)
         {
-            IReadOnlyList<UsageLimit> limits = quota.MergedFor(entry.Email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
-            candidates.Add(BurnCandidate.From(entry, limits, search.Now, candidates.Count) with
+            IReadOnlyList<UsageLimit> limits = ci.Quota.MergedFor(entry.Email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
+            candidates.Add(BurnCandidate.From(entry, limits, search.Now, rosterOrder: candidates.Count) with
             {
                 HasStoredCiToken = await HasUsableTokenAsync(entry, search, cancellationToken),
                 HasStoredApiKey = await HasUsableKeyAsync(entry, search, cancellationToken),
@@ -33,7 +33,10 @@ internal sealed partial class CiFailoverCoordinator
             search.Excluded,
             search.Now,
             new BurnPolicy(BurnNowWindowHours: Policy.BurnNowWindowHours),
-            new CiAccountRequirements(search.ConflictPolicy, StoredCiToken: search.RequireToken, StoredApiKey: search.RequireKey, UnspentApiCredit: search.RequireKey));
+            search.ConflictPolicy,
+            requireStoredCiToken: search.RequireToken,
+            requireStoredApiKey: search.RequireKey,
+            excludeApiCreditExhausted: search.RequireKey);
     }
 
     private async Task<bool> HasUsableTokenAsync(RosterEntry entry, CiAccountSearch search, CancellationToken cancellationToken)
@@ -52,14 +55,14 @@ internal sealed partial class CiFailoverCoordinator
             return recorded;
         }
 
-        ExtraUsageState? extraUsage = quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
+        ExtraUsageState? extraUsage = ci.Quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
         return await IsStoredAsync(SecretKind.ConsoleApiKey, entry.Email, cancellationToken)
             && ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, search.Now, search.ActiveHolders, search.ConflictPolicy).Eligible;
     }
 
     private async Task<bool> IsStoredAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
     {
-        Result<string?, string> read = await secretStore.ReadAsync(kind, email, cancellationToken);
+        Result<string?, string> read = await ci.Store.ReadAsync(kind, email, cancellationToken);
         return read.IsSuccess && !string.IsNullOrWhiteSpace(read.Value);
     }
 
@@ -106,7 +109,7 @@ internal sealed partial class CiFailoverCoordinator
 
     private bool IsPastLimit(RosterEntry entry, CiAutomationOptions policy, DateTimeOffset now)
     {
-        double worstPercent = quota.MergedFor(entry.Email)?
+        double worstPercent = ci.Quota.MergedFor(entry.Email)?
             .Rows
             .Where(row => row.Limit.Kind is LimitKind.Session or LimitKind.WeeklyAll && !row.Limit.HasResetBy(now))
             .Select(static row => row.Limit.Percent)
@@ -132,7 +135,7 @@ internal sealed partial class CiFailoverCoordinator
         string? firstError = null;
         foreach (string org in orgs)
         {
-            Result<string?, GhApiFailure> read = await reader.GetVariableAsync(
+            Result<string?, GhApiFailure> read = await ci.Reader.GetVariableAsync(
                 GitHubScopeTarget.Organization(org),
                 costGate.Name,
                 cancellationToken);
@@ -163,7 +166,7 @@ internal sealed partial class CiFailoverCoordinator
     private async Task<Result<Unit, string>> ConfirmCostGateRunningAsync(string organization)
     {
         ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
-        Result<string?, GhApiFailure> read = await reader.GetVariableAsync(
+        Result<string?, GhApiFailure> read = await ci.Reader.GetVariableAsync(
             GitHubScopeTarget.Organization(organization),
             costGate.Name,
             CancellationToken.None);
@@ -240,7 +243,7 @@ internal sealed partial class CiFailoverCoordinator
                 continue;
             }
 
-            Result<SecretTarget, GhApiFailure> access = await reader.ReadAccessAsync(
+            Result<SecretTarget, GhApiFailure> access = await ci.Reader.ReadAccessAsync(
                 secret,
                 cancellationToken,
                 allowCreateOrgSecret: !context.IsAutoFailover);
@@ -272,9 +275,9 @@ internal sealed partial class CiFailoverCoordinator
                 : null;
             SecretWriteBatch<(CiRole Role, bool IsKey)> batch = await SecretWrites.SendAsync(
                 [.. group],
-                secretWriter,
-                clock,
-                onSet: (item, _) => telemetry.RecordCiRotation(context.Trigger, item.Role.Prefix),
+                ci.Writer,
+                ci.Clock,
+                onSet: (item, _) => signals.Telemetry.RecordCiRotation(context.Trigger, item.Role.Prefix),
                 onFailed: (item, _) => LogSmartRotateWriteFailed(item.Role.Prefix, account.Value),
                 maySend: maySend);
             sent.AddRange(batch.Sent);
@@ -291,9 +294,9 @@ internal sealed partial class CiFailoverCoordinator
 
     private async Task RecordSentHalvesAsync(RotationContext context, RosterEntry account, SecretWriteBatch<(CiRole Role, bool IsKey)> batch)
     {
-        var today = DateOnly.FromDateTime(clock.GetLocalNow().DateTime);
+        var today = DateOnly.FromDateTime(ci.Clock.GetLocalNow().DateTime);
         DateOnly tokenDay = account.CiTokenStoredOn ?? today;
-        await rosterFile.UpdateAsync(
+        await ci.RosterFile.UpdateAsync(
             current =>
             {
                 if (current.Find(account.Email) is not RosterEntry existing)
@@ -312,7 +315,7 @@ internal sealed partial class CiFailoverCoordinator
             CancellationToken.None,
             via: context.IsAutoFailover ? LaneVia.AutoRotate : LaneVia.Assign);
 
-        marks.Start(batch.Sent.Where(static sent => sent.Item.IsKey).Select(static sent => sent.Item.Role.KeySecret).OfType<CiTokenSecret>().ToList(), batch.RateLimited);
+        ci.Marks.Start(batch.Sent.Where(static sent => sent.Item.IsKey).Select(static sent => sent.Item.Role.KeySecret).OfType<CiTokenSecret>().ToList(), batch.RateLimited);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Smart rotate failed to write secret for role {Role} ({Account})")]

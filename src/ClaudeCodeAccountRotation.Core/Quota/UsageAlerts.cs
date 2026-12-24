@@ -75,7 +75,7 @@ public static class UsageAlerts
             new HashSet<AccountEmail> { except },
             now,
             policy,
-            new CiAccountRequirements(conflictPolicy));
+            conflictPolicy);
     }
 
     private static IEnumerable<UsageLimit> Open(IReadOnlyList<UsageLimit> limits, DateTimeOffset now) =>

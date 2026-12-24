@@ -56,23 +56,15 @@ internal sealed record SmartRotateResult(
     IReadOnlyList<string>? ActiveHolders = null,
     IReadOnlyList<string>? RequeueErrors = null);
 
+internal sealed record CiFailoverSignals(AppEventBus EventBus, AppTelemetry Telemetry, DiagnosticsRingBuffer Diagnostics);
+
 internal sealed partial class CiFailoverCoordinator(
     ClaudeCodeAccountRotationConfiguration configuration,
     FleetRuntimeConfig runtimeConfig,
-    RosterFile rosterFile,
-    QuotaState quota,
-    LaneCatalogStore laneCatalog,
-    ISecretStore secretStore,
-    IGhApiReader reader,
-    ICiSecretWriter secretWriter,
-    AssignJobs assignJobs,
-    KeyCreditMarks marks,
+    CiSecretServices ci,
     FleetHolderReader holderReader,
     GhActionsRequeueService requeueService,
-    AppEventBus eventBus,
-    AppTelemetry telemetry,
-    DiagnosticsRingBuffer diagnostics,
-    TimeProvider clock,
+    CiFailoverSignals signals,
     ILogger<CiFailoverCoordinator> logger) : IDisposable
 {
     private const string AutoFailoverTrigger = "auto_failover";
@@ -92,8 +84,8 @@ internal sealed partial class CiFailoverCoordinator(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        DateTimeOffset now = clock.GetUtcNow();
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        DateTimeOffset now = ci.Clock.GetUtcNow();
+        Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
         RosterEntry? entry = roster.Find(account);
         if (entry is null || !entry.CiRoles.Any())
         {
@@ -173,7 +165,7 @@ internal sealed partial class CiFailoverCoordinator(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        using System.Diagnostics.Activity? activity = telemetry.StartActivity("ci.smart_rotate");
+        using System.Diagnostics.Activity? activity = signals.Telemetry.StartActivity("ci.smart_rotate");
         activity?.SetTag("ci.trigger", trigger);
         activity?.SetTag("ci.dry_run", request.DryRun);
 
@@ -191,7 +183,7 @@ internal sealed partial class CiFailoverCoordinator(
     public void Dispose() => _rotationGate.Dispose();
 
     private bool IsRotatableKey(CiRoleAssignment assignment) =>
-        assignment.HasKey && assignment.Role.KeySecret is not null && laneCatalog.IsKeyedNow(assignment.Role);
+        assignment.HasKey && assignment.Role.KeySecret is not null && ci.LaneCatalog.IsKeyedNow(assignment.Role);
 
     private async Task PublishLimitEventAsync(
         string eventType,
@@ -209,7 +201,7 @@ internal sealed partial class CiFailoverCoordinator(
                 ConflictPolicy = policy.AvoidLocalLiveHolders ? ConflictPolicy.AvoidLiveHolders : ConflictPolicy.AllowOverlap,
             },
             cancellationToken);
-        _ = eventBus.Publish(eventType, new JsonObject
+        _ = signals.EventBus.Publish(eventType, new JsonObject
         {
             ["account"] = entry.Email.Value,
             ["percent"] = limit.Percent,
@@ -224,13 +216,13 @@ internal sealed partial class CiFailoverCoordinator(
 
     private async Task<SmartRotateResult> RotateUnderGateAsync(SmartRotateRequest request, string trigger, CancellationToken cancellationToken)
     {
-        DateTimeOffset now = clock.GetUtcNow();
+        DateTimeOffset now = ci.Clock.GetUtcNow();
         CiAutomationOptions policy = Policy;
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
+        Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
         IReadOnlyList<FleetHolder> activeHolders = await holderReader.ReadActiveHoldersAsync(cancellationToken);
         bool avoidLive = !request.AllowLiveOverlap && (request.AvoidLiveHolders ?? policy.AvoidLocalLiveHolders);
 
-        Result<WriteKeying, string> keying = await laneCatalog.KeyingForWriteAsync(cancellationToken);
+        Result<WriteKeying, string> keying = await ci.LaneCatalog.KeyingForWriteAsync(cancellationToken);
         if (keying.IsFailure)
         {
             return Refuse(request, "CatalogUnreadable", keying.Error);
@@ -247,9 +239,9 @@ internal sealed partial class CiFailoverCoordinator(
             },
             keying.Value);
 
-        LaneCatalog? catalog = laneCatalog.Snapshot.Catalog;
+        LaneCatalog? catalog = ci.LaneCatalog.Snapshot.Catalog;
         ILookup<bool, ResolvedRoleTarget> byListing = ResolveTargetRoles(roster, request, policy, now)
-            .ToLookup(target => catalog is null || laneCatalog.IsListed(target.Role, catalog));
+            .ToLookup(target => catalog is null || ci.LaneCatalog.IsListed(target.Role, catalog));
         List<string> unlisted = [.. byListing[false].Select(static target => target.Role.Prefix)];
         List<ResolvedRoleTarget> targets = [.. byListing[true].Where(target => context.MayWriteToken(target) || context.MayWriteKey(target))];
         if (targets.Count == 0)
@@ -286,7 +278,7 @@ internal sealed partial class CiFailoverCoordinator(
         AccountEmail? target = null,
         IReadOnlyList<string>? skippedRoles = null)
     {
-        diagnostics.RecordRefusal(nameof(CiFailoverCoordinator), code, message);
+        signals.Diagnostics.RecordRefusal(nameof(CiFailoverCoordinator), code, message);
         return Unrotated(request, message, target, skippedRoles) with { Refusal = code };
     }
 
@@ -317,7 +309,7 @@ internal sealed partial class CiFailoverCoordinator(
         if (unlisted.Count > 0)
         {
             string message = "Skipped unlisted CI role(s) not in the lane catalog or extraTokenSecrets: " + string.Join(", ", unlisted) + ".";
-            diagnostics.RecordRefusal(nameof(CiFailoverCoordinator), "UnlistedCiRole", message);
+            signals.Diagnostics.RecordRefusal(nameof(CiFailoverCoordinator), "UnlistedCiRole", message);
             return Unrotated(context.Request, message, skippedRoles: unlisted);
         }
 
@@ -407,7 +399,7 @@ internal sealed partial class CiFailoverCoordinator(
         string? token = null;
         if (plan.WritesToken)
         {
-            Result<string?, string> read = await secretStore.ReadRecordedAsync(account, SecretKind.CiToken, cancellationToken);
+            Result<string?, string> read = await ci.Store.ReadRecordedAsync(account, SecretKind.CiToken, cancellationToken);
             if (read.IsFailure || string.IsNullOrWhiteSpace(read.Value))
             {
                 string message = read.IsFailure ? read.Error : $"No CI token is stored for {account.Email.Value}.";
@@ -471,14 +463,14 @@ internal sealed partial class CiFailoverCoordinator(
         CancellationToken cancellationToken)
     {
         AccountEmail email = account.Email;
-        Result<string?, string> read = await secretStore.ReadRecordedAsync(account, SecretKind.ConsoleApiKey, cancellationToken);
+        Result<string?, string> read = await ci.Store.ReadRecordedAsync(account, SecretKind.ConsoleApiKey, cancellationToken);
         if (read.IsFailure || string.IsNullOrWhiteSpace(read.Value))
         {
             string message = read.IsFailure ? read.Error : $"No Console API key is stored for {email.Value}.";
             return Result<string, SmartRotateResult>.Failure(Refuse(context.Request, "NoConsoleKey", message, email));
         }
 
-        ExtraUsageState? extraUsage = quota.MergedFor(email)?.Merged.ExtraUsage;
+        ExtraUsageState? extraUsage = ci.Quota.MergedFor(email)?.Merged.ExtraUsage;
         CostSettingsAnswer recordedAnswer = account.CostSettingsConfirmedOn is not null
             ? new CostSettingsAnswer(CostSetting.Off, CostSetting.Off)
             : CostSettingsAnswer.None;
@@ -511,7 +503,7 @@ internal sealed partial class CiFailoverCoordinator(
     {
         AccountEmail account = destination.Account.Email;
         List<CiRole> targetRoles = [.. plan.Targets.Select(static target => target.Role)];
-        Result<RotationWriteOutcome, AssignRefusal> held = await assignJobs.HoldingAllAsync(
+        Result<RotationWriteOutcome, AssignRefusal> held = await ci.AssignJobs.HoldingAllAsync(
             targetRoles,
             () => ExecuteWritesAsync(context, plan, destination, cancellationToken));
         if (held.IsFailure)
@@ -538,7 +530,7 @@ internal sealed partial class CiFailoverCoordinator(
         {
             message = $"Rotated {outcome.RotatedRoles.Count} role(s) to {account.Value}"
                 + (requeuedRuns > 0 ? $" and requeued {requeuedRuns} failed run(s)." : ".");
-            _ = eventBus.Publish(AppEventTypes.CiRotated, new JsonObject
+            _ = signals.EventBus.Publish(AppEventTypes.CiRotated, new JsonObject
             {
                 ["trigger"] = context.Trigger,
                 ["targetAccount"] = account.Value,

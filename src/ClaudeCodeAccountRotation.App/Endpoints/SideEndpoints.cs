@@ -33,89 +33,7 @@ internal static class SideEndpoints
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
-        mutations.MapPost("/sides/{side}/accounts/{email}/switch", static async (
-            string side,
-            string email,
-            // Nullable: a minimal-API `bool` is required, and the ordinary switch sends no query.
-            // https://learn.microsoft.com/en-us/aspnet/core/fundamentals/minimal-apis/parameter-binding#optional-parameters
-            bool? quarantineForeignFamily,
-            WslSwitch coordinator,
-            QuotaRefreshWorker worker,
-            QuotaRefresh refresh,
-            DashboardState state,
-            ProfileFolderStore profiles,
-            ClaudeStateFile stateFile,
-            ICredentialPairStore pairs,
-            SharedStoreSlots slots,
-            LiveOwnerRecord liveOwner,
-            RosterFile rosterFile,
-            ParkedFamilyHandoffService handoffService,
-            PeerSyncTrigger syncTrigger,
-            AppEventBus eventBus,
-            CancellationToken cancellationToken) =>
-        {
-            Result<AccountEmail, string> target = AccountEmail.Parse(email);
-            if (target.IsFailure)
-            {
-                return Results.BadRequest(new { error = target.Error });
-            }
-
-            await worker.YieldAsync(cancellationToken);
-
-            Result<Unit, SwitchRefusal> retried = await refresh.RetryPausedLoginAsync(target.Value, cancellationToken);
-            if (retried.IsFailure)
-            {
-                return View(Result<WslSwitchOutcome, SwitchRefusal>.Failure(retried.Error));
-            }
-
-            SideName named = new(side);
-            StatuslineSnapshot? before = (await coordinator.ReadSideAsync(named, cancellationToken)).Usage;
-            Result<WslSwitchOutcome, SwitchRefusal> outcome =
-                await coordinator.SwitchToAsync(named, target.Value, quarantineForeignFamily == true, cancellationToken);
-            if (outcome.IsFailure
-                && outcome.Error is SwitchRefusal.TargetHasNoCredentials or SwitchRefusal.NoFreeSessionFamily or SwitchRefusal.HeldByOtherSide
-                && (await rosterFile.ReadAsync(cancellationToken)).Find(target.Value) is not null)
-            {
-                Result<ParkedFamilyPullResult, string> pulled = await handoffService.TryPullFromFleetAsync(target.Value, cancellationToken);
-                if (pulled.IsSuccess)
-                {
-                    outcome = await coordinator.SwitchToAsync(named, target.Value, quarantineForeignFamily == true, cancellationToken);
-                }
-            }
-
-            bool handOffInFlight = !outcome.IsSuccess && await coordinator.HandOffInFlightAsync(cancellationToken);
-            if (outcome.IsSuccess || handOffInFlight)
-            {
-                PreSwitchWindows? windows = before is null ? null : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
-                string? inTransitBanner = handOffInFlight
-                    ? target.Value.Value + " is in transit to " + named.Value + "; waiting for " + named.Value + " to reconcile"
-                    : null;
-                state.Publish(current => current.WithSidePreSwitchWindows(named, windows) with
-                {
-                    HandOffBanner = handOffInFlight ? (current.HandOffBanner ?? inTransitBanner) : null,
-                });
-                if (outcome.IsSuccess)
-                {
-                    syncTrigger.NotifyLocalMutation();
-                    _ = eventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
-                    {
-                        ["scope"] = "side",
-                        ["side"] = named.Value,
-                        ["account"] = outcome.Value.Now?.Value ?? target.Value.Value,
-                        ["previousAccount"] = outcome.Value.ParkedAs?.Value,
-                    });
-                }
-            }
-
-            if (outcome.IsFailure && outcome.Error == SwitchRefusal.NoFreeSessionFamily)
-            {
-                IReadOnlyList<string> holders = await SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
-                    target.Value, profiles, stateFile, pairs, slots, liveOwner, cancellationToken);
-                return Refused(outcome.Error, holders);
-            }
-
-            return View(outcome);
-        });
+        mutations.MapPost("/sides/{side}/accounts/{email}/switch", HandleSideSwitchAsync);
 
         mutations.MapPost("/sides/{side}/release", static async (
             string side,
@@ -191,6 +109,113 @@ internal static class SideEndpoints
             reconciler.Trigger();
             WslSideState state = await coordinator.ReadSideAsync(new SideName(side), cancellationToken);
             return Results.Ok(new SideStateView(state.Side.Value, state.Online, state.LiveAccount?.Value, state.Detail, state.VersionDrift));
+        });
+    }
+
+    internal sealed record SideSwitchServices(
+        WslSwitch Coordinator,
+        QuotaRefreshWorker Worker,
+        QuotaRefresh Refresh,
+        DashboardState State,
+        ProfileFolderStore Profiles,
+        ClaudeStateFile StateFile,
+        ICredentialPairStore Pairs,
+        SharedStoreSlots Slots,
+        LiveOwnerRecord LiveOwner,
+        RosterFile RosterFile,
+        ParkedFamilyHandoffService HandoffService,
+        PeerSyncTrigger SyncTrigger,
+        AppEventBus EventBus);
+
+    private static async Task<IResult> HandleSideSwitchAsync(
+        string side,
+        string email,
+        // Nullable: a minimal-API `bool` is required, and the ordinary switch sends no query.
+        // https://learn.microsoft.com/en-us/aspnet/core/fundamentals/minimal-apis/parameter-binding#optional-parameters
+        bool? quarantineForeignFamily,
+        [AsParameters] SideSwitchServices services,
+        CancellationToken cancellationToken)
+    {
+        Result<AccountEmail, string> target = AccountEmail.Parse(email);
+        if (target.IsFailure)
+        {
+            return Results.BadRequest(new { error = target.Error });
+        }
+
+        await services.Worker.YieldAsync(cancellationToken);
+
+        Result<Unit, SwitchRefusal> retried = await services.Refresh.RetryPausedLoginAsync(target.Value, cancellationToken);
+        if (retried.IsFailure)
+        {
+            return View(Result<WslSwitchOutcome, SwitchRefusal>.Failure(retried.Error));
+        }
+
+        SideName named = new(side);
+        StatuslineSnapshot? before = (await services.Coordinator.ReadSideAsync(named, cancellationToken)).Usage;
+        Result<WslSwitchOutcome, SwitchRefusal> outcome = await SwitchWithFleetPullAsync(
+            services, named, target.Value, quarantineForeignFamily == true, cancellationToken);
+
+        if (outcome.IsSuccess)
+        {
+            PublishSideWindows(services.State, named, before, inTransitBanner: null);
+            services.SyncTrigger.NotifyLocalMutation();
+            _ = services.EventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
+            {
+                ["scope"] = "side",
+                ["side"] = named.Value,
+                ["account"] = outcome.Value.Now?.Value ?? target.Value.Value,
+                ["previousAccount"] = outcome.Value.ParkedAs?.Value,
+            });
+            return View(outcome);
+        }
+
+        if (await services.Coordinator.HandOffInFlightAsync(cancellationToken))
+        {
+            PublishSideWindows(
+                services.State,
+                named,
+                before,
+                target.Value.Value + " is in transit to " + named.Value + "; waiting for " + named.Value + " to reconcile");
+        }
+
+        if (outcome.Error == SwitchRefusal.NoFreeSessionFamily)
+        {
+            IReadOnlyList<string> holders = await SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
+                target.Value, services.Profiles, services.StateFile, services.Pairs, services.Slots, services.LiveOwner, cancellationToken);
+            return Refused(outcome.Error, holders);
+        }
+
+        return View(outcome);
+    }
+
+    private static async Task<Result<WslSwitchOutcome, SwitchRefusal>> SwitchWithFleetPullAsync(
+        SideSwitchServices services,
+        SideName side,
+        AccountEmail target,
+        bool quarantineForeignFamily,
+        CancellationToken cancellationToken)
+    {
+        Result<WslSwitchOutcome, SwitchRefusal> outcome =
+            await services.Coordinator.SwitchToAsync(side, target, quarantineForeignFamily, cancellationToken);
+        if (outcome.IsSuccess
+            || outcome.Error is not (SwitchRefusal.TargetHasNoCredentials or SwitchRefusal.NoFreeSessionFamily or SwitchRefusal.HeldByOtherSide)
+            || (await services.RosterFile.ReadAsync(cancellationToken)).Find(target) is null)
+        {
+            return outcome;
+        }
+
+        Result<ParkedFamilyPullResult, string> pulled = await services.HandoffService.TryPullFromFleetAsync(target, cancellationToken);
+        return pulled.IsSuccess
+            ? await services.Coordinator.SwitchToAsync(side, target, quarantineForeignFamily, cancellationToken)
+            : outcome;
+    }
+
+    private static void PublishSideWindows(DashboardState state, SideName side, StatuslineSnapshot? before, string? inTransitBanner)
+    {
+        PreSwitchWindows? windows = before is null ? null : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
+        state.Publish(current => current.WithSidePreSwitchWindows(side, windows) with
+        {
+            HandOffBanner = inTransitBanner is null ? null : current.HandOffBanner ?? inTransitBanner,
         });
     }
 

@@ -52,15 +52,7 @@ internal static partial class AutomationEndpoints
                     break;
                 }
 
-                while (subscription.Reader.TryRead(out AppEvent? evt))
-                {
-                    if (evt.Sequence <= lastReplayedSequence)
-                    {
-                        continue;
-                    }
-
-                    await WriteSseEventAsync(http.Response, evt, effectiveToken);
-                }
+                await WriteUnseenEventsAsync(http.Response, subscription, lastReplayedSequence, effectiveToken);
             }
             catch (OperationCanceledException) when (!effectiveToken.IsCancellationRequested)
             {
@@ -76,6 +68,21 @@ internal static partial class AutomationEndpoints
             catch (OperationCanceledException)
             {
                 break;
+            }
+        }
+    }
+
+    private static async Task WriteUnseenEventsAsync(
+        HttpResponse response,
+        AppEventBus.EventSubscription subscription,
+        long lastReplayedSequence,
+        CancellationToken cancellationToken)
+    {
+        while (subscription.Reader.TryRead(out AppEvent? evt))
+        {
+            if (evt.Sequence > lastReplayedSequence)
+            {
+                await WriteSseEventAsync(response, evt, cancellationToken);
             }
         }
     }
@@ -162,19 +169,22 @@ internal static partial class AutomationEndpoints
         });
     }
 
+    internal sealed record MachineRefreshServices(
+        FleetRuntimeConfig RuntimeConfig,
+        RemotePeerRegistry RemotePeers,
+        IPeerTransport PeerTransport,
+        TimeProvider Clock);
+
     private static async Task<IResult> HandleMachineRefreshAsync(
         string machine,
         bool? wait,
         string? email,
         HttpContext http,
-        FleetRuntimeConfig runtimeConfig,
-        RemotePeerRegistry remotePeers,
-        IPeerTransport peerTransport,
-        TimeProvider clock,
+        [AsParameters] MachineRefreshServices services,
         CancellationToken cancellationToken)
     {
         string normalized = machine.Trim();
-        string localId = runtimeConfig.Machine.Id.Value;
+        string localId = services.RuntimeConfig.Machine.Id.Value;
 
         if (string.Equals(normalized, "local", StringComparison.OrdinalIgnoreCase)
             || string.Equals(normalized, localId, StringComparison.OrdinalIgnoreCase))
@@ -190,7 +200,7 @@ internal static partial class AutomationEndpoints
             return await RefreshEndpoints.RefreshAllAsync(http.RequestServices, wait == true, cancellationToken);
         }
 
-        RemotePeerConfiguration? peer = remotePeers.All.FirstOrDefault(p =>
+        RemotePeerConfiguration? peer = services.RemotePeers.All.FirstOrDefault(p =>
             string.Equals(p.Machine.Value, normalized, StringComparison.OrdinalIgnoreCase));
         if (peer is null)
         {
@@ -204,8 +214,8 @@ internal static partial class AutomationEndpoints
         }
 
         byte[] bytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
-        Result<PeerTransportResponse, string> response = await peerTransport.SendAsync(
-            new PeerTransportRequest(new TargetId(peer.Machine, PeerV2ImportHandler.LocalSideName), "POST /api/peer/refresh", bytes, clock.GetUtcNow()),
+        Result<PeerTransportResponse, string> response = await services.PeerTransport.SendAsync(
+            new PeerTransportRequest(new TargetId(peer.Machine, PeerV2ImportHandler.LocalSideName), "POST /api/peer/refresh", bytes, services.Clock.GetUtcNow()),
             cancellationToken);
         if (response.IsFailure)
         {

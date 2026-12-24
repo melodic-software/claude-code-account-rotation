@@ -336,20 +336,22 @@ public sealed class FleetCiDelegationServiceTests
             wantToken: true,
             wantKey: false,
             new JsonObject { ["halves"] = "token" },
-            factory.Services.GetRequiredService<RosterFile>(),
-            store ?? new InMemorySecretStore(),
-            factory.Secrets,
-            gh ?? new UnavailableGhApiReader("gh missing"),
+            new LocalCiAccess(
+                factory.Services.GetRequiredService<RosterFile>(),
+                store ?? new InMemorySecretStore(),
+                factory.Secrets,
+                gh ?? new UnavailableGhApiReader("gh missing")),
             Token);
 
     private static Task<IResult?> BatchAssignTokenAsync(AppFactory factory) =>
         factory.Services.GetRequiredService<FleetCiDelegationService>().TryDelegateBatchAssignAsync(
             [(_alpha, WantToken: true, WantKey: false)],
             new JsonObject { ["rows"] = new JsonArray() },
-            factory.Services.GetRequiredService<RosterFile>(),
-            new InMemorySecretStore(),
-            factory.Secrets,
-            new UnavailableGhApiReader("gh missing"),
+            new LocalCiAccess(
+                factory.Services.GetRequiredService<RosterFile>(),
+                new InMemorySecretStore(),
+                factory.Secrets,
+                new UnavailableGhApiReader("gh missing")),
             Token);
 
     private static async Task SeedPeerAsync(
