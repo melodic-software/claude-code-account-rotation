@@ -1,6 +1,7 @@
 using System.Text;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
@@ -107,7 +108,8 @@ internal sealed partial class DashboardAssembler(
             entry.ApiCreditResetDay,
             entry.ApiCreditExhaustedAt,
             resetsAt is not null,
-            resetsAt);
+            resetsAt,
+            entry.AcknowledgeSharedBrowserProfile);
     }
 
     public async Task<DashboardView> AssembleAsync(CancellationToken cancellationToken)
@@ -288,12 +290,16 @@ internal sealed partial class DashboardAssembler(
                 autoState.LastError);
         }
 
-        UsageAlertSnapshot? alerts = quota.Alerts;
-
         IReadOnlyList<UsageLimit> Limits(AccountEmail email) =>
             quota.MergedFor(email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
 
         List<FleetHolder> activeFleetHolders = CollectActiveFleetHolders(cards, fleet);
+        CiAutomationOptions ciPolicy = fleetRuntimeConfig?.CiAutomation ?? new CiAutomationOptions();
+        BurnPolicy burnPolicy = new(BurnNowWindowHours: ciPolicy.BurnNowWindowHours);
+        ConflictPolicy conflictPolicy = ciPolicy.AvoidLocalLiveHolders
+            ? ConflictPolicy.AvoidLiveHolders
+            : ConflictPolicy.AllowOverlap;
+        IReadOnlyList<UsageAlert> liveAlerts = UsageAlerts.Evaluate(roster, Limits, capturedAt);
 
         return new DashboardView(
             new LiveAccountView(liveEmail?.Value, livePair is not null, livePair?.Fingerprint.Sha256Hex[..12]),
@@ -303,14 +309,14 @@ internal sealed partial class DashboardAssembler(
             warnings,
             capturedAt,
             Pass(capturedAt, cards),
-            [.. (alerts?.Alerts ?? []).Select(alert => new AlertView(
+            [.. liveAlerts.Select(alert => new AlertView(
                 alert.Account.Value,
                 Wire(alert.Level),
                 alert.Percent,
                 alert.Threshold,
                 alert.Window,
-                UsageAlerts.BestSpare(roster, alert.Account, Limits, capturedAt, activeFleetHolders)?.Value))],
-            alerts?.ComputedAt,
+                UsageAlerts.BestSpare(roster, alert.Account, Limits, capturedAt, activeFleetHolders, conflictPolicy, burnPolicy, requireStoredCiToken: true)?.Value))],
+            capturedAt,
             UsageAlerts.For(LimitKind.WeeklyAll).Ascending,
             TokenOnlyPrefixes(laneCatalog.Snapshot.Catalog),
             LaneCatalogView.Of(laneCatalog),
@@ -321,7 +327,16 @@ internal sealed partial class DashboardAssembler(
             fleet.SyncPaused,
             fleet.RemotePeers,
             LocalSide: PeerV2ImportHandler.LocalSideName.Value,
-            CiLaneAttribution: ciLaneAttribution?.GetSummary(TimeSpan.FromDays(7), capturedAt));
+            CiLaneAttribution: ciLaneAttribution?.GetSummary(TimeSpan.FromDays(7), capturedAt),
+            Sides: [.. sides.Select(side => new SideEndpoints.SideLineView(
+                side.Side.Value,
+                side.Online,
+                side.LiveAccount?.Value,
+                side.Detail,
+                side.CanStart,
+                side.VersionDrift,
+                fleet.LocalMachineLabel,
+                side.Version))]);
     }
 
     private static IReadOnlyList<string> TokenOnlyPrefixes(LaneCatalog? catalog) => catalog is null
@@ -455,7 +470,10 @@ internal sealed partial class DashboardAssembler(
             ? holder.Side.Value
             : null;
         IReadOnlyList<AccountEmail> sharedProfileWith = roster.SharedBrowserProfileWith(email);
-        string? browserProfileWarning = sharedProfileWith.Count > 0
+        IReadOnlyList<string>? browserProfileSharedWith = sharedProfileWith.Count > 0
+            ? [.. sharedProfileWith.Select(static other => other.Value)]
+            : null;
+        string? browserProfileWarning = sharedProfileWith.Count > 0 && entry is not { AcknowledgeSharedBrowserProfile: true }
             ? "Shares browser profile with " + string.Join(", ", sharedProfileWith.Select(static other => other.Value)) + "; change one in Edit roster settings and notes."
             : null;
         string? cliLoggedOutText;
@@ -499,7 +517,8 @@ internal sealed partial class DashboardAssembler(
                 ParkedSessionCount: sessionInfo.ParkedSessionCount,
                 ActiveHolders: sessionInfo.ActiveHolders,
                 IsMultiActive: sessionInfo.IsMultiActive,
-                SessionFamilies: sessionInfo.SessionFamilies),
+                SessionFamilies: sessionInfo.SessionFamilies,
+                BrowserProfileSharedWith: browserProfileSharedWith),
             new AccountStanding(email, isLive, entry?.Paused ?? false, hasCredentials, merged?.Merged, loginExpiresAt, HeldElsewhere: heldAway && !hasUsableParkedFamily),
             hasUsableParkedFamily);
     }

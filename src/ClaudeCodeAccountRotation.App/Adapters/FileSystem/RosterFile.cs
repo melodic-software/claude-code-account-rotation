@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -19,18 +20,22 @@ internal sealed partial class RosterFile : IDisposable
     private const string CiTokenDateFormat = "yyyy-MM-dd";
 
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly Lock _observersLock = new();
+    private readonly List<Action<Roster, Roster, bool>> _changeObservers = [];
     private readonly string _path;
     private readonly TimeProvider _clock;
     private readonly ILogger _logger;
     private readonly MachineId _localMachine;
     private readonly PeerSyncTrigger? _syncTrigger;
+    private AppEventBus? _eventBus;
 
     public RosterFile(
         string appDataDirectory,
         TimeProvider? clock = null,
         ILogger<RosterFile>? logger = null,
         MachineId? localMachine = null,
-        PeerSyncTrigger? syncTrigger = null)
+        PeerSyncTrigger? syncTrigger = null,
+        AppEventBus? eventBus = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
         _path = Path.Combine(Path.GetFullPath(appDataDirectory), FileName);
@@ -38,10 +43,32 @@ internal sealed partial class RosterFile : IDisposable
         _logger = logger ?? NullLogger<RosterFile>.Instance;
         _localMachine = localMachine ?? MachineId.Local;
         _syncTrigger = syncTrigger;
+        _eventBus = eventBus;
         History = new LaneHistoryFile(appDataDirectory, _logger);
     }
 
     public LaneHistoryFile History { get; }
+
+    public void AttachEventBus(AppEventBus eventBus)
+    {
+        ArgumentNullException.ThrowIfNull(eventBus);
+        Volatile.Write(ref _eventBus, eventBus);
+    }
+
+    public void RegisterChangeObserver(Action<Roster, Roster, bool> observer)
+    {
+        ArgumentNullException.ThrowIfNull(observer);
+        lock (_observersLock)
+        {
+            _changeObservers.Add(observer);
+        }
+    }
+
+    public IDisposable SubscribeChanges(Action<Roster, Roster, bool> observer)
+    {
+        RegisterChangeObserver(observer);
+        return new ChangeObserverHandle(this, observer);
+    }
 
     public async Task<Roster> ReadAsync(CancellationToken cancellationToken)
     {
@@ -72,6 +99,11 @@ internal sealed partial class RosterFile : IDisposable
     public async Task<Roster> UpdateAsync(Func<Roster, Roster> change, CancellationToken cancellationToken, string via = LaneVia.Edit)
     {
         ArgumentNullException.ThrowIfNull(change);
+        Roster? changedBefore = null;
+        Roster? changedAfter = null;
+        bool rolesChanged = false;
+        Roster result;
+
         await _gate.WaitAsync(cancellationToken);
         try
         {
@@ -92,9 +124,10 @@ internal sealed partial class RosterFile : IDisposable
 
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             await AtomicJsonFile.WriteAsync(_path, ToJson(updated, updatedMeta), cancellationToken);
+            IReadOnlyList<LaneHistoryEntry> diff = LaneHistoryFile.Diff(before, updated, now, via);
             try
             {
-                await History.AppendAsync(LaneHistoryFile.Diff(before, updated, now, via), CancellationToken.None);
+                await History.AppendAsync(diff, CancellationToken.None);
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -102,22 +135,37 @@ internal sealed partial class RosterFile : IDisposable
             }
 
             _syncTrigger?.NotifyLocalMutation();
-            return updated;
+            changedBefore = before;
+            changedAfter = updated;
+            rolesChanged = diff.Count > 0 || RolesDiffer(before, updated);
+            result = updated;
         }
         finally
         {
             _gate.Release();
         }
+
+        if (changedBefore is not null && changedAfter is not null)
+        {
+            NotifyChanged(changedBefore, changedAfter, rolesChanged, source: "local", via);
+        }
+
+        return result;
     }
 
     public async Task<RosterMergeResult> MergeFromPeerAsync(RosterSnapshot remote, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(remote);
+        Roster? changedBefore = null;
+        Roster? changedAfter = null;
+        bool rolesChanged = false;
+        RosterMergeResult result;
+
         await _gate.WaitAsync(cancellationToken);
         try
         {
             RosterSnapshot local = await ReadSnapshotUnguardedAsync(cancellationToken);
-            RosterMergeResult result = RosterCrDT.Merge(local, remote, _clock.GetUtcNow());
+            result = RosterCrDT.Merge(local, remote, _clock.GetUtcNow());
             if (!result.Changed)
             {
                 return result;
@@ -128,12 +176,21 @@ internal sealed partial class RosterFile : IDisposable
                 _path,
                 ToJson(result.Merged.Roster, result.Merged.Metadata),
                 cancellationToken);
-            return result;
+            changedBefore = local.Roster;
+            changedAfter = result.Merged.Roster;
+            rolesChanged = RolesDiffer(local.Roster, result.Merged.Roster);
         }
         finally
         {
             _gate.Release();
         }
+
+        if (changedBefore is not null && changedAfter is not null)
+        {
+            NotifyChanged(changedBefore, changedAfter, rolesChanged, source: "peer_merge", via: null);
+        }
+
+        return result;
     }
 
     public void Dispose()
@@ -192,7 +249,7 @@ internal sealed partial class RosterFile : IDisposable
         JsonArray accounts = [];
         foreach (RosterEntry entry in roster.Entries)
         {
-            accounts.Add(new JsonObject
+            JsonObject account = new()
             {
                 ["email"] = entry.Email.Value,
                 ["alias"] = entry.Alias,
@@ -210,7 +267,13 @@ internal sealed partial class RosterFile : IDisposable
                 ["apiCreditResetDay"] = entry.ApiCreditResetDay,
                 ["apiCreditExhaustedAt"] = InstantText(entry.ApiCreditExhaustedAt),
                 ["ciRoles"] = new JsonArray([.. entry.CiRoles.Select(RoleToJson)]),
-            });
+            };
+            if (entry.AcknowledgeSharedBrowserProfile)
+            {
+                account["acknowledgeSharedBrowserProfile"] = true;
+            }
+
+            accounts.Add(account);
         }
 
         return Envelope(accounts, metadata);
@@ -513,7 +576,8 @@ internal sealed partial class RosterFile : IDisposable
             JsonText.NonBlank(entry, "browserProfileDirectory"),
             entry["paused"] is JsonValue paused && paused.TryGetValue(out bool value) && value,
             JsonText.NonBlank(entry, "notes"),
-            ciTokenGeneratedOn)
+            ciTokenGeneratedOn,
+            entry["acknowledgeSharedBrowserProfile"] is JsonValue ack && ack.TryGetValue(out bool ackValue) && ackValue)
         {
             CiRoles = entry["ciRoles"] is JsonArray roles
                 ? [.. roles.Select(RoleFromJson).OfType<CiRoleAssignment>().DistinctBy(static assignment => assignment.Role)]
@@ -607,5 +671,78 @@ internal sealed partial class RosterFile : IDisposable
 
         LogRosterStructureInvalid(FileName);
         return RosterSnapshot.Empty;
+    }
+
+    private void NotifyChanged(Roster before, Roster after, bool rolesChanged, string source, string? via)
+    {
+        if (Volatile.Read(ref _eventBus) is AppEventBus bus)
+        {
+            JsonObject payload = new()
+            {
+                ["rolesChanged"] = rolesChanged,
+                ["source"] = source,
+            };
+            if (via is not null)
+            {
+                payload["via"] = via;
+            }
+
+            _ = bus.Publish(AppEventTypes.RosterChanged, payload);
+        }
+
+        Action<Roster, Roster, bool>[] observers;
+        lock (_observersLock)
+        {
+            observers = _changeObservers.Count == 0 ? [] : [.. _changeObservers];
+        }
+
+        foreach (Action<Roster, Roster, bool> observer in observers)
+        {
+            try
+            {
+                observer(before, after, rolesChanged);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                LogChangeObserverFailed(exception.GetType().Name);
+            }
+        }
+    }
+
+    private void UnsubscribeChanges(Action<Roster, Roster, bool> observer)
+    {
+        lock (_observersLock)
+        {
+            _ = _changeObservers.Remove(observer);
+        }
+    }
+
+    private static bool RolesDiffer(Roster before, Roster after)
+    {
+        HashSet<AccountEmail> emails =
+        [
+            .. before.Entries.Where(static e => e.BacksCiRole).Select(static e => e.Email),
+            .. after.Entries.Where(static e => e.BacksCiRole).Select(static e => e.Email),
+        ];
+
+        foreach (AccountEmail email in emails)
+        {
+            ImmutableArray<CiRoleAssignment> left = before.Find(email)?.CiRoles ?? [];
+            ImmutableArray<CiRoleAssignment> right = after.Find(email)?.CiRoles ?? [];
+            if (!left.SequenceEqual(right))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Roster change observer failed ({ExceptionType})")]
+    private partial void LogChangeObserverFailed(string exceptionType);
+
+    private sealed class ChangeObserverHandle(RosterFile owner, Action<Roster, Roster, bool> observer) : IDisposable
+    {
+        public void Dispose() => owner.UnsubscribeChanges(observer);
     }
 }

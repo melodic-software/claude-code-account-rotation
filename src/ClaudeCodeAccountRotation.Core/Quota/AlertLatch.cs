@@ -18,12 +18,32 @@ public sealed class AlertLatch
 
     public IReadOnlyList<LatchedAlert> Snapshot() => [.. _latched.Values];
 
-    public IReadOnlyList<UsageAlert> Admit(IReadOnlyList<UsageAlert> alerts, DateTimeOffset now)
+    public IReadOnlyList<UsageAlert> Admit(
+        IReadOnlyList<UsageAlert> alerts,
+        DateTimeOffset now,
+        IReadOnlySet<AccountEmail>? activeCiAccounts = null) =>
+        Admit(alerts, now, activeCiAccounts, out _);
+
+    public IReadOnlyList<UsageAlert> Admit(
+        IReadOnlyList<UsageAlert> alerts,
+        DateTimeOffset now,
+        IReadOnlySet<AccountEmail>? activeCiAccounts,
+        out bool changed)
     {
         ArgumentNullException.ThrowIfNull(alerts);
-        foreach ((AccountEmail Account, string Window) key in _latched.Where(pair => pair.Value.ResetsAt is DateTimeOffset resets && resets < now).Select(static pair => pair.Key).ToList())
+        changed = false;
+
+        List<(AccountEmail Account, string Window)> staleKeys =
+        [
+            .. _latched
+                .Where(pair => (pair.Value.ResetsAt is DateTimeOffset resets && resets < now)
+                    || (activeCiAccounts is not null && !activeCiAccounts.Contains(pair.Key.Account)))
+                .Select(static pair => pair.Key),
+        ];
+        foreach ((AccountEmail Account, string Window) key in staleKeys)
         {
             _latched.Remove(key);
+            changed = true;
         }
 
         List<UsageAlert> fresh = [];
@@ -36,6 +56,7 @@ public sealed class AlertLatch
 
             _latched[(alert.Account, alert.Window)] = new LatchedAlert(alert.Account, alert.Window, alert.Level, alert.ResetsAt);
             fresh.Add(alert);
+            changed = true;
         }
 
         return fresh;

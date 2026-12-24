@@ -13,7 +13,9 @@ using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -66,19 +68,21 @@ internal static partial class AppComposition
         ArgumentNullException.ThrowIfNull(arguments);
         ArgumentNullException.ThrowIfNull(commandLine);
         ConfigureConsoleTimestamp(builder.Logging);
+        builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         // Hosting diagnostics log each request's URL, query string included, at Information, so a key in a URL would be logged:
         // https://github.com/dotnet/aspnetcore/blob/main/src/Hosting/Hosting/src/Internal/HostingRequestStartingLog.cs
         builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+        builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Information);
         builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
 
-        Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path), string> loaded =
+        Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string> loaded =
             await LoadConfigurationAsync(builder, arguments, cancellationToken);
         if (loaded.IsFailure)
         {
             return Result<bool, string>.Failure(loaded.Error);
         }
 
-        (ClaudeCodeAccountRotationConfiguration configuration, string configPath) = loaded.Value;
+        (ClaudeCodeAccountRotationConfiguration configuration, string configPath, SandboxRuntime? sandboxRuntime) = loaded.Value;
         if (await TryHandleCliSubcommandAsync(arguments, configuration, cancellationToken) is Result<bool, string> cliHandled)
         {
             return cliHandled;
@@ -89,12 +93,31 @@ internal static partial class AppComposition
             return await ReadCiUsageAsync(arguments, configuration, cancellationToken);
         }
 
-        int bindPort = arguments.Port == 0 ? 0 : configuration.ListenPort;
+        bool needsSandboxMarker = false;
+        if (sandboxRuntime is not null)
+        {
+            Result<Unit, string> rootCheck = SandboxComposition.ValidateSandboxRootForSeeding(
+                sandboxRuntime.Options.RootDirectory,
+                sandboxRuntime.Options.RealConfigPath);
+            if (rootCheck.IsFailure)
+            {
+                return Result<bool, string>.Failure(rootCheck.Error);
+            }
+
+            needsSandboxMarker = !File.Exists(Path.Combine(sandboxRuntime.Options.RootDirectory, SandboxComposition.MarkerFileName));
+        }
+
+        int bindPort = arguments.Port == 0 || (arguments.IsSandbox && arguments.Port is null) ? 0 : configuration.ListenPort;
         string listenUrl = Uri.UriSchemeHttp + "://" + IPAddress.Loopback + ":" + bindPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
         Result<InstanceLock, string> instance = InstanceLock.TryAcquire(configuration.AppDataDirectory, listenUrl);
         if (instance.IsFailure)
         {
             return OpenRunningInstance(arguments, configuration) ? Result<bool, string>.Success(false) : Result<bool, string>.Failure(instance.Error);
+        }
+
+        if (sandboxRuntime is not null && needsSandboxMarker)
+        {
+            SandboxComposition.WriteSandboxMarker(sandboxRuntime.Options.RootDirectory);
         }
 
         if (DetachedLeader.Applies(arguments.Open, OperatingSystem.IsWindows(), configuration.Role))
@@ -103,24 +126,39 @@ internal static partial class AppComposition
             return await StartDetachedLeaderAsync(configuration, commandLine, bindPort, cancellationToken);
         }
 
+        if (sandboxRuntime is not null)
+        {
+            await SandboxComposition.SeedSandboxFilesAsync(
+                configuration,
+                sandboxRuntime.Scenario,
+                sandboxRuntime.Options.RealConfigPath,
+                cancellationToken);
+        }
+
         AddSharedServices(builder.Services, configuration, instance.Value);
         if (configuration.Role == RotationRole.Follower)
         {
-            ComposeObservability(builder, configuration, isFollower: true);
+            ComposeObservability(builder, configuration, isFollower: true, isSandbox: sandboxRuntime is not null);
             ComposeFollower(builder.Services, configuration);
             ListenOn(builder, bindPort, meshEndpoint: null, meshCertificate: null);
             builder.Services.Configure<HostFilteringOptions>(static options => options.AllowedHosts = ["localhost", "127.0.0.1", "[::1]"]);
             return Result<bool, string>.Success(true);
         }
 
-        return ComposeLeader(builder, configuration, configPath, bindPort);
+        return ComposeLeader(builder, configuration, configPath, bindPort, sandboxRuntime);
     }
 
-    private static async Task<Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path), string>> LoadConfigurationAsync(
+    private static async Task<Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>> LoadConfigurationAsync(
         WebApplicationBuilder builder,
         StartupArguments arguments,
         CancellationToken cancellationToken)
     {
+        if (arguments.IsSandbox)
+        {
+            string? explicitConfigPath = arguments.ConfigPath ?? builder.Configuration[ConfigPathSettingKey];
+            return await LoadSandboxConfigurationAsync(arguments, explicitConfigPath, cancellationToken);
+        }
+
         ClaudeCodeAccountRotationConfiguration defaults = ConfigurationDefaults.ForCurrentUser();
         string configPath = arguments.ConfigPath
             ?? builder.Configuration[ConfigPathSettingKey]
@@ -136,7 +174,7 @@ internal static partial class AppComposition
             configNotices.Add);
         if (loaded.IsFailure)
         {
-            return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path), string>.Failure(loaded.Error);
+            return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>.Failure(loaded.Error);
         }
 
         if (created)
@@ -157,12 +195,43 @@ internal static partial class AppComposition
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             ConfigurationValidator.VolumeOf,
             Environment.GetEnvironmentVariable);
-        if (verdict.IsFailure)
+        return verdict.IsFailure
+            ? Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>.Failure("configuration refused (" + configPath + "): " + verdict.Error)
+            : Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>.Success((configuration, fullConfigPath, null));
+    }
+
+    private static async Task<Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>> LoadSandboxConfigurationAsync(
+        StartupArguments arguments,
+        string? explicitConfigPath,
+        CancellationToken cancellationToken)
+    {
+        Result<SandboxOptions, string> sbOpts = SandboxOptions.FromArguments(arguments, explicitConfigPath);
+        if (sbOpts.IsFailure)
         {
-            return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path), string>.Failure("configuration refused (" + configPath + "): " + verdict.Error);
+            return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>.Failure(sbOpts.Error);
         }
 
-        return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path), string>.Success((configuration, fullConfigPath));
+        Result<SandboxScenario, string> sbScenario = sbOpts.Value.ScenarioPath is string scenarioPath
+            ? await SandboxScenario.LoadFromFileAsync(scenarioPath, cancellationToken)
+            : Result<SandboxScenario, string>.Success(SandboxScenario.CreateDefault());
+        if (sbScenario.IsFailure)
+        {
+            return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>.Failure(sbScenario.Error);
+        }
+
+        Result<ClaudeCodeAccountRotationConfiguration, string> sbConfig = SandboxOptions.TryBuildConfiguration(
+            sbOpts.Value.RootDirectory,
+            sbOpts.Value.RequestedPort,
+            sbScenario.Value,
+            sbOpts.Value.RealConfigPath);
+        if (sbConfig.IsFailure)
+        {
+            return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>.Failure(sbConfig.Error);
+        }
+
+        string fullConfigPath = Path.Combine(sbConfig.Value.AppDataDirectory, ConfigFileName);
+        SandboxRuntime sandboxRuntime = new(sbOpts.Value, sbConfig.Value, sbScenario.Value);
+        return Result<(ClaudeCodeAccountRotationConfiguration Configuration, string Path, SandboxRuntime? Sandbox), string>.Success((sbConfig.Value, fullConfigPath, sandboxRuntime));
     }
 
     private static async Task<Result<bool, string>> ReadCiUsageAsync(
@@ -241,10 +310,11 @@ internal static partial class AppComposition
         WebApplicationBuilder builder,
         ClaudeCodeAccountRotationConfiguration configuration,
         string fullConfigPath,
-        int bindPort)
+        int bindPort,
+        SandboxRuntime? sandboxRuntime)
     {
         IServiceCollection services = builder.Services;
-        ComposeObservability(builder, configuration, isFollower: false);
+        ComposeObservability(builder, configuration, isFollower: false, isSandbox: sandboxRuntime is not null);
 
         services.AddSingleton(new ClaudeStateFile(configuration.StateFilePath));
         services.AddSingleton<CliLogoutMonitor>();
@@ -265,7 +335,8 @@ internal static partial class AppComposition
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<RosterFile>>(),
             configuration.Machine?.Id,
-            provider.GetRequiredService<PeerSyncTrigger>()));
+            provider.GetRequiredService<PeerSyncTrigger>(),
+            provider.GetService<AppEventBus>()));
         services.AddSingleton<IBrowserLauncher>(new ChromiumFamilyBrowserLauncher(configuration.BrowserExecutables));
         services.AddSingleton<IBrowserProfileReader>(new ChromiumLocalStateProfileReader());
 
@@ -360,7 +431,7 @@ internal static partial class AppComposition
             return Result<bool, string>.Failure(peerKeyCheck.Error);
         }
 
-        ComposeLeaderAutomationAndFailover(services, configuration, gh);
+        ComposeLeaderAutomationAndFailover(services, configuration, gh, isSandbox: sandboxRuntime is not null);
         services.AddSingleton<DashboardState>();
         services.AddSingleton<DashboardAssembler>();
         AddRefresh(services);
@@ -382,6 +453,11 @@ internal static partial class AppComposition
         services.AddSingleton<CiRoleWaitDelay>(static (ceiling, cancellationToken) => Task.Delay(ceiling, cancellationToken));
         services.AddSingleton<ApiKeyAutoRotationDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddHostedService<ApiKeyAutoRotationSchedule>();
+
+        if (sandboxRuntime is not null)
+        {
+            SandboxComposition.ApplySandboxServices(services, sandboxRuntime);
+        }
 
         Result<Unit, string> listening = ListenOnConfigured(builder, bindPort, configuration.Machine?.MeshListenAddress, peerKeyCheck.Value);
         if (listening.IsFailure)
@@ -479,6 +555,7 @@ internal static partial class AppComposition
         app.UseMiddleware<SecurityHeadersMiddleware>();
         app.UseMiddleware<LoopbackHostMiddleware>();
         app.UseMiddleware<LoopbackTokenMiddleware>();
+        app.UseMiddleware<RequestTelemetryMiddleware>();
 
         bool isFollower = app.Services.GetRequiredService<ClaudeCodeAccountRotationConfiguration>().Role == RotationRole.Follower;
         MapHealthAndAutomationRoutes(app, isFollower);
@@ -493,6 +570,13 @@ internal static partial class AppComposition
         app.UseStaticFiles(new StaticFileOptions
         {
             FileProvider = new EmbeddedFileProvider(typeof(AppComposition).Assembly, "ClaudeCodeAccountRotation.App.wwwroot"),
+            OnPrepareResponse = static context =>
+            {
+                if (string.Equals(context.File.Name, "index.html", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Context.Response.Headers.CacheControl = "no-cache";
+                }
+            },
         });
         DashboardEndpoints.Map(app);
         SwitchEndpoints.Map(app);
@@ -512,6 +596,11 @@ internal static partial class AppComposition
         ShutdownEndpoints.MapStop(app);
         FleetManagementEndpoints.Map(app);
         PeerV2Endpoints.Map(app);
+
+        if (app.Services.GetService<SandboxRuntime>() is SandboxRuntime sandboxRuntime)
+        {
+            SandboxEndpoints.Map(app.MapGroup("/api"), sandboxRuntime);
+        }
     }
 
     private static void ListenOn(

@@ -12,6 +12,7 @@ using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
@@ -136,6 +137,17 @@ internal sealed partial class QuotaRefresh
         _pace = pace;
         _logger = logger;
         _gateWait = gateWait ?? _defaultGateWait;
+
+        if (_eventBus is not null)
+        {
+            _rosterFile.AttachEventBus(_eventBus);
+            _state.AttachEventBus(_eventBus);
+        }
+
+        if (_attribution is not null)
+        {
+            _rosterFile.RegisterChangeObserver(OnRosterChangedForAttribution);
+        }
     }
 
     public async Task RunAsync(RefreshRequest request, CancellationToken stopping)
@@ -143,9 +155,18 @@ internal sealed partial class QuotaRefresh
         ArgumentNullException.ThrowIfNull(request);
         using System.Diagnostics.Activity? activity = _telemetry?.StartActivity("quota.refresh_pass");
         Dictionary<RefreshOutcomeKind, int> summary = [];
+        bool emitRefreshState = _eventBus is not null && !_state.InProgress;
+        if (emitRefreshState)
+        {
+            _ = _eventBus!.Publish(AppEventTypes.RefreshState, new JsonObject
+            {
+                ["inProgress"] = true,
+            });
+        }
+
         try
         {
-            (IReadOnlyList<Candidate> candidates, Roster roster) = await CandidatesAsync(request, summary, stopping);
+            (IReadOnlyList<Candidate> candidates, _) = await CandidatesAsync(request, summary, stopping);
             bool ended = false;
             bool sentRead = false;
             foreach (Candidate candidate in candidates)
@@ -163,7 +184,8 @@ internal sealed partial class QuotaRefresh
 
             if (request.Account is null && !stopping.IsCancellationRequested)
             {
-                await RecordAlertsAsync(roster, stopping);
+                Roster freshRoster = await _rosterFile.ReadAsync(stopping);
+                await RecordAlertsAsync(freshRoster, stopping);
             }
         }
         catch (OperationCanceledException exception) when (stopping.IsCancellationRequested)
@@ -182,6 +204,14 @@ internal sealed partial class QuotaRefresh
             if (request.IsAll)
             {
                 _state.RecordPassSummary(summary);
+            }
+
+            if (emitRefreshState)
+            {
+                _ = _eventBus!.Publish(AppEventTypes.RefreshState, new JsonObject
+                {
+                    ["inProgress"] = false,
+                });
             }
         }
     }
@@ -339,12 +369,53 @@ internal sealed partial class QuotaRefresh
     {
         DateTimeOffset now = _timeProvider.GetUtcNow();
         IReadOnlyList<UsageAlert> alerts = UsageAlerts.Evaluate(roster, LimitsFor, now);
+        IReadOnlyList<UsageAlert>? previous = _state.Alerts?.Alerts;
         _state.RecordAlerts(alerts, now);
+        if (_eventBus is not null && !AlertsEquivalent(previous, alerts))
+        {
+            _ = _eventBus.Publish(AppEventTypes.AlertsChanged, new JsonObject
+            {
+                ["count"] = alerts.Count,
+            });
+        }
+
         if (_notifier is not null)
         {
             IReadOnlyList<FleetHolder> activeHolders = await CollectActiveHoldersAsync(stopping);
-            await _notifier.NotifyAsync(alerts, roster, LimitsFor, now, stopping, activeHolders);
+            CiAutomationOptions ciPolicy = _fleetRuntimeConfig?.CiAutomation ?? new CiAutomationOptions();
+            ConflictPolicy conflictPolicy = ciPolicy.AvoidLocalLiveHolders
+                ? ConflictPolicy.AvoidLiveHolders
+                : ConflictPolicy.AllowOverlap;
+            BurnPolicy burnPolicy = new(BurnNowWindowHours: ciPolicy.BurnNowWindowHours);
+            await _notifier.NotifyAsync(alerts, roster, LimitsFor, now, stopping, activeHolders, conflictPolicy, burnPolicy);
         }
+    }
+
+    private static bool AlertsEquivalent(IReadOnlyList<UsageAlert>? previous, IReadOnlyList<UsageAlert> current) =>
+        previous is not null && previous.SequenceEqual(current);
+
+    private void OnRosterChangedForAttribution(Roster before, Roster after, bool rolesChanged)
+    {
+        if (!rolesChanged || _attribution is null)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _attribution.HandleRoleTransitionAsync(
+                    before,
+                    after,
+                    email => _state.MergedFor(email)?.Merged ?? _state.LatestFor(email),
+                    CancellationToken.None);
+            }
+            catch (Exception exception) when (exception is not OutOfMemoryException)
+            {
+                LogAttributionTransitionFailed(exception.GetType().Name);
+            }
+        }, CancellationToken.None);
     }
 
     private IReadOnlyList<UsageLimit> LimitsFor(AccountEmail email) =>

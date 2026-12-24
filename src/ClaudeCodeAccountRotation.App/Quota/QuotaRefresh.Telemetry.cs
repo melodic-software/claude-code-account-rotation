@@ -31,7 +31,7 @@ internal sealed partial class QuotaRefresh
                 });
             }
 
-            _ = _eventBus.Publish("quota_updated", new JsonObject
+            _ = _eventBus.Publish(AppEventTypes.QuotaUpdated, new JsonObject
             {
                 ["account"] = account.Value,
             });
@@ -135,4 +135,7 @@ internal sealed partial class QuotaRefresh
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "the parked pair of {Account} could not be read, so the login on {Side} was not recorded as a second family")]
     private partial void LogSecondFamilyNotRecorded(string account, string side, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "could not advance CI lane attribution watermarks after role change ({Failure})")]
+    private partial void LogAttributionTransitionFailed(string failure);
 }

@@ -43,6 +43,7 @@ internal static partial class AutomationEndpoints
         mutations.MapPost("/machines/{machine}/refresh", HandleMachineRefreshAsync);
 
         MapSettingsRoutes(routes, mutations);
+        ObservabilityEndpoints.Map(routes.MapGroup("/api"));
     }
 
     internal sealed record StatusServices(
@@ -65,7 +66,8 @@ internal static partial class AutomationEndpoints
         FleetRuntimeConfig RuntimeConfig,
         RemotePeerRegistry RemotePeers,
         IPeerTransport PeerTransport,
-        TimeProvider Clock);
+        TimeProvider Clock,
+        AppEventBus EventBus);
 
     private static async Task<IResult> HandleStatusAsync(
         HttpContext http,
@@ -495,9 +497,11 @@ internal static partial class AutomationEndpoints
         int boundedLimit = limit is int requested && requested > 0 ? Math.Min(requested, diagnostics.Capacity) : diagnostics.Capacity;
         IReadOnlyList<DiagnosticEntry> entries = diagnostics.Snapshot(boundedLimit);
         LogRetentionStats? logs = logProvider?.GetRetentionStats();
-        (Uri? webhookEndpoint, string? webhookSource) = AppEventBus.ResolveWebhookWithSource(
-            runtimeConfig?.CiAutomation,
-            Environment.GetEnvironmentVariable);
+        (Uri? webhookEndpoint, string? webhookSource) = services.EventBus.ResolvedWebhookEndpoint is null
+            ? (null, null)
+            : AppEventBus.ResolveWebhookWithSource(
+                runtimeConfig?.CiAutomation,
+                Environment.GetEnvironmentVariable);
 
         object? logsPayload = logs;
         if (logs is not null && sanitizeForPeer)

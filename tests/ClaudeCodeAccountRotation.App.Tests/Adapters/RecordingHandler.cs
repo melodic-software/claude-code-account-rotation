@@ -14,6 +14,8 @@ internal sealed class RecordingHandler(params HttpResponseMessage[] responses) :
 
     public void EnqueueJson(HttpStatusCode status, string body) => _responses.Enqueue(() => Json(status, body));
 
+    public TaskCompletionSource? RequestReceived { get; set; }
+
     public Task? Hold { get; set; }
 
     public static HttpResponseMessage Json(HttpStatusCode status, string body) =>
@@ -24,6 +26,7 @@ internal sealed class RecordingHandler(params HttpResponseMessage[] responses) :
         ArgumentNullException.ThrowIfNull(request);
         Requests.Add(request);
         Bodies.Add(request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken));
+        RequestReceived?.TrySetResult();
         if (Hold is Task hold)
         {
             await hold.WaitAsync(cancellationToken);

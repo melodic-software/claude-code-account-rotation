@@ -18,7 +18,14 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
     private const int MaxBufferedSpans = 256;
     private const int MaxBufferedMetrics = 512;
+    private const int MaxBufferedLogs = 512;
     private const int AggregationTemporalityCumulative = 2;
+    private const int SeverityTrace = 1;
+    private const int SeverityDebug = 5;
+    private const int SeverityInfo = 9;
+    private const int SeverityWarn = 13;
+    private const int SeverityError = 17;
+    private const int SeverityFatal = 21;
 
     private static readonly TimeSpan _flushInterval = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan _exportTimeout = TimeSpan.FromSeconds(5);
@@ -43,17 +50,20 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
     private readonly Uri? _baseEndpoint;
     private readonly string? _endpointSource;
+    private readonly bool _hashAccountEmails;
     private readonly ILogger<OtlpJsonExporter> _logger;
     private readonly Func<HttpClient> _clientFactory;
     private readonly TimeProvider _clock;
     private readonly SocketsHttpHandler _defaultHandler = new() { AllowAutoRedirect = false };
     private readonly ConcurrentQueue<JsonObject> _spans = new();
+    private readonly ConcurrentQueue<JsonObject> _logs = new();
     private readonly Lock _metricLock = new();
     private readonly Dictionary<SeriesKey, SumSeries> _sums = [];
     private readonly Dictionary<SeriesKey, HistogramSeries> _histograms = [];
     private readonly Dictionary<SeriesKey, GaugeSeries> _gauges = [];
     private ActivityListener? _activityListener;
     private MeterListener? _meterListener;
+    private int _loggedFirstNonSuccessStatus;
 
     public OtlpJsonExporter(
         ObservabilityOptions? options,
@@ -64,7 +74,9 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
     {
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
-        (_baseEndpoint, _endpointSource) = ResolveEndpointWithSource(options, environment ?? Environment.GetEnvironmentVariable);
+        ObservabilityOptions effective = options ?? ObservabilityOptions.Default;
+        _hashAccountEmails = effective.HashAccountEmailsInMetrics;
+        (_baseEndpoint, _endpointSource) = ResolveEndpointWithSource(effective, environment ?? Environment.GetEnvironmentVariable);
         _clientFactory = clientFactory ?? CreateDefaultClient;
         _clock = clock ?? TimeProvider.System;
     }
@@ -104,7 +116,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         !string.IsNullOrWhiteSpace(key)
         && _sensitiveKeyFragments.Any(fragment => key.Contains(fragment, StringComparison.OrdinalIgnoreCase));
 
-    public static JsonArray ScrubAttributes(IEnumerable<KeyValuePair<string, object?>> tags)
+    public static JsonArray ScrubAttributes(IEnumerable<KeyValuePair<string, object?>> tags, bool hashAccountEmails = true)
     {
         JsonArray result = [];
         foreach ((string key, object? value) in tags)
@@ -117,7 +129,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             JsonObject attr = new()
             {
                 ["key"] = key,
-                ["value"] = ToAnyValue(value),
+                ["value"] = ToAnyValue(value, hashAccountEmails),
             };
             result.Add(attr);
         }
@@ -219,7 +231,8 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
         List<JsonObject> spans = Drain(_spans, MaxBufferedSpans);
         List<JsonObject> metrics = CollectDirtyMetrics();
-        if (spans.Count == 0 && metrics.Count == 0)
+        List<JsonObject> logs = Drain(_logs, MaxBufferedLogs);
+        if (spans.Count == 0 && metrics.Count == 0 && logs.Count == 0)
         {
             return;
         }
@@ -233,6 +246,11 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         if (metrics.Count > 0)
         {
             await PostOtlpAsync(client, BuildSignalUri(_baseEndpoint, "v1/metrics"), WrapMetricsPayload(metrics), cancellationToken);
+        }
+
+        if (logs.Count > 0)
+        {
+            await PostOtlpAsync(client, BuildSignalUri(_baseEndpoint, "v1/logs"), WrapLogsPayload(logs), cancellationToken);
         }
     }
 
@@ -258,6 +276,65 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         }
     }
 
+    public void EnqueueLog(
+        LogLevel level,
+        string category,
+        string message,
+        DateTimeOffset timestamp,
+        string? traceId = null,
+        string? spanId = null,
+        IEnumerable<KeyValuePair<string, object?>>? attributes = null)
+    {
+        if (_baseEndpoint is null || level == LogLevel.None)
+        {
+            return;
+        }
+
+        while (_logs.Count >= MaxBufferedLogs)
+        {
+            _logs.TryDequeue(out _);
+        }
+
+        Activity? current = Activity.Current;
+        string? effectiveTraceId = ResolveActiveTraceId(traceId, current);
+        string? effectiveSpanId = ResolveActiveSpanId(spanId, effectiveTraceId, current);
+
+        List<KeyValuePair<string, object?>> combinedAttributes =
+        [
+            new("log.category", string.IsNullOrWhiteSpace(category) ? "app" : category),
+        ];
+        if (attributes is not null)
+        {
+            combinedAttributes.AddRange(attributes);
+        }
+
+        (int severityNumber, string severityText) = MapSeverity(level);
+        long timeUnixNano = ToUnixTimeNanoseconds(timestamp);
+        JsonObject logRecord = new()
+        {
+            ["timeUnixNano"] = timeUnixNano.ToString(CultureInfo.InvariantCulture),
+            ["observedTimeUnixNano"] = ToUnixTimeNanoseconds(_clock.GetUtcNow()).ToString(CultureInfo.InvariantCulture),
+            ["severityNumber"] = severityNumber,
+            ["severityText"] = severityText,
+            ["body"] = new JsonObject
+            {
+                ["stringValue"] = ScrubText(message ?? string.Empty),
+            },
+            ["attributes"] = ScrubAttributes(combinedAttributes, _hashAccountEmails),
+        };
+        if (!string.IsNullOrEmpty(effectiveTraceId))
+        {
+            logRecord["traceId"] = effectiveTraceId;
+        }
+
+        if (!string.IsNullOrEmpty(effectiveSpanId))
+        {
+            logRecord["spanId"] = effectiveSpanId;
+        }
+
+        _logs.Enqueue(logRecord);
+    }
+
     private void EnqueueSpan(Activity activity)
     {
         while (_spans.Count >= MaxBufferedSpans)
@@ -267,15 +344,37 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
         long startUnixNano = ToUnixTimeNanoseconds(activity.StartTimeUtc);
         long endUnixNano = ToUnixTimeNanoseconds(activity.StartTimeUtc + activity.Duration);
+        JsonObject status = new()
+        {
+            ["code"] = (int)activity.Status,
+        };
+        if (!string.IsNullOrWhiteSpace(activity.StatusDescription))
+        {
+            status["message"] = ScrubText(activity.StatusDescription);
+        }
+
+        JsonArray events = [];
+        foreach (ActivityEvent activityEvent in activity.Events)
+        {
+            events.Add(new JsonObject
+            {
+                ["timeUnixNano"] = ToUnixTimeNanoseconds(activityEvent.Timestamp).ToString(CultureInfo.InvariantCulture),
+                ["name"] = ScrubText(activityEvent.Name),
+                ["attributes"] = ScrubAttributes(activityEvent.Tags, _hashAccountEmails),
+            });
+        }
+
         JsonObject span = new()
         {
             ["traceId"] = activity.TraceId.ToString(),
             ["spanId"] = activity.SpanId.ToString(),
-            ["name"] = activity.DisplayName,
+            ["name"] = ScrubText(activity.DisplayName),
             ["kind"] = (int)activity.Kind + 1,
             ["startTimeUnixNano"] = startUnixNano.ToString(CultureInfo.InvariantCulture),
             ["endTimeUnixNano"] = endUnixNano.ToString(CultureInfo.InvariantCulture),
-            ["attributes"] = ScrubAttributes(activity.TagObjects),
+            ["attributes"] = ScrubAttributes(activity.TagObjects, _hashAccountEmails),
+            ["events"] = events,
+            ["status"] = status,
         };
         if (activity.ParentSpanId != default)
         {
@@ -356,19 +455,19 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             AppendGroupedMetrics(
                 metrics,
                 _sums.Where(static pair => pair.Value.Dirty),
-                static series => series.ConsumeDataPoint(),
+                series => series.ConsumeDataPoint(_hashAccountEmails),
                 static (name, description, unit, dataPoints) => BuildSumMetric(name, description, unit, dataPoints));
 
             AppendGroupedMetrics(
                 metrics,
                 _histograms.Where(static pair => pair.Value.Dirty),
-                static series => series.ConsumeDataPoint(),
+                series => series.ConsumeDataPoint(_hashAccountEmails),
                 static (name, description, unit, dataPoints) => BuildHistogramMetric(name, description, unit, dataPoints));
 
             AppendGroupedMetrics(
                 metrics,
                 _gauges.Where(static pair => pair.Value.Dirty),
-                static series => series.ConsumeDataPoint(),
+                series => series.ConsumeDataPoint(_hashAccountEmails),
                 static (name, description, unit, dataPoints) => BuildGaugeMetric(name, description, unit, dataPoints));
         }
 
@@ -492,7 +591,14 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             using HttpResponseMessage response = await client.SendAsync(request, cts.Token);
             if (!response.IsSuccessStatusCode)
             {
-                LogExportStatus((int)response.StatusCode, target.AbsolutePath);
+                if (Interlocked.Exchange(ref _loggedFirstNonSuccessStatus, 1) == 0)
+                {
+                    LogFirstExportStatusWarning((int)response.StatusCode, target.AbsolutePath);
+                }
+                else
+                {
+                    LogExportStatus((int)response.StatusCode, target.AbsolutePath);
+                }
             }
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or InvalidOperationException)
@@ -532,6 +638,59 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         }),
     };
 
+    private static JsonObject WrapLogsPayload(List<JsonObject> logs) => new()
+    {
+        ["resourceLogs"] = new JsonArray(new JsonObject
+        {
+            ["resource"] = ResourceObject(),
+            ["scopeLogs"] = new JsonArray(new JsonObject
+            {
+                ["scope"] = ScopeObject(),
+                ["logRecords"] = new JsonArray([.. logs]),
+            }),
+        }),
+    };
+
+    private static (int Number, string Text) MapSeverity(LogLevel level) => level switch
+    {
+        LogLevel.Trace => (SeverityTrace, "TRACE"),
+        LogLevel.Debug => (SeverityDebug, "DEBUG"),
+        LogLevel.Information => (SeverityInfo, "INFO"),
+        LogLevel.Warning => (SeverityWarn, "WARN"),
+        LogLevel.Error => (SeverityError, "ERROR"),
+        LogLevel.Critical => (SeverityFatal, "FATAL"),
+        _ => (SeverityInfo, "INFO"),
+    };
+
+    private static string? ResolveActiveTraceId(string? supplied, Activity? current)
+    {
+        if (!string.IsNullOrWhiteSpace(supplied))
+        {
+            return supplied.Trim();
+        }
+
+        return current is not null && current.TraceId != default
+            ? current.TraceId.ToString()
+            : null;
+    }
+
+    private static string? ResolveActiveSpanId(string? supplied, string? effectiveTraceId, Activity? current)
+    {
+        if (!string.IsNullOrWhiteSpace(supplied))
+        {
+            return supplied.Trim();
+        }
+
+        if (current is null || current.SpanId == default || current.TraceId == default)
+        {
+            return null;
+        }
+
+        return string.Equals(effectiveTraceId, current.TraceId.ToString(), StringComparison.OrdinalIgnoreCase)
+            ? current.SpanId.ToString()
+            : null;
+    }
+
     private static JsonObject ResourceObject() => new()
     {
         ["attributes"] = new JsonArray(
@@ -564,14 +723,27 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         return new Uri(text + "/" + relativeSignalPath, UriKind.Absolute);
     }
 
-    private static JsonObject ToAnyValue(object value) => value switch
+    private string ScrubText(string text) => ScrubText(text, _hashAccountEmails);
+
+    private static string ScrubText(string text, bool hashAccountEmails)
+    {
+        string redacted = RollingJsonLogProvider.RedactSecrets(text);
+        return hashAccountEmails ? AppEventBus.HashEmailsInText(redacted) : redacted;
+    }
+
+    private static JsonObject ToAnyValue(object value, bool hashAccountEmails) => value switch
     {
         bool b => new JsonObject { ["boolValue"] = b },
         int i => new JsonObject { ["intValue"] = i.ToString(CultureInfo.InvariantCulture) },
         long l => new JsonObject { ["intValue"] = l.ToString(CultureInfo.InvariantCulture) },
         double d => new JsonObject { ["doubleValue"] = d },
         float f => new JsonObject { ["doubleValue"] = (double)f },
-        _ => new JsonObject { ["stringValue"] = Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty },
+        _ => new JsonObject
+        {
+            ["stringValue"] = ScrubText(
+                Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty,
+                hashAccountEmails),
+        },
     };
 
     private static long ToUnixTimeNanoseconds(DateTimeOffset timestamp) =>
@@ -593,6 +765,11 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         {
             Timeout = _exportTimeout,
         };
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "OTLP/HTTP JSON export to {Path} returned HTTP {StatusCode} (subsequent non-success statuses will log at Debug)")]
+    private partial void LogFirstExportStatusWarning(int statusCode, string path);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "OTLP export to {Path} returned HTTP {StatusCode}")]
     private partial void LogExportStatus(int statusCode, string path);
@@ -626,14 +803,14 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             Dirty = true;
         }
 
-        public JsonObject ConsumeDataPoint()
+        public JsonObject ConsumeDataPoint(bool hashAccountEmails)
         {
             Dirty = false;
             JsonObject point = new()
             {
                 ["startTimeUnixNano"] = _startUnixNano.ToString(CultureInfo.InvariantCulture),
                 ["timeUnixNano"] = _lastUnixNano.ToString(CultureInfo.InvariantCulture),
-                ["attributes"] = ScrubAttributes(tags),
+                ["attributes"] = ScrubAttributes(tags, hashAccountEmails),
             };
             if (isIntegral)
             {
@@ -682,7 +859,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             Dirty = true;
         }
 
-        public JsonObject ConsumeDataPoint()
+        public JsonObject ConsumeDataPoint(bool hashAccountEmails)
         {
             Dirty = false;
             JsonArray bucketCounts = [];
@@ -707,7 +884,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
                 ["max"] = _max,
                 ["bucketCounts"] = bucketCounts,
                 ["explicitBounds"] = bounds,
-                ["attributes"] = ScrubAttributes(tags),
+                ["attributes"] = ScrubAttributes(tags, hashAccountEmails),
             };
         }
     }
@@ -735,13 +912,13 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             Dirty = true;
         }
 
-        public JsonObject ConsumeDataPoint()
+        public JsonObject ConsumeDataPoint(bool hashAccountEmails)
         {
             Dirty = false;
             JsonObject point = new()
             {
                 ["timeUnixNano"] = _timeUnixNano.ToString(CultureInfo.InvariantCulture),
-                ["attributes"] = ScrubAttributes(tags),
+                ["attributes"] = ScrubAttributes(tags, hashAccountEmails),
             };
             if (isIntegral)
             {

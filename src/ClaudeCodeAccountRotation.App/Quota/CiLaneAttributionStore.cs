@@ -57,9 +57,7 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
         await EnsureLoadedAsync(cancellationToken);
 
         RosterEntry? entry = roster.Find(account);
-        List<string> roles = entry is null
-            ? []
-            : [.. entry.CiRoles.Select(static assignment => assignment.Role.Prefix).Distinct(StringComparer.OrdinalIgnoreCase)];
+        List<string> roles = RolesOf(entry);
 
         bool changed = false;
         var day = DateOnly.FromDateTime(snapshot.CapturedAt.UtcDateTime);
@@ -67,29 +65,98 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
         lock (_stateLock)
         {
             bool hasPrevious = _watermarks.TryGetValue(account.Value, out AccountWatermark? previous);
+            bool rolesSwitchedAway = hasPrevious
+                && previous!.Roles is { Count: > 0 } prevRoles
+                && !RolesEqual(prevRoles, roles);
             if (hasPrevious
+                && !rolesSwitchedAway
                 && SameWindow(previous!.WeeklyResetsAt, weekly.ResetsAt)
                 && weekly.Percent > previous.WeeklyPercent
                 && roles.Count > 0)
             {
-                double delta = weekly.Percent - previous.WeeklyPercent;
-                double perRole = delta / roles.Count;
-                foreach (string role in roles)
-                {
-                    (DateOnly, string) key = (day, NormalizeRole(role));
-                    DailyBucket current = _buckets.GetValueOrDefault(key) ?? new DailyBucket(0.0, 0);
-                    _buckets[key] = current with { DeltaPercent = current.DeltaPercent + perRole };
-                }
-
+                AttributeDeltaLocked(day, weekly.Percent - previous.WeeklyPercent, roles);
                 changed = true;
             }
 
             bool watermarkChanged = !hasPrevious
                 || Math.Abs(previous!.WeeklyPercent - weekly.Percent) > 1e-6
-                || !SameWindow(previous.WeeklyResetsAt, weekly.ResetsAt);
-            _watermarks[account.Value] = new AccountWatermark(weekly.Percent, weekly.ResetsAt, snapshot.CapturedAt);
+                || !SameWindow(previous.WeeklyResetsAt, weekly.ResetsAt)
+                || !RolesEqual(previous.Roles ?? [], roles);
+            _watermarks[account.Value] = new AccountWatermark(weekly.Percent, weekly.ResetsAt, snapshot.CapturedAt, roles);
             changed |= watermarkChanged;
             changed |= PruneOldBucketsLocked(day);
+        }
+
+        if (changed)
+        {
+            await PersistAsync(cancellationToken);
+        }
+    }
+
+    public async Task HandleRoleTransitionAsync(
+        Roster before,
+        Roster after,
+        Func<AccountEmail, UsageSnapshot?> currentSnapshotFor,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(after);
+        ArgumentNullException.ThrowIfNull(currentSnapshotFor);
+
+        HashSet<AccountEmail> candidates =
+        [
+            .. before.Entries.Where(static entry => entry.BacksCiRole).Select(static entry => entry.Email),
+            .. after.Entries.Where(static entry => entry.BacksCiRole).Select(static entry => entry.Email),
+        ];
+
+        List<(AccountEmail Account, List<string> BeforeRoles, List<string> AfterRoles)> transitions = [];
+        foreach (AccountEmail email in candidates)
+        {
+            List<string> beforeRoles = RolesOf(before.Find(email));
+            List<string> afterRoles = RolesOf(after.Find(email));
+            if (!RolesEqual(beforeRoles, afterRoles))
+            {
+                transitions.Add((email, beforeRoles, afterRoles));
+            }
+        }
+
+        if (transitions.Count == 0)
+        {
+            return;
+        }
+
+        await EnsureLoadedAsync(cancellationToken);
+
+        bool changed = false;
+        lock (_stateLock)
+        {
+            foreach ((AccountEmail account, List<string> beforeRoles, List<string> afterRoles) in transitions)
+            {
+                UsageSnapshot? current = currentSnapshotFor(account);
+                UsageLimit? weekly = current?.Limits.FirstOrDefault(limit =>
+                    limit.Kind == LimitKind.WeeklyAll && !limit.HasResetBy(current.CapturedAt));
+
+                if (current is not null && weekly is not null)
+                {
+                    var day = DateOnly.FromDateTime(current.CapturedAt.UtcDateTime);
+                    if (beforeRoles.Count > 0
+                        && _watermarks.TryGetValue(account.Value, out AccountWatermark? previous)
+                        && SameWindow(previous.WeeklyResetsAt, weekly.ResetsAt)
+                        && weekly.Percent > previous.WeeklyPercent
+                        && (previous.Roles is null || previous.Roles.Count == 0 || RolesEqual(previous.Roles, beforeRoles)))
+                    {
+                        AttributeDeltaLocked(day, weekly.Percent - previous.WeeklyPercent, beforeRoles);
+                    }
+
+                    _watermarks[account.Value] = new AccountWatermark(weekly.Percent, weekly.ResetsAt, current.CapturedAt, afterRoles);
+                    _ = PruneOldBucketsLocked(day);
+                    changed = true;
+                }
+                else if (_watermarks.Remove(account.Value))
+                {
+                    changed = true;
+                }
+            }
         }
 
         if (changed)
@@ -300,7 +367,10 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
                     double percent = mark["weeklyPercent"]?.GetValue<double>() ?? 0.0;
                     DateTimeOffset? resetsAt = ParseInstant(mark["weeklyResetsAt"]?.GetValue<string>());
                     DateTimeOffset capturedAt = ParseInstant(mark["capturedAt"]?.GetValue<string>()) ?? DateTimeOffset.MinValue;
-                    _watermarks[email] = new AccountWatermark(percent, resetsAt, capturedAt);
+                    IReadOnlyList<string>? roles = mark["roles"] is JsonArray rolesArray
+                        ? [.. rolesArray.Select(static n => n?.GetValue<string>()).Where(static r => !string.IsNullOrWhiteSpace(r)).Select(static r => NormalizeRole(r!))]
+                        : null;
+                    _watermarks[email] = new AccountWatermark(percent, resetsAt, capturedAt, roles);
                 }
             }
         }
@@ -347,12 +417,18 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
 
             foreach ((string email, AccountWatermark mark) in _watermarks.OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase))
             {
-                marks[email] = new JsonObject
+                JsonObject markObj = new()
                 {
                     ["weeklyPercent"] = mark.WeeklyPercent,
                     ["weeklyResetsAt"] = mark.WeeklyResetsAt?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
                     ["capturedAt"] = mark.CapturedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
                 };
+                if (mark.Roles is not null)
+                {
+                    markObj["roles"] = new JsonArray([.. mark.Roles.Select(static r => (JsonNode)r)]);
+                }
+
+                marks[email] = markObj;
             }
         }
 
@@ -390,6 +466,37 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
         return Math.Abs((l - r).TotalMinutes) <= 15.0;
     }
 
+    private void AttributeDeltaLocked(DateOnly day, double delta, List<string> roles)
+    {
+        double perRole = delta / roles.Count;
+        foreach (string role in roles)
+        {
+            (DateOnly, string) key = (day, NormalizeRole(role));
+            DailyBucket current = _buckets.GetValueOrDefault(key) ?? new DailyBucket(0.0, 0);
+            _buckets[key] = current with { DeltaPercent = current.DeltaPercent + perRole };
+        }
+    }
+
+    private static List<string> RolesOf(RosterEntry? entry) => entry is null
+        ? []
+        : [.. entry.CiRoles.Select(static assignment => NormalizeRole(assignment.Role.Prefix)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+
+    private static bool RolesEqual(IReadOnlyList<string> left, List<string> right)
+    {
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+
+        if (left.Count == 0)
+        {
+            return true;
+        }
+
+        HashSet<string> leftSet = new(left.Select(NormalizeRole), StringComparer.OrdinalIgnoreCase);
+        return right.All(role => leftSet.Contains(NormalizeRole(role)));
+    }
+
     private static string NormalizeRole(string role) => role.Trim().ToLowerInvariant();
 
     private static DateTimeOffset? ParseInstant(string? text) =>
@@ -404,7 +511,11 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not persist CI lane attribution store ({ExceptionType})")]
     private partial void LogPersistFailed(string exceptionType);
 
-    private sealed record AccountWatermark(double WeeklyPercent, DateTimeOffset? WeeklyResetsAt, DateTimeOffset CapturedAt);
+    private sealed record AccountWatermark(
+        double WeeklyPercent,
+        DateTimeOffset? WeeklyResetsAt,
+        DateTimeOffset CapturedAt,
+        IReadOnlyList<string>? Roles = null);
 
     private sealed record DailyBucket(double DeltaPercent, int Runs);
 }

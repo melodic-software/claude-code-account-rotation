@@ -126,6 +126,26 @@ public sealed class UsageAlertNotifierTests : IDisposable
         desktop.Shown.Count.ShouldBe(1);
     }
 
+    [Fact]
+    public async Task PrunedLatchEntriesPersistEvenWhenNoFreshAlertsAreRaised()
+    {
+        RecordingDesktopNotifier desktop = new();
+        UsageAlertNotifier first = Notifier(desktop);
+        await first.NotifyAsync(Alerts(), Roster(), Limits, _now, TestContext.Current.CancellationToken);
+        desktop.Shown.Count.ShouldBe(1);
+
+        Roster withoutCiRole = new([new RosterEntry(_ci, Alias: "work"), new RosterEntry(_spare)]);
+        await first.NotifyAsync([], withoutCiRole, Limits, _now.AddMinutes(5), TestContext.Current.CancellationToken);
+        desktop.Shown.Count.ShouldBe(1);
+
+        string persisted = await File.ReadAllTextAsync(Path.Combine(_appData, UsageAlertNotifier.FileName), TestContext.Current.CancellationToken);
+        persisted.Trim().ShouldBe("[]");
+
+        UsageAlertNotifier restarted = Notifier(desktop);
+        await restarted.NotifyAsync(Alerts(), Roster(), Limits, _now.AddMinutes(10), TestContext.Current.CancellationToken);
+        desktop.Shown.Count.ShouldBe(2);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_appData))

@@ -20,10 +20,11 @@ internal static partial class AutomationEndpoints
 {
     private static readonly TimeSpan _sseKeepaliveInterval = TimeSpan.FromSeconds(25);
 
-    private static async Task HandleEventsSseAsync(
+    internal static async Task HandleEventsSseAsync(
         HttpContext http,
         int? replay,
         AppEventBus eventBus,
+        TimeProvider clock,
         IHostApplicationLifetime lifetime,
         CancellationToken cancellationToken)
     {
@@ -35,8 +36,11 @@ internal static partial class AutomationEndpoints
         using var stopCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.ApplicationStopping);
         CancellationToken effectiveToken = stopCts.Token;
 
+        string? lastEventIdRaw = http.Request.Headers["Last-Event-ID"].FirstOrDefault();
+        bool hasLastEventId = TryParseLastEventId(lastEventIdRaw, out string? parsedEpoch, out long parsedLastId);
+
         using AppEventBus.EventSubscription subscription = eventBus.Subscribe();
-        if (await ReplayRecentAsync(http.Response, eventBus, replay, effectiveToken) is not long lastReplayedSequence)
+        if (await ReplayRecentAsync(http.Response, eventBus, clock, subscription.StartSequence, hasLastEventId, parsedEpoch, parsedLastId, replay, effectiveToken) is not long lastSentSequence)
         {
             return;
         }
@@ -52,7 +56,13 @@ internal static partial class AutomationEndpoints
                     break;
                 }
 
-                await WriteUnseenEventsAsync(http.Response, subscription, lastReplayedSequence, effectiveToken);
+                lastSentSequence = await WriteUnseenEventsAsync(
+                    http.Response,
+                    eventBus,
+                    clock,
+                    subscription,
+                    lastSentSequence,
+                    effectiveToken);
             }
             catch (OperationCanceledException) when (!effectiveToken.IsCancellationRequested)
             {
@@ -72,45 +82,137 @@ internal static partial class AutomationEndpoints
         }
     }
 
-    private static async Task WriteUnseenEventsAsync(
+    private static async Task<long> WriteUnseenEventsAsync(
         HttpResponse response,
+        AppEventBus eventBus,
+        TimeProvider clock,
         AppEventBus.EventSubscription subscription,
-        long lastReplayedSequence,
+        long lastSentSequence,
         CancellationToken cancellationToken)
     {
         while (subscription.Reader.TryRead(out AppEvent? evt))
         {
-            if (evt.Sequence > lastReplayedSequence)
+            if (evt.Sequence <= lastSentSequence)
             {
-                await WriteSseEventAsync(response, evt, cancellationToken);
+                continue;
             }
+
+            if (evt.Sequence > lastSentSequence + 1)
+            {
+                lastSentSequence = await RecoverSequenceGapAsync(response, eventBus, clock, lastSentSequence, cancellationToken);
+                if (evt.Sequence <= lastSentSequence)
+                {
+                    continue;
+                }
+            }
+
+            await WriteSseEventAsync(response, eventBus, evt, cancellationToken);
+            lastSentSequence = evt.Sequence;
         }
+
+        return lastSentSequence;
+    }
+
+    private static async Task<long> RecoverSequenceGapAsync(
+        HttpResponse response,
+        AppEventBus eventBus,
+        TimeProvider clock,
+        long lastSentSequence,
+        CancellationToken cancellationToken)
+    {
+        AppEventBus.EventReplayResult replayResult = eventBus.Since(lastSentSequence, eventBus.Epoch);
+        if (replayResult.ResyncRequired)
+        {
+            await WriteResyncRequiredAsync(response, eventBus, clock, lastSentSequence, replayResult, cancellationToken);
+            return replayResult.LatestSequence;
+        }
+
+        long updated = lastSentSequence;
+        foreach (AppEvent missed in replayResult.Events)
+        {
+            if (missed.Sequence <= updated)
+            {
+                continue;
+            }
+
+            await WriteSseEventAsync(response, eventBus, missed, cancellationToken);
+            updated = missed.Sequence;
+        }
+
+        return updated;
     }
 
     private static async Task<long?> ReplayRecentAsync(
         HttpResponse response,
         AppEventBus eventBus,
+        TimeProvider clock,
+        long startSequence,
+        bool hasLastEventId,
+        string? parsedEpoch,
+        long parsedLastId,
         int? replay,
         CancellationToken cancellationToken)
     {
-        long lastReplayedSequence = 0;
         try
         {
             await WriteSseCommentAsync(response, "connected", cancellationToken);
 
+            if (hasLastEventId)
+            {
+                AppEventBus.EventReplayResult replayResult = eventBus.Since(parsedLastId, parsedEpoch);
+                if (replayResult.ResyncRequired)
+                {
+                    await WriteResyncRequiredAsync(response, eventBus, clock, parsedLastId, replayResult, cancellationToken);
+                    return replayResult.LatestSequence;
+                }
+
+                long lastReplayed = parsedLastId;
+                foreach (AppEvent past in replayResult.Events)
+                {
+                    await WriteSseEventAsync(response, eventBus, past, cancellationToken);
+                    lastReplayed = Math.Max(lastReplayed, past.Sequence);
+                }
+
+                return lastReplayed;
+            }
+
+            long lastSent = startSequence;
             IEnumerable<AppEvent> recent = replay is int count and > 0 ? eventBus.Recent(Math.Min(count, 100)) : [];
             foreach (AppEvent past in recent)
             {
-                await WriteSseEventAsync(response, past, cancellationToken);
-                lastReplayedSequence = Math.Max(lastReplayedSequence, past.Sequence);
+                await WriteSseEventAsync(response, eventBus, past, cancellationToken);
+                lastSent = Math.Max(lastSent, past.Sequence);
             }
+
+            return lastSent;
         }
         catch (OperationCanceledException)
         {
             return null;
         }
+    }
 
-        return lastReplayedSequence;
+    private static Task WriteResyncRequiredAsync(
+        HttpResponse response,
+        AppEventBus eventBus,
+        TimeProvider clock,
+        long lastEventId,
+        AppEventBus.EventReplayResult replayResult,
+        CancellationToken cancellationToken)
+    {
+        AppEvent resync = new(
+            replayResult.LatestSequence,
+            AppEventTypes.ResyncRequired,
+            clock.GetUtcNow(),
+            new JsonObject
+            {
+                ["lastEventId"] = lastEventId,
+                ["latestSequence"] = replayResult.LatestSequence,
+                ["epoch"] = eventBus.Epoch,
+                ["reason"] = replayResult.Reason
+                    ?? (lastEventId > replayResult.LatestSequence ? "sequence_reset" : "event_buffer_overflow"),
+            });
+        return WriteSseEventAsync(response, eventBus, resync, cancellationToken);
     }
 
     private static async Task<IResult> HandleStopFailureAsync(
@@ -230,9 +332,46 @@ internal static partial class AutomationEndpoints
             response.Value.StatusCode);
     }
 
-    private static async Task WriteSseEventAsync(HttpResponse response, AppEvent evt, CancellationToken cancellationToken)
+    internal static bool TryParseLastEventId(string? raw, out string? epoch, out long sequence)
     {
-        string frame = $"id: {evt.Sequence.ToString(CultureInfo.InvariantCulture)}\nevent: {evt.Type}\ndata: {evt.ToJson().ToJsonString()}\n\n";
+        epoch = null;
+        sequence = 0;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        string trimmed = raw.Trim();
+        int dash = trimmed.IndexOf('-', StringComparison.Ordinal);
+        if (dash < 0)
+        {
+            return long.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out sequence);
+        }
+
+        if (dash == 0 || dash == trimmed.Length - 1)
+        {
+            return false;
+        }
+
+        string epochPart = trimmed[..dash];
+        string sequencePart = trimmed[(dash + 1)..];
+        if (string.IsNullOrWhiteSpace(epochPart)
+            || !long.TryParse(sequencePart, NumberStyles.None, CultureInfo.InvariantCulture, out sequence))
+        {
+            return false;
+        }
+
+        epoch = epochPart;
+        return true;
+    }
+
+    private static async Task WriteSseEventAsync(
+        HttpResponse response,
+        AppEventBus eventBus,
+        AppEvent evt,
+        CancellationToken cancellationToken)
+    {
+        string frame = $"id: {eventBus.FormatEventId(evt.Sequence)}\nevent: {evt.Type}\ndata: {evt.ToJson().ToJsonString()}\n\n";
         await response.WriteAsync(frame, cancellationToken);
         await response.Body.FlushAsync(cancellationToken);
     }

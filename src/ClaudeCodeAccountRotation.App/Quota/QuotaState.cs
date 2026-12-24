@@ -1,9 +1,11 @@
+using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Quota;
 
-internal sealed class QuotaState
+internal sealed class QuotaState(AppEventBus? eventBus = null)
 {
     private const int MaxTrackedFamiliesPerAccount = 16;
 
@@ -16,12 +18,19 @@ internal sealed class QuotaState
     private readonly Dictionary<string, string> _recoveryWarnings =
         new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
+    private AppEventBus? _eventBus = eventBus;
     private DateTimeOffset? _usageLockedUntil;
     private DateTimeOffset? _tokenLockedUntil;
     private bool _inProgress;
     private IReadOnlyDictionary<RefreshOutcomeKind, int>? _lastPassSummary;
     private UsageAlertSnapshot? _alerts;
     private TaskCompletionSource? _run;
+
+    public void AttachEventBus(AppEventBus bus)
+    {
+        ArgumentNullException.ThrowIfNull(bus);
+        Volatile.Write(ref _eventBus, bus);
+    }
 
     public bool InProgress
     {
@@ -122,8 +131,13 @@ internal sealed class QuotaState
 
             _inProgress = true;
             _run = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            return true;
         }
+
+        _ = Volatile.Read(ref _eventBus)?.Publish(AppEventTypes.RefreshState, new JsonObject
+        {
+            ["inProgress"] = true,
+        });
+        return true;
     }
 
     public void EndRun()
@@ -136,6 +150,10 @@ internal sealed class QuotaState
         }
 
         finished?.TrySetResult();
+        _ = Volatile.Read(ref _eventBus)?.Publish(AppEventTypes.RefreshState, new JsonObject
+        {
+            ["inProgress"] = false,
+        });
     }
 
     public UsageSnapshot? LatestFor(AccountEmail account)
@@ -166,14 +184,30 @@ internal sealed class QuotaState
     public UsageSnapshot MergeSnapshot(UsageSnapshot incoming)
     {
         ArgumentNullException.ThrowIfNull(incoming);
+        UsageSnapshot mergedSnapshot;
+        bool updated;
         lock (_mutex)
         {
-            UsageBucketState merged = _latest.TryGetValue(incoming.Account, out UsageBucketState? held)
-                ? held.Merge(incoming)
+            UsageBucketState? prior = _latest.GetValueOrDefault(incoming.Account);
+            UsageBucketState merged = prior is not null
+                ? prior.Merge(incoming)
                 : UsageBucketState.From(incoming);
             _latest[incoming.Account] = merged;
-            return merged.Current;
+            mergedSnapshot = merged.Current;
+            updated = prior is null
+                || mergedSnapshot.CapturedAt > prior.Current.CapturedAt
+                || !prior.Current.Limits.SequenceEqual(mergedSnapshot.Limits);
         }
+
+        if (updated)
+        {
+            _ = Volatile.Read(ref _eventBus)?.Publish(AppEventTypes.QuotaMerged, new JsonObject
+            {
+                ["account"] = incoming.Account.Value,
+            });
+        }
+
+        return mergedSnapshot;
     }
 
     public UsageSnapshot? ObservedFor(AccountEmail account)

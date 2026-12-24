@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
@@ -32,6 +34,8 @@ internal static partial class RosterEndpoints
 
         routes.MapGet("/api/lane-history", static async (
             string? since,
+            int? limit,
+            string? cursor,
             RosterFile rosterFile,
             CancellationToken cancellationToken) =>
         {
@@ -46,8 +50,13 @@ internal static partial class RosterEndpoints
                 from = parsedSince;
             }
 
-            IReadOnlyList<LaneHistoryEntry> entries = await rosterFile.History.ReadAsync(from, cancellationToken);
-            return Results.Ok(new JsonArray([.. entries.Select(static entry => (JsonNode)entry.ToJson())]));
+            if (limit is null && cursor is null)
+            {
+                IReadOnlyList<LaneHistoryEntry> entries = await rosterFile.History.ReadAsync(from, cancellationToken);
+                return Results.Ok(new JsonArray([.. entries.Select(static entry => (JsonNode)entry.ToJson())]));
+            }
+
+            return await ReadPagedLaneHistoryAsync(from, limit, cursor, rosterFile, cancellationToken);
         });
 
         mutations.MapPatch("/accounts/{email}", static (
@@ -100,6 +109,12 @@ internal static partial class RosterEndpoints
             return Results.BadRequest(new { error = directory.Error });
         }
 
+        Result<bool?, string> acknowledgeSharedBrowserProfile = ParseOptionalBool(body, "acknowledgeSharedBrowserProfile");
+        if (acknowledgeSharedBrowserProfile.IsFailure)
+        {
+            return Results.BadRequest(new { error = acknowledgeSharedBrowserProfile.Error });
+        }
+
         (SubscriptionTierVerdict verdict, string? reason) = await JudgeAsync(email, services, cancellationToken);
         if (verdict == SubscriptionTierVerdict.Refused)
         {
@@ -113,7 +128,8 @@ internal static partial class RosterEndpoints
             browser.Value,
             directory.Value,
             Paused: false,
-            Text(body, "notes"));
+            Text(body, "notes"),
+            AcknowledgeSharedBrowserProfile: acknowledgeSharedBrowserProfile.Value ?? false);
         bool added = false;
         await services.RosterFile.UpdateAsync(
             roster =>
@@ -420,6 +436,12 @@ internal static partial class RosterEndpoints
             return Results.BadRequest(new { error = apiCreditExhausted.Error });
         }
 
+        Result<bool?, string> acknowledgeSharedBrowserProfile = ParseOptionalBool(body, "acknowledgeSharedBrowserProfile");
+        if (acknowledgeSharedBrowserProfile.IsFailure)
+        {
+            return Results.BadRequest(new { error = acknowledgeSharedBrowserProfile.Error });
+        }
+
         RosterEdit edit = new(
             body,
             browser.Value,
@@ -429,7 +451,8 @@ internal static partial class RosterEndpoints
             ciRoles.Value,
             removeCiRoles.Value,
             apiCreditResetDay.Value,
-            apiCreditExhausted.Value);
+            apiCreditExhausted.Value,
+            acknowledgeSharedBrowserProfile.Value);
         IResult? refusal = null;
         RosterEntry? updated = null;
         DateTimeOffset now = services.Clock.GetUtcNow();
@@ -473,7 +496,8 @@ internal static partial class RosterEndpoints
         IReadOnlyList<CiRoleAssignment>? CiRoles,
         IReadOnlyList<CiRole> RemovedCiRoles,
         int? ApiCreditResetDay,
-        bool? ApiCreditExhausted)
+        bool? ApiCreditExhausted,
+        bool? AcknowledgeSharedBrowserProfile)
     {
         public bool Names(string property) => Body.ContainsKey(property);
 
@@ -521,6 +545,9 @@ internal static partial class RosterEndpoints
             Alias = edit.Names("alias") ? Text(edit.Body, "alias") : existing.Alias,
             Browser = edit.Names("browser") ? edit.Browser : existing.Browser,
             BrowserProfileDirectory = edit.Names("browserProfileDirectory") ? edit.BrowserProfileDirectory : existing.BrowserProfileDirectory,
+            AcknowledgeSharedBrowserProfile = edit.Names("acknowledgeSharedBrowserProfile")
+                ? edit.AcknowledgeSharedBrowserProfile ?? false
+                : existing.AcknowledgeSharedBrowserProfile,
             Paused = Flag(edit.Body, "paused") ?? existing.Paused,
             Notes = edit.Names("notes") ? Text(edit.Body, "notes") : existing.Notes,
             CiTokenGeneratedOn = date,

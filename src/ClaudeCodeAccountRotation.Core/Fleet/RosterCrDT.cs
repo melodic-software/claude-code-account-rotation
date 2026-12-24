@@ -473,6 +473,7 @@ public static partial class RosterCrDT
         {
             Browser = source?.Browser,
             BrowserProfileDirectory = source?.BrowserProfileDirectory,
+            AcknowledgeSharedBrowserProfile = source?.AcknowledgeSharedBrowserProfile ?? false,
             ConsoleApiKeySetOn = source?.ConsoleApiKeySetOn,
             AdminKeySetOn = source?.AdminKeySetOn,
             CiTokenStoredOn = source?.CiTokenStoredOn,
