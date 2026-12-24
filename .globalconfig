@@ -1,4 +1,0 @@
-is_global = true
-
-# outside-limit: ASP.NET Core and console entry points have no synchronization context to capture: https://learn.microsoft.com/dotnet/fundamentals/code-analysis/quality-rules/ca2007#when-to-suppress-warnings
-dotnet_diagnostic.CA2007.severity = none

@@ -96,7 +96,6 @@ jobs:
           global.json
           nuget.config
           .editorconfig
-          .globalconfig
           src/**
           tests/ClaudeCodeAccountRotation.App.Tests/**
           tests/ClaudeCodeAccountRotation.Core.Tests/**
