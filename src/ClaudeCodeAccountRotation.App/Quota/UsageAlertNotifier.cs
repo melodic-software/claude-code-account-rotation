@@ -12,13 +12,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Quota;
 
-/// <summary>
-/// Turns the alerts a pass computed into desktop notifications, each threshold
-/// once per window (<see cref="AlertLatch"/>). The latch is kept in
-/// <c>alert-latch.json</c> under app data, so a restart does not notify again
-/// for a window that already fired. A notification names the account, the CI
-/// roles it backs, and the best spare account. It never acts.
-/// </summary>
 internal sealed partial class UsageAlertNotifier
 {
     public const string FileName = "alert-latch.json";
@@ -73,7 +66,6 @@ internal sealed partial class UsageAlertNotifier
         }
     }
 
-    /// <summary>The notification's two lines. Percentages are whole numbers, as the cards show them.</summary>
     internal static (string Title, string Body) Text(
         UsageAlert alert,
         Roster roster,

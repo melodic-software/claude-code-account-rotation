@@ -15,7 +15,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Accounts;
 
-/// <summary>Outcome of one API key auto-rotation pass.</summary>
 internal sealed record ApiKeyAutoRotationPassResult(
     bool Skipped,
     bool RateLimited,
@@ -27,14 +26,6 @@ internal sealed record ApiKeyAutoRotationPassResult(
     string Summary,
     string? Error);
 
-/// <summary>
-/// Single-pass coordinator for unattended CI Console API key rotation:
-/// clears accounts whose monthly reset window has passed, detects non-fork
-/// <c>key-credit-stop-*</c> artifacts across configured lane repositories,
-/// rotates exhausted accounts' keyed roles to the next eligible zero-billing
-/// spare, sets <c>METERED_API_KEYS_ENABLED=false</c> when zero eligible spares
-/// remain, and re-enables it (<c>true</c>) once a reset account becomes eligible again.
-/// </summary>
 internal sealed partial class ApiKeyAutoRotationCoordinator(
     ClaudeCodeAccountRotationConfiguration configuration,
     RosterFile rosterFile,
@@ -660,13 +651,6 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         return read;
     }
 
-    /// <summary>
-    /// Reads the switch and the tool's own record again and fails when either no
-    /// longer is what the pass decided on. Asked before each step that pushes a key,
-    /// turns keys on, or records a disable as the tool's own, so a change made
-    /// during the pass wins. A value other than the tool's own stop also ends its
-    /// record; after an unexpected one the next pass notifies.
-    /// </summary>
     private async Task<Result<Unit, string>> StillAsReadAsync(string organization, string? costGate, bool ownsDisable, List<string> errors)
     {
         Result<string?, GhApiFailure> now = await ReadCostGateAsync(organization, errors, CancellationToken.None);
@@ -687,11 +671,6 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             : Result<Unit, string>.Failure($"{CostGate.Name} was changed during this check.");
     }
 
-    /// <summary>
-    /// Writes the switch when it is still as <paramref name="costGate"/> was read. A
-    /// disable is also written when that can't be confirmed, but then without a
-    /// record, because the record is what lets a later pass turn keys back on.
-    /// </summary>
     private async Task<CostGateWrite> TrySetCostGateAsync(
         string organization,
         string? costGate,
@@ -780,7 +759,6 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         return false;
     }
 
-    /// <summary>One notification per organization until its switch holds a normal value again, also across a restart.</summary>
     private async Task NotifyUnexpectedValueOnceAsync(string organization)
     {
         if (stateFile.Snapshot.IsUnexpectedValueNotified(organization))
@@ -792,7 +770,6 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         await NotifyBestEffortAsync("API key switch needs fixing", $"{organization}: exhausted keys were not rotated. Set {CostGate.Name} to lowercase true or false.");
     }
 
-    /// <summary>One notification per organization, on the second pass in a row in which a disable failed.</summary>
     private async Task CountFailedStopAsync(string organization)
     {
         int passes = stateFile.Snapshot.FailedStopPassesFor(organization) + 1;
@@ -824,7 +801,6 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
             LastError = error,
         });
 
-    /// <summary>Null once the state file is written, or the type name of the failure, which is logged.</summary>
     private async Task<string?> TryUpdateMarksAsync(Func<ApiKeyAutoRotationSnapshot, ApiKeyAutoRotationSnapshot> change)
     {
         try

@@ -4,20 +4,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>
-/// The credential files this tool sets aside and never deletes on its own:
-/// <c>quarantine/</c> (duplicate lineages and stranded temporaries),
-/// <c>quarantine/superseded/</c> (older families and dead parked logins) and
-/// <c>recovery/stale/</c> (recovery files a folder no longer matched).
-/// <para>
-/// It lists them by name, size and age, and deletes only the ones the operator
-/// names and confirms. It never opens a file, so no credential content can reach
-/// a response or a log line. A name is deleted only when it is in the listing
-/// taken under the gate, which is what keeps a request from reaching anything
-/// outside the three folders: the listing never leaves them and never follows a
-/// link, whether inside an area or on the way from app data to it.
-/// </para>
-/// </summary>
 internal sealed partial class OldCredentialFiles(
     SwitchOptions options,
     CredentialMutationGate gate,
@@ -51,12 +37,6 @@ internal sealed partial class OldCredentialFiles(
     public const string MutationInProgress = "MutationInProgress";
     public const string SwitchInFlight = "SwitchInFlight";
 
-    /// <summary>
-    /// Deletes each named file that is in the current listing and refuses every
-    /// other name. Fails, deleting nothing, while another credential change holds
-    /// the gate or a switch or hand-off journal is open: a resumed hand-off reads
-    /// a superseded file's presence as proof its quarantine step already ran.
-    /// </summary>
     public async Task<Result<OldCredentialDeletion, string>> DeleteAsync(IReadOnlyList<string> names, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(names);
@@ -156,7 +136,6 @@ internal sealed partial class OldCredentialFiles(
         }
     }
 
-    /// <summary>An area folder removed after the existence check lists as empty, not as a failure.</summary>
     private static IEnumerable<string> FilesUnder(string root)
     {
         try
@@ -186,10 +165,6 @@ internal sealed partial class OldCredentialFiles(
         }
     }
 
-    /// <summary>
-    /// Removes the per-entry folders a quarantine move created once their last
-    /// file is gone, stopping at the area's own folder, which is never removed.
-    /// </summary>
     private static void RemoveEmptyParents(ListedFile entry)
     {
         string? directory = Path.GetDirectoryName(entry.FullPath);
@@ -202,10 +177,6 @@ internal sealed partial class OldCredentialFiles(
         }
     }
 
-    /// <summary>
-    /// Whether the area's folder, or any folder between it and the app data
-    /// directory, is a link, which would take the listing outside app data.
-    /// </summary>
     private bool LinkedOnTheWay(string root)
     {
         for (string? directory = Path.TrimEndingDirectorySeparator(root);
@@ -224,7 +195,6 @@ internal sealed partial class OldCredentialFiles(
     private string Relative(string path) =>
         Path.GetRelativePath(_appData, path).Replace(Path.DirectorySeparatorChar, '/');
 
-    /// <summary>Null for a file a switch moved away after the walk found it.</summary>
     private static OldCredentialView? View(ListedFile entry, DateTimeOffset now)
     {
         try
@@ -253,7 +223,6 @@ internal sealed partial class OldCredentialFiles(
     private sealed record ListedFile(string Area, string Root, string FullPath, string RelativePath);
 }
 
-/// <summary>One old credential file as the page lists it: where it is, never what it holds.</summary>
 internal sealed record OldCredentialView(string Path, string Area, long SizeBytes, DateTimeOffset ModifiedAt, long AgeSeconds);
 
 internal sealed record OldCredentialRefusal(string Path, string Reason);
