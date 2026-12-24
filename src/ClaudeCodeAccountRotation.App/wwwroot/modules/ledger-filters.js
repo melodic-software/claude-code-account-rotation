@@ -50,6 +50,20 @@ function baseMachineChoices(hasRemotePeers) {
   return choices;
 }
 
+export function buildSearchBox(state, onStateChange, { focusKey, placeholder, label }) {
+  const box = el("label", "search-box");
+  box.appendChild(icon("search", { size: 15, className: "search-icon" }));
+  const search = el("input");
+  search.type = "search";
+  search.setAttribute("data-focus-key", focusKey);
+  search.placeholder = placeholder;
+  search.setAttribute("aria-label", label);
+  search.value = state.search || "";
+  search.addEventListener("input", () => onStateChange({ search: search.value, page: 1 }));
+  box.appendChild(search);
+  return box;
+}
+
 export function buildMachineFilterControl(dashboard, state, onStateChange) {
   const peers = Array.isArray(dashboard?.remotePeers) ? dashboard.remotePeers : [];
   const current = resolveEffectiveMachineFilter(state.machineFilter, dashboard);

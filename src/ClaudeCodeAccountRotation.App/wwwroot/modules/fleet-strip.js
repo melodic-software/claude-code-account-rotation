@@ -29,7 +29,7 @@ import {
   scopeMachineGroups,
 } from "./fleet-domain.js";
 import { icon } from "./icons.js";
-import { releaseLane, switchLane } from "./matrix-cells.js";
+import { laneTitleOf, releaseLane, switchLane } from "./matrix-cells.js";
 import { meterTicks } from "./roles.js";
 
 export function bestLocalCandidate(sideName, accounts, dashboard, sides, at) {
@@ -80,7 +80,7 @@ function buildChipHead(lane, account, say, hasPrompt) {
   head.appendChild(
     buildChipWhere(
       resolveLaneBeaconClass(lane, account, say, hasPrompt),
-      `${lane.machineLabel} \u00b7 ${lane.label}`,
+      laneTitleOf(lane),
       lane.versionDrift,
     ),
   );
@@ -119,7 +119,7 @@ function isLaneActionBusy(api, actionKey) {
 
 function buildQuickSwitchButton(lane, candidate, accounts, dashboard, api) {
   const targetName = uniqueName(candidate, accounts);
-  const laneTitle = `${lane.machineLabel} \u00b7 ${lane.label}`;
+  const laneTitle = laneTitleOf(lane);
   const actionKey =
     lane.isLocal && lane.isNative
       ? `switch:local:${candidate.email}`
@@ -154,7 +154,7 @@ function buildQuickSwitchButton(lane, candidate, accounts, dashboard, api) {
 }
 
 function buildReleaseIconButton(lane, accountName, dashboard, api) {
-  const laneTitle = `${lane.machineLabel} \u00b7 ${lane.label}`;
+  const laneTitle = laneTitleOf(lane);
   const actionKey = lane.isLocal
     ? `release:${lane.side}`
     : `release:${lane.machineId}:${lane.side}`;
@@ -343,7 +343,7 @@ function buildLaneChip(lane, ctx) {
   const chip = el("article", cls);
   chip.dataset.machine = lane.machineId;
   chip.dataset.side = lane.side;
-  chip.setAttribute("aria-label", `${lane.machineLabel} \u00b7 ${lane.label}`);
+  chip.setAttribute("aria-label", laneTitleOf(lane));
   chip.appendChild(buildChipHead(lane, account, say, hasPrompt));
   chip.appendChild(
     buildChipMain({ lane, account, accounts, dashboard, sides, at, api, onInspect, needsSwitch }),

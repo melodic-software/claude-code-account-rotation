@@ -32,7 +32,7 @@ internal sealed class SessionFamilyLoginAdmission(
             {
                 return (
                     LoginSessionState.Failed,
-                    "That login was refused: the browser signed in as " + other.Value + ", not " + expectedEmail.Value
+                    ClaudeCliLoginSessionRunner.RefusedPrefix + "the browser signed in as " + other.Value + ", not " + expectedEmail.Value
                         + ". Log in again and pick " + expectedEmail.Value + " at the sign-in step.");
             }
 
@@ -40,9 +40,9 @@ internal sealed class SessionFamilyLoginAdmission(
             {
                 _ = await logout.LogoutAsync(stagingFolder, cancellationToken);
                 string why = signedInAs is null
-                    ? "the CLI did not report which address signed in, and a login that cannot be tied to this row is refused rather than admitted"
-                    : reason ?? "the CLI did not report what kind of account signed in, and a tier that cannot be read is refused rather than admitted";
-                return (LoginSessionState.Failed, "That login was refused: " + why + ".");
+                    ? ClaudeCliLoginSessionRunner.UnnamedAddressReason
+                    : reason ?? ClaudeCliLoginSessionRunner.UnreadableTierReason;
+                return (LoginSessionState.Failed, ClaudeCliLoginSessionRunner.RefusedPrefix + why + ".");
             }
 
             Result<CredentialPair, string> stagedPair = await ReadStagedPairAsync(stagingFolder, cancellationToken);

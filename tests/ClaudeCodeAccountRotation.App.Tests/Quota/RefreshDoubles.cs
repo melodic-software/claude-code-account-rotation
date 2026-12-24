@@ -145,6 +145,8 @@ internal sealed class FaultyPairStore(ICredentialPairStore inner) : ICredentialP
 {
     public static IOException Locked => new("the credential file is locked by another process");
 
+    public Exception? ThrowOnReadLiveWith { get; set; }
+
     public Exception? ThrowOnWriteWith { get; set; }
 
     public string? RefuseWriteWith { get; set; }
@@ -152,7 +154,7 @@ internal sealed class FaultyPairStore(ICredentialPairStore inner) : ICredentialP
     public int WriteAttempts { get; private set; }
 
     public Task<CredentialPair?> ReadLiveAsync(CancellationToken cancellationToken) =>
-        inner.ReadLiveAsync(cancellationToken);
+        ThrowOnReadLiveWith is Exception fault ? Task.FromException<CredentialPair?>(fault) : inner.ReadLiveAsync(cancellationToken);
 
     public Task<CredentialPair?> ReadParkedAsync(string folderPath, CancellationToken cancellationToken) =>
         inner.ReadParkedAsync(folderPath, cancellationToken);

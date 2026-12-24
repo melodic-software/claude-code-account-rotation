@@ -65,6 +65,21 @@ public sealed class LiveUsageReadTests
     }
 
     [Fact]
+    public async Task ALiveFileThatCannotBeReadCostsOnlyTheLiveAccountItsTurn()
+    {
+        using RefreshHarness harness = await LiveAsync();
+        harness.Store.ThrowOnReadLiveWith = new UnauthorizedAccessException("access denied");
+        await harness.ParkAsync("b@example.com", "refresh-b", harness.Valid, Token);
+        harness.Usage.Answers.Enqueue(ScriptedUsage.Ok());
+
+        await harness.Engine.RunAsync(RefreshRequest.All, Token);
+
+        harness.OutcomeFor("live@example.com")!.Message.ShouldBe(RefreshMessages.LiveIdentityUnverified);
+        harness.OutcomeFor("b@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.Read);
+        harness.Usage.Calls.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task AnAnswerFromAnotherLiveAccountIsDiscarded()
     {
         using RefreshHarness harness = await LiveAsync();

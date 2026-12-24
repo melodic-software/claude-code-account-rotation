@@ -5,12 +5,12 @@ import {
   oldCredentialQuestion,
   pluralize,
 } from "../domain.js";
-import { icon } from "../icons.js";
 import {
   buildActiveFilterPills,
   buildArrangedItems,
   buildFiltersFlyout,
   buildMachineFilterControl,
+  buildSearchBox,
   buildStatusChips,
 } from "../ledger-filters.js";
 import { renderLedgerGrid } from "../ledger-grid.js";
@@ -28,7 +28,6 @@ export function createAccountsView() {
   let oldCreds = null;
   let oldCredsLoaded = false;
   let historyState = null;
-  let historyLoaded = false;
 
   function render(ctx) {
     const {
@@ -66,17 +65,13 @@ export function createAccountsView() {
     root.appendChild(header);
 
     const toolbar = el("div", "view-toolbar");
-    const searchWrap = el("label", "search-box");
-    searchWrap.appendChild(icon("search", { size: 15, className: "search-icon" }));
-    const search = el("input");
-    search.type = "search";
-    search.setAttribute("data-focus-key", "accounts-search");
-    search.placeholder = "Search accounts, emails, or notes (/)";
-    search.setAttribute("aria-label", "Search accounts directory");
-    search.value = state.search || "";
-    search.addEventListener("input", () => onStateChange({ search: search.value, page: 1 }));
-    searchWrap.appendChild(search);
-    toolbar.appendChild(searchWrap);
+    toolbar.appendChild(
+      buildSearchBox(state, onStateChange, {
+        focusKey: "accounts-search",
+        placeholder: "Search accounts, emails, or notes (/)",
+        label: "Search accounts directory",
+      }),
+    );
 
     const controls = el("div", "toolbar-controls");
     controls.appendChild(buildStatusChips(state, counts, onStateChange));
@@ -170,14 +165,10 @@ export function createAccountsView() {
       box.dataset.area = entry.area;
       label.appendChild(box);
       const textWrap = el("span");
-      const fullLine = oldCredentialLine(entry);
-      const pathEnd = entry.path.length;
-      if (fullLine.startsWith(entry.path)) {
-        textWrap.appendChild(el("span", "mono", entry.path));
-        textWrap.appendChild(document.createTextNode(fullLine.slice(pathEnd)));
-      } else {
-        textWrap.textContent = fullLine;
-      }
+      textWrap.appendChild(el("span", "mono", entry.path));
+      textWrap.appendChild(
+        document.createTextNode(oldCredentialLine(entry).slice(entry.path.length)),
+      );
       label.appendChild(textWrap);
       li.appendChild(label);
       list.appendChild(li);
@@ -229,12 +220,11 @@ export function createAccountsView() {
     const head = el("div", "card-head-row");
     head.appendChild(el("h2", "card-title", "Role activity log (last 30 days)"));
     const loadBtn = actionButton(
-      historyLoaded ? "Reload" : "Load history",
+      historyState ? "Reload" : "Load history",
       "btn secondary sm",
       async () => {
         loadBtn.disabled = true;
         historyState = await api.fetchLaneHistory();
-        historyLoaded = true;
         loadBtn.disabled = false;
         onRerender();
       },
@@ -242,7 +232,7 @@ export function createAccountsView() {
     head.appendChild(loadBtn);
     card.appendChild(head);
 
-    if (!historyLoaded) {
+    if (!historyState) {
       card.appendChild(
         el("p", "muted", "View CI token and API key role changes from the last 30 days."),
       );
@@ -250,8 +240,8 @@ export function createAccountsView() {
     }
 
     const list = el("ul", "history-list");
-    if (!historyState?.ok) {
-      const suffix = historyState?.status ? ` (HTTP ${historyState.status})` : "";
+    if (!historyState.ok) {
+      const suffix = historyState.status ? ` (HTTP ${historyState.status})` : "";
       list.appendChild(el("li", null, `Could not read the history${suffix}`));
     } else if (historyState.entries?.length) {
       for (const entry of historyState.entries.slice().reverse()) {

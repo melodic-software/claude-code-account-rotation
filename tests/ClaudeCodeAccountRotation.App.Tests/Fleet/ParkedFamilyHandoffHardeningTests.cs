@@ -14,6 +14,7 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
 
@@ -407,6 +408,54 @@ public sealed class ParkedFamilyHandoffHardeningTests
     }
 
     [Fact]
+    public async Task APullLeavesNoDecryptedCredentialsInMemoryItOwned()
+    {
+        List<ReadOnlyMemory<byte>> unsealed = [];
+        await using var mesh = InProcessPeerMesh.Create(laptopOverrides: services =>
+        {
+            ServiceDescriptor real = services.Last(static service => service.ServiceType == typeof(IPeerCrypto));
+            services.Replace(ServiceDescriptor.Singleton<IPeerCrypto>(provider =>
+                new RecordingCrypto((IPeerCrypto)real.ImplementationFactory!(provider), unsealed)));
+        });
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
+        _ = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-zeroed", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(r => r.With(new RosterEntry(beta)), Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        Result<ParkedFamilyPullResult, string> pulled = await mesh.Laptop.Services
+            .GetRequiredService<ParkedFamilyHandoffService>()
+            .TryPullFromFleetAsync(beta, Token);
+
+        pulled.IsSuccess.ShouldBeTrue(pulled.IsFailure ? pulled.Error : null);
+        byte[] left = unsealed.ShouldHaveSingleItem().ToArray();
+        left.ShouldNotBeEmpty();
+        left.ShouldAllBe(static value => value == 0);
+    }
+
+    private sealed class RecordingCrypto(IPeerCrypto inner, List<ReadOnlyMemory<byte>> unsealed) : IPeerCrypto
+    {
+        public Result<PeerSignature, string> Sign(ReadOnlyMemory<byte> message) => inner.Sign(message);
+
+        public Result<bool, string> Verify(ReadOnlyMemory<byte> message, PeerSignature signature, MachineId expectedSigner) =>
+            inner.Verify(message, signature, expectedSigner);
+
+        public Result<SealedPeerPayload, string> Seal(ReadOnlyMemory<byte> plaintext, MachineId recipient, ReadOnlyMemory<byte> associatedData) =>
+            inner.Seal(plaintext, recipient, associatedData);
+
+        public Result<ReadOnlyMemory<byte>, string> Unseal(SealedPeerPayload payload, MachineId expectedSender, ReadOnlyMemory<byte> associatedData)
+        {
+            Result<ReadOnlyMemory<byte>, string> opened = inner.Unseal(payload, expectedSender, associatedData);
+            unsealed.Add(opened.Value);
+            return opened;
+        }
+    }
+
+    [Fact]
     public async Task UnreadableRetiredReceiptsFailClosedWithoutReclaimingOrOverwritingReceipts()
     {
         await using var mesh = InProcessPeerMesh.Create();
@@ -574,6 +623,41 @@ public sealed class ParkedFamilyHandoffHardeningTests
         SingleAck(mesh)["accepted"]!.GetValue<bool>().ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task StartupStopsWaitingForASourceThatDoesNotAnswerAndKeepsItsPendingAcks()
+    {
+        SilentPeerTransport silent = new(TimeSpan.FromSeconds(10));
+        AppFactory laptop = new();
+        await WritePendingAckForDesktopAsync(laptop, "silentsource0001");
+        await WritePendingAckForDesktopAsync(laptop, "silentsource0002");
+
+        await using var mesh = InProcessPeerMesh.Create(
+            laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(silent)),
+            laptopFactory: laptop);
+
+        silent.Asked.ShouldBeGreaterThan(0);
+        silent.WaitedOut.ShouldBe(0);
+        Directory.GetFiles(PendingAcksDirectory(laptop), "*.json").Length.ShouldBe(2);
+    }
+
+    private static string PendingAcksDirectory(AppFactory factory) =>
+        Path.Combine(factory.AppData, "state", ParkedFamilyHandoffService.PendingAcksDirectoryName);
+
+    private static async Task WritePendingAckForDesktopAsync(AppFactory factory, string handoffId)
+    {
+        Directory.CreateDirectory(PendingAcksDirectory(factory));
+        await AtomicJsonFile.WriteAsync(
+            Path.Combine(PendingAcksDirectory(factory), handoffId + ".json"),
+            new JsonObject
+            {
+                ["handoffId"] = handoffId,
+                ["sourceMachine"] = InProcessPeerMesh.DesktopId.Value,
+                ["email"] = BetaEmail,
+                ["fingerprint"] = CredentialFiles.Pair("refresh-" + handoffId).Fingerprint.Sha256Hex,
+            },
+            Token);
+    }
+
     private static async Task<AccountEmail> ArrangeSpareBetaOnDesktopAsync(InProcessPeerMesh mesh, string refreshToken)
     {
         AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
@@ -699,4 +783,27 @@ public sealed class ParkedFamilyHandoffHardeningTests
 
     private static JsonObject SingleAck(InProcessPeerMesh mesh) =>
         JsonNode.Parse(mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/families/pull/ack").Payload)!.AsObject();
+
+    private sealed class SilentPeerTransport(TimeSpan timeout) : IPeerTransport
+    {
+        private int _asked;
+        private int _waitedOut;
+
+        public int Asked => Volatile.Read(ref _asked);
+
+        public int WaitedOut => Volatile.Read(ref _waitedOut);
+
+        public PeerTransportKind Kind => PeerTransportKind.DirectMesh;
+
+        public async Task<Result<PeerTransportResponse, string>> SendAsync(PeerTransportRequest request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _asked);
+            await Task.Delay(timeout, cancellationToken);
+            Interlocked.Increment(ref _waitedOut);
+            return Result<PeerTransportResponse, string>.Failure("the source did not answer");
+        }
+
+        public Task<Result<Unit, string>> ProbeAsync(TargetId target, CancellationToken cancellationToken) =>
+            Task.FromResult(Result<Unit, string>.Failure("the source did not answer"));
+    }
 }

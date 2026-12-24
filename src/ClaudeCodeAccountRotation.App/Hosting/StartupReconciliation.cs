@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
@@ -336,29 +335,7 @@ internal sealed partial class StartupReconciliation(
             quarantineDir,
             parsed is null ? Path.GetFileName(sourcePath) : FileSystemCredentialPairStore.FileName);
 
-        if (File.Exists(destination))
-        {
-            StagedImportCredentialPairStore.DeleteIfPresent(sourcePath);
-            return;
-        }
-
-        Directory.CreateDirectory(quarantineDir);
-        if (SameVolume.MoveByRename(sourcePath, destination, rename: null) == 0)
-        {
-            return;
-        }
-
-        byte[] content = await SharedFileReader.ReadAllBytesAsync(sourcePath, cancellationToken);
-        try
-        {
-            AtomicBytesFile.WriteOwnerOnly(destination, content);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(content);
-        }
-
-        StagedImportCredentialPairStore.DeleteIfPresent(sourcePath);
+        await StagedImportCredentialPairStore.QuarantineAsync(sourcePath, destination, cancellationToken);
     }
 
     private async Task ReconcileOrphanedLoginStagingAsync(CancellationToken cancellationToken)
@@ -461,7 +438,9 @@ internal sealed partial class StartupReconciliation(
 
         try
         {
-            (int reclaimed, int acksReplayed) = await services.ParkedFamilyHandoff.ReconcileAsync(cancellationToken);
+            (int reclaimed, int acksReplayed) = await services.ParkedFamilyHandoff.ReconcileAsync(
+                ParkedFamilyHandoffService.StartupAckSendLimit,
+                cancellationToken);
             if (reclaimed > 0 || acksReplayed > 0)
             {
                 LogParkedHandoffsReconciled(reclaimed, acksReplayed);

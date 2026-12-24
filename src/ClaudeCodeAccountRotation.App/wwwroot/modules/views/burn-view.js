@@ -22,6 +22,7 @@ import {
   buildActiveFilterPills,
   buildArrangedItems,
   buildFiltersFlyout,
+  buildSearchBox,
 } from "../ledger-filters.js";
 import { renderLedgerGrid } from "../ledger-grid.js";
 import { renderActionableNotices } from "../notices.js";
@@ -293,17 +294,13 @@ function buildToolbar(dashboard, state, onStateChange, filterFlyoutOpen) {
   const counts = filterCounts(accounts, at, dashboard);
 
   const bar = el("div", "view-toolbar");
-  const searchWrap = el("label", "search-box");
-  searchWrap.appendChild(icon("search", { size: 15, className: "search-icon" }));
-  const search = el("input");
-  search.type = "search";
-  search.setAttribute("data-focus-key", "burn-search");
-  search.placeholder = "Search accounts, emails, or roles (/)";
-  search.setAttribute("aria-label", "Search accounts");
-  search.value = state.search || "";
-  search.addEventListener("input", () => onStateChange({ search: search.value, page: 1 }));
-  searchWrap.appendChild(search);
-  bar.appendChild(searchWrap);
+  bar.appendChild(
+    buildSearchBox(state, onStateChange, {
+      focusKey: "burn-search",
+      placeholder: "Search accounts, emails, or roles (/)",
+      label: "Search accounts",
+    }),
+  );
 
   const controls = el("div", "toolbar-controls");
 

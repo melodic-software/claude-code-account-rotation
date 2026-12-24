@@ -78,6 +78,9 @@ public static class UsageAlerts
             conflictPolicy);
     }
 
-    private static IEnumerable<UsageLimit> Open(IReadOnlyList<UsageLimit> limits, DateTimeOffset now) =>
-        limits.Where(limit => (limit.Kind is LimitKind.Session or LimitKind.WeeklyAll or LimitKind.WeeklyScoped) && !limit.HasResetBy(now));
+    public static IEnumerable<UsageLimit> Open(IReadOnlyList<UsageLimit> limits, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(limits);
+        return limits.Where(limit => (limit.Kind is LimitKind.Session or LimitKind.WeeklyAll or LimitKind.WeeklyScoped) && !limit.HasResetBy(now));
+    }
 }

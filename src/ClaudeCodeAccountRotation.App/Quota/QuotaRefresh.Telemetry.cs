@@ -55,6 +55,9 @@ internal sealed partial class QuotaRefresh
     [LoggerMessage(Level = LogLevel.Warning, Message = "the live account {Account} was not read: a credential change held the gate past the pass's wait")]
     private partial void LogLiveRepairBusy(string account);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the live account was not read: the check of its identity failed ({Failure})")]
+    private partial void LogLiveRepairFailed(string failure);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "the refresh pass could not be built ({Failure})")]
     private partial void LogPassFailed(string failure);
 

@@ -6,6 +6,7 @@ import {
   confirmAction,
   costQuestions,
   el,
+  iconTextButton,
 } from "../dom.js";
 import { PERCENT_MAX, pluralize, uniqueName } from "../domain.js";
 import { icon } from "../icons.js";
@@ -204,23 +205,18 @@ function buildAssignHeader(options) {
   }
 
   if (roles.length) {
-    const smartBtn = el("button", "btn secondary sm");
-    smartBtn.type = "button";
-    smartBtn.appendChild(icon("sparkles", { size: 14 }));
-    smartBtn.appendChild(el("span", null, "Smart fill"));
+    const smartBtn = iconTextButton("Smart fill", "sparkles", "btn secondary sm", onSmartFill);
     smartBtn.title = "Pack all CI roles onto the top burn-order account";
-    smartBtn.addEventListener("click", onSmartFill);
     headerActions.appendChild(smartBtn);
   }
 
-  const ksBtn = el("button", `btn ${killSwitchesOpen ? "secondary" : "quiet"} sm`);
-  ksBtn.type = "button";
-  ksBtn.setAttribute("aria-expanded", String(Boolean(killSwitchesOpen)));
-  ksBtn.appendChild(icon("shield", { size: 14 }));
-  ksBtn.appendChild(
-    el("span", null, killSwitchCount > 0 ? `Kill switches (${killSwitchCount})` : "Kill switches"),
+  const ksBtn = iconTextButton(
+    killSwitchCount > 0 ? `Kill switches (${killSwitchCount})` : "Kill switches",
+    "shield",
+    `btn ${killSwitchesOpen ? "secondary" : "quiet"} sm`,
+    onToggleKillSwitches,
   );
-  ksBtn.addEventListener("click", onToggleKillSwitches);
+  ksBtn.setAttribute("aria-expanded", String(Boolean(killSwitchesOpen)));
   headerActions.appendChild(ksBtn);
 
   header.appendChild(headerActions);

@@ -42,6 +42,18 @@ public sealed class UsageAlertNotifierTests : IDisposable
         body.ShouldBe("Backs CI role AUTOMATIONS. Past the 70% warning. Best spare: spare@example.com (10% used).");
     }
 
+    [Fact]
+    public async Task TheSpareFigureLeavesOutAWindowTheChoiceNeverCounted()
+    {
+        RecordingDesktopNotifier desktop = new();
+        static IReadOnlyList<UsageLimit> WithUnknown(AccountEmail email) =>
+            [.. Limits(email), new UsageLimit("monthly_new", LimitKind.Unknown, null, 95, null, _reset, null, IsActive: true)];
+
+        await Notifier(desktop).NotifyAsync(Alerts(), Roster(), WithUnknown, _now, TestContext.Current.CancellationToken);
+
+        desktop.Shown.Single().Body.ShouldEndWith("Best spare: spare@example.com (10% used).");
+    }
+
     private static Func<AccountEmail, IReadOnlyList<UsageLimit>> FiveHour(double percent, DateTimeOffset resets) => email => email == _ci
         ? [new UsageLimit("session", LimitKind.Session, "session", percent, null, resets, null, IsActive: true)]
         : [new UsageLimit("weekly_all", LimitKind.WeeklyAll, "weekly", 10, null, _reset, null, IsActive: true)];

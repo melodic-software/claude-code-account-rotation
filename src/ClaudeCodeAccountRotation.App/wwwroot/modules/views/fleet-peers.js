@@ -1,4 +1,12 @@
-import { actionButton, addOption, confirmAction, el, labeled, restoreFocus } from "../dom.js";
+import {
+  actionButton,
+  addOption,
+  confirmAction,
+  el,
+  iconTextButton,
+  labeled,
+  restoreFocus,
+} from "../dom.js";
 import { headroom, uniqueName } from "../domain.js";
 import {
   deleteRemotePeer,
@@ -22,7 +30,6 @@ import {
   shortSideLabel,
   shortVersion,
 } from "../fleet-domain.js";
-import { icon } from "../icons.js";
 import { confirmAndReleaseRemoteSide } from "../matrix-cells.js";
 import { refused, toastResult } from "../roles.js";
 
@@ -428,14 +435,15 @@ export function buildThisMachineCard(options) {
 
   const bundleText = config?.pairingBundle ? JSON.stringify(config.pairingBundle, null, 2) : "";
   const bundleActions = el("div", "bundle-actions");
-  const copyBtn = el("button", "btn secondary sm icon-inline");
-  copyBtn.type = "button";
+  const copyBtn = iconTextButton(
+    "Copy pairing bundle",
+    "key",
+    "btn secondary sm icon-inline",
+    () => {
+      void copyPairingBundle(bundleText, api, () => onToggleBundlePreview?.(true));
+    },
+  );
   copyBtn.disabled = !bundleText;
-  copyBtn.appendChild(icon("key", { size: 14 }));
-  copyBtn.appendChild(el("span", null, "Copy pairing bundle"));
-  copyBtn.addEventListener("click", () => {
-    void copyPairingBundle(bundleText, api, () => onToggleBundlePreview?.(true));
-  });
   bundleActions.appendChild(copyBtn);
 
   if (bundleText) {
@@ -816,12 +824,7 @@ export function buildPairedMachinesCard(options) {
   head.appendChild(el("h2", "card-title", "Paired machines"));
 
   const actions = el("div", "header-actions");
-  const syncBtn = el("button", "btn secondary sm icon-inline");
-  syncBtn.type = "button";
-  syncBtn.disabled = api.isBusy() || syncPaused || peers.length === 0;
-  syncBtn.appendChild(icon("refresh", { size: 14 }));
-  syncBtn.appendChild(el("span", null, "Sync now"));
-  syncBtn.addEventListener("click", () => {
+  const syncBtn = iconTextButton("Sync now", "refresh", "btn secondary sm icon-inline", () => {
     void syncAllPeers(api, (res) => {
       if (!res.ok) {
         api.showToast?.(refused(res.body), "error");
@@ -832,16 +835,13 @@ export function buildPairedMachinesCard(options) {
       onConfigChanged?.();
     });
   });
+  syncBtn.disabled = api.isBusy() || syncPaused || peers.length === 0;
   actions.appendChild(syncBtn);
 
-  const pairBtn = el("button", "btn primary sm icon-inline");
-  pairBtn.type = "button";
+  const pairBtn = iconTextButton("Pair a machine", "plus", "btn primary sm icon-inline", () =>
+    openPairMachineDialog({ api, onPaired: onConfigChanged }),
+  );
   pairBtn.disabled = api.isBusy();
-  pairBtn.appendChild(icon("plus", { size: 14 }));
-  pairBtn.appendChild(el("span", null, "Pair a machine"));
-  pairBtn.addEventListener("click", () => {
-    openPairMachineDialog({ api, onPaired: onConfigChanged });
-  });
   actions.appendChild(pairBtn);
   head.appendChild(actions);
   card.appendChild(head);

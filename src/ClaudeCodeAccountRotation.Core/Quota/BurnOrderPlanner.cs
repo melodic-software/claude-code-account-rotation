@@ -118,7 +118,7 @@ public static class BurnOrderPlanner
         ArgumentNullException.ThrowIfNull(limits);
         BurnPolicy effective = policy ?? BurnPolicy.Default;
 
-        List<UsageLimit> open = [.. OpenLimits(limits, now)];
+        List<UsageLimit> open = [.. UsageAlerts.Open(limits, now)];
         UsageLimit? weekly = open.FirstOrDefault(static limit => limit.Kind == LimitKind.WeeklyAll);
         if (weekly?.ResetsAt is not DateTimeOffset resetsAt)
         {
@@ -240,7 +240,7 @@ public static class BurnOrderPlanner
         BurnPolicy policy)
     {
         bool heldOnline = candidate.IsLive || candidate.HeldElsewhere || onlineHolders.Contains(candidate.Email);
-        List<UsageLimit> open = [.. OpenLimits(candidate.Limits, now)];
+        List<UsageLimit> open = [.. UsageAlerts.Open(candidate.Limits, now)];
         UsageLimit? session = open.FirstOrDefault(static limit => limit.Kind == LimitKind.Session);
         UsageLimit? weekly = open.FirstOrDefault(static limit => limit.Kind == LimitKind.WeeklyAll);
 
@@ -360,9 +360,4 @@ public static class BurnOrderPlanner
             LimitKind.WeeklyAll or LimitKind.WeeklyScoped => limit.Percent >= policy.EligibleSevenDayMaxPercent,
             _ => false,
         });
-
-    private static IEnumerable<UsageLimit> OpenLimits(IReadOnlyList<UsageLimit> limits, DateTimeOffset now) =>
-        limits.Where(limit =>
-            (limit.Kind is LimitKind.Session or LimitKind.WeeklyAll or LimitKind.WeeklyScoped)
-            && !limit.HasResetBy(now));
 }

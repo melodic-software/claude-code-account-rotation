@@ -1,4 +1,4 @@
-import { actionButton, buildMeterBar, el } from "./dom.js";
+import { actionButton, buildMeterBar, el, iconTextButton } from "./dom.js";
 import {
   accountDiagnostic,
   ago,
@@ -85,6 +85,12 @@ function statusGlyph(tone, burnNow, isPaused) {
   dot.setAttribute("role", "img");
   dot.setAttribute("aria-label", tone === "ok" ? "Usable" : "Status");
   return dot;
+}
+
+function buildCell(className) {
+  const cell = el("div", className);
+  cell.setAttribute("role", "cell");
+  return cell;
 }
 
 function computeRowTone(account, say, alerted, at, dashboard) {
@@ -318,8 +324,7 @@ function resolveRowSubline(options) {
 
 function buildWeeklyCell(account, dashboard, at, showPaceTick) {
   const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");
-  const weeklyCell = el("div", "cell cell-7d");
-  weeklyCell.setAttribute("role", "cell");
+  const weeklyCell = buildCell("cell cell-7d");
   const weeklyRead = cellReading(weekly);
   const weeklyWrap = el("div", "pace-wrap");
   if (!weeklyRead.muted || weekly?.windowReset) {
@@ -342,8 +347,7 @@ function buildWeeklyCell(account, dashboard, at, showPaceTick) {
 
 function buildSessionCell(account) {
   const session = account.usage.limits.find((limit) => limit.kind === "session");
-  const h5Cell = el("div", "cell cell-5h");
-  h5Cell.setAttribute("role", "cell");
+  const h5Cell = buildCell("cell cell-5h");
   const h5Read = cellReading(session);
   const h5Pct = h5Cell.appendChild(
     el("span", `pct ${h5Read.muted ? "muted" : meterTone(session)}`, h5Read.text),
@@ -356,8 +360,7 @@ function buildSessionCell(account) {
 
 function buildResetCell(options) {
   const { item, sort, account, label, at, onInspect } = options;
-  const resetCellEl = el("div", "cell cell-reset");
-  resetCellEl.setAttribute("role", "cell");
+  const resetCellEl = buildCell("cell cell-reset");
   const resetWindow = resetWindowOf(sort, account);
   if (item.resetAt && Date.parse(item.resetAt) > at) {
     const when = resetCellEl.appendChild(
@@ -380,8 +383,7 @@ function buildResetCell(options) {
 function buildRowActionsCell(ctx) {
   const { item, groups, dashboard, accounts, api, onInspect } = ctx;
   const account = item.account;
-  const actCell = el("div", "cell cell-actions");
-  actCell.setAttribute("role", "cell");
+  const actCell = buildCell("cell cell-actions");
   actCell.appendChild(
     buildMatrixRowGroups({
       account,
@@ -481,8 +483,7 @@ function buildDiagnosticPane(options) {
   pane.id = diagId;
   pane.setAttribute("role", "row");
 
-  const grid = el("div", "diag-grid");
-  grid.setAttribute("role", "cell");
+  const grid = buildCell("diag-grid");
 
   const statusCol = el("div");
   statusCol.appendChild(el("div", "diag-label", "Diagnostic status"));
@@ -581,13 +582,11 @@ function buildAccountRow(ctx) {
   rowEl.setAttribute("role", "row");
   rowEl.dataset.email = account.email;
 
-  const slotCell = el("div", "cell cell-slot");
-  slotCell.setAttribute("role", "cell");
+  const slotCell = buildCell("cell cell-slot");
   slotCell.appendChild(statusGlyph(tone, burnNow, paused));
   rowEl.appendChild(slotCell);
 
-  const idCell = el("div", "cell cell-account");
-  idCell.setAttribute("role", "cell");
+  const idCell = buildCell("cell cell-account");
   const nameRow = el("div", "account-name-row");
   const label = uniqueName(account, accounts);
 
@@ -679,13 +678,11 @@ function buildPager(paged, state, onStateChange) {
 
   if (paged.totalPages > 1) {
     const nav = el("div", "pager-nav");
-    const prev = el("button", "btn quiet sm");
-    prev.type = "button";
+    const prev = iconTextButton("Prev", "chevronLeft", "btn quiet sm", () =>
+      onStateChange({ page: Math.max(1, paged.page - 1) }),
+    );
     prev.disabled = paged.page <= 1;
     prev.setAttribute("aria-label", "Previous page");
-    prev.appendChild(icon("chevronLeft", { size: 14 }));
-    prev.appendChild(el("span", null, "Prev"));
-    prev.addEventListener("click", () => onStateChange({ page: Math.max(1, paged.page - 1) }));
 
     const pageText = el("span", "pager-page", `Page ${paged.page} of ${paged.totalPages}`);
 
@@ -748,8 +745,7 @@ function buildLedgerHeader(show5h, sort, groups) {
 function buildGroupHeader(heading) {
   const gh = el("div", `ledger-group ${heading.key}`);
   gh.setAttribute("role", "row");
-  const cell = el("div");
-  cell.setAttribute("role", "cell");
+  const cell = buildCell();
   cell.appendChild(el("span", "g-label", heading.label));
   cell.appendChild(el("span", "g-count", ` \u00b7 ${heading.count}`));
   if (heading.meaning) {
@@ -779,13 +775,11 @@ function buildLedgerBody(ctx) {
   if (!paged.slice.length) {
     const empty = el("div", "ledger-empty");
     empty.setAttribute("role", "row");
-    const msgCell = el("div");
-    msgCell.setAttribute("role", "cell");
+    const msgCell = buildCell();
     if (accounts.length) {
       msgCell.appendChild(el("p", null, "No accounts match the active filters."));
       empty.appendChild(msgCell);
-      const resetCell = el("div");
-      resetCell.setAttribute("role", "cell");
+      const resetCell = buildCell();
       resetCell.appendChild(
         actionButton("Reset filters", "btn secondary sm", () => onStateChange({ ...FILTER_RESET })),
       );
@@ -800,8 +794,7 @@ function buildLedgerBody(ctx) {
       );
       empty.appendChild(msgCell);
       if (onAddAccount) {
-        const ctaCell = el("div");
-        ctaCell.setAttribute("role", "cell");
+        const ctaCell = buildCell();
         ctaCell.appendChild(actionButton("Add an account", "btn primary sm", onAddAccount));
         empty.appendChild(ctaCell);
       }

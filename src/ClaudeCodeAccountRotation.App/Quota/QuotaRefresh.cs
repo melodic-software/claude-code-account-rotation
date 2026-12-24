@@ -254,6 +254,11 @@ internal sealed partial class QuotaRefresh
         {
             repair = null;
         }
+        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException or UnauthorizedAccessException)
+        {
+            LogLiveRepairFailed(exception.GetType().Name);
+            repair = IdentityRepair.NoProfileBlock;
+        }
 
         RefreshTokenFingerprint? liveFingerprint = repair is null ? null : await LiveFingerprintAsync(stopping);
         OAuthAccountBlock? liveAccount = await _stateFile.ReadAccountBlockAsync(stopping);
@@ -345,17 +350,8 @@ internal sealed partial class QuotaRefresh
     private IReadOnlyList<UsageLimit> LimitsFor(AccountEmail email) =>
         _state.MergedFor(email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
 
-    private async Task<RefreshTokenFingerprint?> LiveFingerprintAsync(CancellationToken stopping)
-    {
-        try
-        {
-            return (await _pairs.ReadLiveAsync(stopping))?.Fingerprint;
-        }
-        catch (Exception exception) when (exception is InvalidDataException or JsonException or IOException)
-        {
-            return null;
-        }
-    }
+    private async Task<RefreshTokenFingerprint?> LiveFingerprintAsync(CancellationToken stopping) =>
+        (await _pairs.TryReadLiveAsync(stopping))?.Fingerprint;
 
     private async Task<Turn> TurnAsync(Candidate candidate, bool sentRead, CancellationToken stopping)
     {

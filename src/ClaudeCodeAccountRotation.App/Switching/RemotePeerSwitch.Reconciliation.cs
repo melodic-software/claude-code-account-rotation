@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
@@ -202,29 +201,7 @@ internal sealed partial class RemotePeerSwitch
             folderName,
             fingerprint.Sha256Hex[..12]);
         string destination = Path.Combine(quarantineDir, FileSystemCredentialPairStore.FileName);
-        if (File.Exists(destination))
-        {
-            StagedImportCredentialPairStore.DeleteIfPresent(sourcePath);
-            return;
-        }
-
-        Directory.CreateDirectory(quarantineDir);
-        if (SameVolume.MoveByRename(sourcePath, destination, rename: null) == 0)
-        {
-            return;
-        }
-
-        byte[] content = await SharedFileReader.ReadAllBytesAsync(sourcePath, cancellationToken);
-        try
-        {
-            AtomicBytesFile.WriteOwnerOnly(destination, content);
-        }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(content);
-        }
-
-        StagedImportCredentialPairStore.DeleteIfPresent(sourcePath);
+        await StagedImportCredentialPairStore.QuarantineAsync(sourcePath, destination, cancellationToken);
     }
 
     private async Task UnclaimAsync(RemoteSwitchJournalEntry entry, CancellationToken cancellationToken)

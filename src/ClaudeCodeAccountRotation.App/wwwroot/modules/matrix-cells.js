@@ -12,7 +12,7 @@ import {
 import { icon } from "./icons.js";
 import { toastResult } from "./roles.js";
 
-const laneTitleOf = (lane) => `${lane.machineLabel} \u00b7 ${lane.label}`;
+export const laneTitleOf = (lane) => `${lane.machineLabel} \u00b7 ${lane.label}`;
 
 export async function confirmAndReleaseRemoteSide(options) {
   const { machineId, machineLabel, side, accountName, api, onDone } = options;
