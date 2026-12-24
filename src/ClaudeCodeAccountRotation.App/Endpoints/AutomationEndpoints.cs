@@ -599,12 +599,12 @@ internal static partial class AutomationEndpoints
             sanitized["message"] = PeerPayloadSanitizer.SanitizeErrorMessage(message) ?? "peer error";
         }
 
-        if (JsonText.ReadBool(parsed, "paused") is bool paused)
+        if (JsonText.Bool(parsed, "paused") is bool paused)
         {
             sanitized["paused"] = paused;
         }
 
-        if (JsonText.ReadBool(parsed, "syncPaused") is bool syncPaused)
+        if (JsonText.Bool(parsed, "syncPaused") is bool syncPaused)
         {
             sanitized["syncPaused"] = syncPaused;
         }

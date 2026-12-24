@@ -184,32 +184,17 @@ internal static partial class AssignEndpoints
     private static IResult? CheckExpectedCurrentHolder(AssignRow row, Roster roster, string? expected, Services services)
     {
         string? normalizedExpected = string.IsNullOrWhiteSpace(expected) ? null : expected.Trim();
-        if (row.Token)
-        {
-            string? tokenHolder = CurrentHalfHolder(roster, row.Role, keyHalf: false);
-            if (!HolderMatches(tokenHolder, normalizedExpected))
-            {
-                return CasMismatch(row.Role, "token", tokenHolder, normalizedExpected, services);
-            }
-        }
+        return (row.Token ? Check(keyHalf: false) : null) ?? (row.Key ? Check(keyHalf: true) : null);
 
-        if (row.Key)
+        IResult? Check(bool keyHalf)
         {
-            string? keyHolder = CurrentHalfHolder(roster, row.Role, keyHalf: true);
-            if (!HolderMatches(keyHolder, normalizedExpected))
-            {
-                return CasMismatch(row.Role, "key", keyHolder, normalizedExpected, services);
-            }
+            string half = keyHalf ? "key" : "token";
+            string? holder = roster.HolderOf(row.Role, keyHalf)?.Email.Value;
+            return HolderMatches(holder, normalizedExpected)
+                ? null
+                : CasMismatch(row.Role, half, holder, normalizedExpected, services);
         }
-
-        return null;
     }
-
-    private static string? CurrentHalfHolder(Roster roster, CiRole role, bool keyHalf) =>
-        roster.Entries
-            .FirstOrDefault(entry => entry.CiRoles.Any(assignment =>
-                assignment.Role.Equals(role) && (keyHalf ? assignment.HasKey : assignment.HasToken)))
-            ?.Email.Value;
 
     private static bool HolderMatches(string? actual, string? expected) =>
         expected is null

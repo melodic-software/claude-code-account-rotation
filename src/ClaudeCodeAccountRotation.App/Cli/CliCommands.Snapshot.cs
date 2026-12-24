@@ -227,17 +227,17 @@ internal static partial class CliSnapshotCommand
         return new SandboxAccountScenario(
             anonEmail,
             anonEmail[..anonEmail.IndexOf('@', StringComparison.Ordinal)],
-            JsonText.ReadBool(card, "isLive") ?? false,
-            JsonText.ReadBool(card, "hasCredentials") ?? false,
+            JsonText.Bool(card, "isLive") ?? false,
+            JsonText.Bool(card, "hasCredentials") ?? false,
             SanitizeBrowserFamily(JsonText.NonBlank(roster, "browser")),
             SanitizeProfileDirectory(JsonText.NonBlank(roster, "browserProfileDirectory"), maps.CustomProfiles),
-            JsonText.ReadBool(roster, "paused") ?? false,
+            JsonText.Bool(roster, "paused") ?? false,
             ExtractUsageWindows(card["usage"] as JsonObject),
             ExtractCiRoles(roster["ciRoles"], maps),
             JsonText.NonBlank(roster, "consoleApiKeySetOn") is not null,
             JsonText.NonBlank(roster, "ciTokenStoredOn") is not null,
             JsonText.NonBlank(roster, "costSettingsConfirmedOn") is not null,
-            JsonText.ReadInt(roster, "apiCreditResetDay"),
+            JsonText.Int(roster, "apiCreditResetDay"),
             maps.SecondaryHolders.GetValueOrDefault(rawEmail));
     }
 
@@ -500,7 +500,7 @@ internal static partial class CliSnapshotCommand
             .Where(static role => JsonText.NonBlank(role, "prefix") is not null)
             .Select(role => (
                 rolePrefixMap.GetValueOrDefault(JsonText.NonBlank(role, "prefix")!.Trim(), "ROLE_00"),
-                JsonText.ReadBool(role, "keyed") ?? false,
+                JsonText.Bool(role, "keyed") ?? false,
                 KnownCategory(JsonText.NonBlank(role, "category")?.Trim())));
         IEnumerable<(string Prefix, bool Keyed, string? Category)> accountRoles = accounts
             .SelectMany(static account => account.CiRoles)

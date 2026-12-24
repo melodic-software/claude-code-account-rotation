@@ -50,14 +50,8 @@ internal static class SandboxPathGuard
         }
 
         string candidate = resolvedCandidate.Value;
-        Result<string, string> resolvedHome = ResolveForGuard(homeDirectory);
-        if (resolvedHome.IsFailure)
-        {
-            return Result<string, string>.Failure("sandbox path guard could not resolve home directory: " + resolvedHome.Error);
-        }
-
-        string home = resolvedHome.Value;
-        if (Same(candidate, home) || Contains(candidate, home))
+        string home = ResolveForGuard(homeDirectory);
+        if (PathComparison.Same(candidate, home) || PathComparison.Contains(candidate, home))
         {
             return Result<string, string>.Failure("sandbox directory must not equal or contain the user home root: " + home);
         }
@@ -107,10 +101,10 @@ internal static class SandboxPathGuard
                 return Result<string, string>.Failure("sandbox directory " + candidate + " overlaps the " + label + " (" + lexical + ")");
             }
 
-            Result<string, string> canonicalProtected = ResolveForGuard(rawProtected);
-            if (canonicalProtected.IsSuccess && Overlaps(candidate, canonicalProtected.Value))
+            string canonicalProtected = ResolveForGuard(rawProtected);
+            if (Overlaps(candidate, canonicalProtected))
             {
-                return Result<string, string>.Failure("sandbox directory " + candidate + " overlaps the " + label + " (" + canonicalProtected.Value + ")");
+                return Result<string, string>.Failure("sandbox directory " + candidate + " overlaps the " + label + " (" + canonicalProtected + ")");
             }
         }
 
@@ -147,9 +141,7 @@ internal static class SandboxPathGuard
         string? roamingAppDataDirectory,
         string? explicitConfigPath)
     {
-        HashSet<string> configPaths = new(Comparison == StringComparison.OrdinalIgnoreCase
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal);
+        HashSet<string> configPaths = new(StringComparer.FromComparison(PathComparison.Comparison));
 
         if (!string.IsNullOrWhiteSpace(explicitConfigPath))
         {
@@ -227,12 +219,10 @@ internal static class SandboxPathGuard
             : Result<string, string>.Success(Normalize(canonical.Value.Path));
     }
 
-    private static Result<string, string> ResolveForGuard(string path)
+    private static string ResolveForGuard(string path)
     {
         Result<DirectoryLinks.CanonicalPath, string> canonical = DirectoryLinks.Canonicalize(path);
-        return canonical.IsSuccess
-            ? Result<string, string>.Success(Normalize(canonical.Value.Path))
-            : Result<string, string>.Success(Normalize(path));
+        return Normalize(canonical.IsSuccess ? canonical.Value.Path : path);
     }
 
     private static bool IsFilesystemRoot(string normalizedPath)
@@ -246,17 +236,17 @@ internal static class SandboxPathGuard
         string normalizedRoot = Path.TrimEndingDirectorySeparator(root);
         if (normalizedRoot.Length == 0)
         {
-            return string.Equals(normalizedPath, root, Comparison);
+            return string.Equals(normalizedPath, root, PathComparison.Comparison);
         }
 
-        return string.Equals(normalizedPath, normalizedRoot, Comparison) || Path.GetDirectoryName(normalizedPath) is null;
+        return string.Equals(normalizedPath, normalizedRoot, PathComparison.Comparison) || Path.GetDirectoryName(normalizedPath) is null;
     }
 
     private static string Normalize(string path)
     {
         string full = Path.GetFullPath(path);
         string? root = Path.GetPathRoot(full);
-        if (string.Equals(full, root, Comparison))
+        if (string.Equals(full, root, PathComparison.Comparison))
         {
             return full;
         }
@@ -264,13 +254,6 @@ internal static class SandboxPathGuard
         return Path.TrimEndingDirectorySeparator(full);
     }
 
-    private static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-
-    private static bool Same(string first, string second) => string.Equals(first, second, Comparison);
-
-    private static bool Contains(string parent, string child) =>
-        child.StartsWith(parent + Path.DirectorySeparatorChar, Comparison);
-
     private static bool Overlaps(string candidate, string protectedPath) =>
-        Same(candidate, protectedPath) || Contains(protectedPath, candidate) || Contains(candidate, protectedPath);
+        PathComparison.Same(candidate, protectedPath) || PathComparison.Contains(protectedPath, candidate) || PathComparison.Contains(candidate, protectedPath);
 }

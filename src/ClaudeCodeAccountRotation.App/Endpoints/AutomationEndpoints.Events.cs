@@ -218,7 +218,7 @@ internal static partial class AutomationEndpoints
         JsonObject body = read.Value;
         string sessionId = JsonText.ReadString(body, "session_id") ?? JsonText.ReadString(body, "sessionId") ?? string.Empty;
         string errorType = JsonText.ReadString(body, "error_type") ?? JsonText.ReadString(body, "errorType") ?? "unknown";
-        int interruptedSubagents = JsonText.ReadInt(body, "interrupted_subagents") ?? JsonText.ReadInt(body, "interruptedSubagents") ?? 0;
+        int interruptedSubagents = JsonText.Int(body, "interrupted_subagents") ?? JsonText.Int(body, "interruptedSubagents") ?? 0;
         string timestamp = JsonText.ReadString(body, "timestamp") ?? clock.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
 
         telemetry.RecordStopFailure(errorType);

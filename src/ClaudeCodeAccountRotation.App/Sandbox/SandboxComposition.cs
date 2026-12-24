@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.Core;
@@ -52,37 +53,31 @@ internal static class SandboxComposition
             provider.GetService<UiTelemetryStore>()?.AttachOtlpExporter(exporter);
             return exporter;
         }));
-        services.Replace(ServiceDescriptor.Singleton<ISecretStore>(static provider => new SandboxSecretStore(provider.GetRequiredService<SandboxRuntime>())));
-        services.Replace(ServiceDescriptor.Singleton<ICiSecretWriter>(static provider => new SandboxCiSecretWriter(provider.GetRequiredService<SandboxRuntime>())));
-        services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(static provider => new SandboxGhVariableWriter(provider.GetRequiredService<SandboxRuntime>())));
-        services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(static provider => new SandboxGhApiReader(provider.GetRequiredService<SandboxRuntime>())));
-        services.Replace(ServiceDescriptor.Singleton<IGhActionsRerunClient>(static provider => new SandboxGhActionsRerunClient(provider.GetRequiredService<SandboxRuntime>())));
+        services.Replace(ServiceDescriptor.Singleton<ISecretStore, SandboxSecretStore>());
+        services.Replace(ServiceDescriptor.Singleton<ICiSecretWriter, SandboxCiSecretWriter>());
+        services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter, SandboxGhVariableWriter>());
+        services.Replace(ServiceDescriptor.Singleton<IGhApiReader, SandboxGhApiReader>());
+        services.Replace(ServiceDescriptor.Singleton<IGhActionsRerunClient, SandboxGhActionsRerunClient>());
 
-        services.Replace(ServiceDescriptor.Singleton(static provider => new SandboxClaudeCli(
-            provider.GetRequiredService<SandboxRuntime>(),
-            provider.GetRequiredService<ClaudeStateFile>())));
+        services.Replace(ServiceDescriptor.Singleton<SandboxClaudeCli, SandboxClaudeCli>());
         services.Replace(ServiceDescriptor.Singleton<IClaudeCliAuthStatus>(static provider => provider.GetRequiredService<SandboxClaudeCli>()));
         services.Replace(ServiceDescriptor.Singleton<IClaudeCliLogout>(static provider => provider.GetRequiredService<SandboxClaudeCli>()));
 
-        services.Replace(ServiceDescriptor.Singleton<ILiveUsageReader>(static provider => new SandboxLiveUsageReader(
-            provider.GetRequiredService<SandboxRuntime>(),
-            provider.GetRequiredService<ClaudeStateFile>())));
-        services.Replace(ServiceDescriptor.Singleton<IUsageEndpointClient>(static provider => new SandboxUsageEndpointClient(provider.GetRequiredService<SandboxRuntime>())));
-        services.Replace(ServiceDescriptor.Singleton<ITokenRefreshClient>(static provider => new SandboxTokenRefreshClient(provider.GetRequiredService<SandboxRuntime>())));
-        services.Replace(ServiceDescriptor.Singleton<IAdminApiKeysClient>(static provider => new SandboxAdminApiKeysClient(provider.GetRequiredService<SandboxRuntime>())));
+        services.Replace(ServiceDescriptor.Singleton<ILiveUsageReader, SandboxLiveUsageReader>());
+        services.Replace(ServiceDescriptor.Singleton<IUsageEndpointClient, SandboxUsageEndpointClient>());
+        services.Replace(ServiceDescriptor.Singleton<ITokenRefreshClient, SandboxTokenRefreshClient>());
+        services.Replace(ServiceDescriptor.Singleton<IAdminApiKeysClient, SandboxAdminApiKeysClient>());
 
-        services.Replace(ServiceDescriptor.Singleton<IBrowserLauncher>(static provider => new SandboxBrowserLauncher(provider.GetRequiredService<SandboxRuntime>())));
-        services.Replace(ServiceDescriptor.Singleton<IBrowserProfileReader>(static provider => new SandboxBrowserProfileReader(provider.GetRequiredService<SandboxRuntime>())));
-        services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask>(static provider => new SandboxRemoteControlTask(provider.GetRequiredService<SandboxRuntime>())));
-        services.Replace(ServiceDescriptor.Singleton<IDesktopNotifier>(static provider => new SandboxDesktopNotifier(provider.GetRequiredService<SandboxRuntime>())));
-        services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(static provider => new SandboxPeerTransport(
-            provider.GetRequiredService<SandboxRuntime>(),
-            provider.GetRequiredService<IPeerCrypto>())));
+        services.Replace(ServiceDescriptor.Singleton<IBrowserLauncher, SandboxBrowserLauncher>());
+        services.Replace(ServiceDescriptor.Singleton<IBrowserProfileReader, SandboxBrowserProfileReader>());
+        services.Replace(ServiceDescriptor.Singleton<IRemoteControlTask, SandboxRemoteControlTask>());
+        services.Replace(ServiceDescriptor.Singleton<IDesktopNotifier, SandboxDesktopNotifier>());
+        services.Replace(ServiceDescriptor.Singleton<IPeerTransport, SandboxPeerTransport>());
 
-        services.Replace(ServiceDescriptor.Singleton(static provider => new SandboxLoginSessionRunner(provider.GetRequiredService<SandboxRuntime>())));
+        services.Replace(ServiceDescriptor.Singleton<SandboxLoginSessionRunner, SandboxLoginSessionRunner>());
         services.Replace(ServiceDescriptor.Singleton<ILoginSessionRunner>(static provider => provider.GetRequiredService<SandboxLoginSessionRunner>()));
         services.Replace(ServiceDescriptor.Singleton<ISessionFamilyLoginRunner>(static provider => provider.GetRequiredService<SandboxLoginSessionRunner>()));
-        services.Replace(ServiceDescriptor.Singleton<ICiTokenSessionRunner>(static provider => new SandboxCiTokenSessionRunner(provider.GetRequiredService<SandboxRuntime>())));
+        services.Replace(ServiceDescriptor.Singleton<ICiTokenSessionRunner, SandboxCiTokenSessionRunner>());
 
         services.AddHostedService<SandboxBootstrapHostedService>();
     }
@@ -96,18 +91,10 @@ internal static class SandboxComposition
         }
 
         string root = guarded.Value;
-        if (!Directory.Exists(root))
-        {
-            return Result<Unit, string>.Success(Unit.Value);
-        }
-
-        string markerPath = Path.Combine(root, MarkerFileName);
-        if (File.Exists(markerPath))
-        {
-            return Result<Unit, string>.Success(Unit.Value);
-        }
-
-        if (!Directory.EnumerateFileSystemEntries(root).Any())
+        bool seedable = !Directory.Exists(root)
+            || File.Exists(Path.Combine(root, MarkerFileName))
+            || !Directory.EnumerateFileSystemEntries(root).Any();
+        if (seedable)
         {
             return Result<Unit, string>.Success(Unit.Value);
         }
@@ -203,7 +190,7 @@ internal static class SandboxComposition
 
             await SeedSecondaryHoldersAsync(folder, email, account.SecondaryHolders ?? [], scenario.GeneratedAt, cancellationToken);
             rosterAccounts.Add(BuildRosterAccountJson(account, email, today));
-            usageCache[email.Value] = BuildUsageCacheEntryJson(account, scenario.GeneratedAt);
+            usageCache[email.Value] = BuildUsageCacheEntryJson(BuildUsageSnapshot(email, account, scenario.GeneratedAt));
         }
 
         await AtomicJsonFile.WriteAsync(
@@ -333,7 +320,7 @@ internal static class SandboxComposition
         List<UsageLimit> limits = [];
         foreach (SandboxUsageWindowScenario window in account.UsageWindows)
         {
-            LimitKind kind = ParseLimitKind(window.Kind);
+            LimitKind kind = UsageResponseParser.KindOf(window.Kind);
             string group = kind == LimitKind.Session ? "session" : "weekly";
             limits.Add(new UsageLimit(
                 window.Kind,
@@ -429,39 +416,11 @@ internal static class SandboxComposition
         };
     }
 
-    private static JsonObject BuildUsageCacheEntryJson(SandboxAccountScenario account, DateTimeOffset capturedAt)
+    private static JsonObject BuildUsageCacheEntryJson(UsageSnapshot snapshot)
     {
-        JsonArray limits = [];
-        string capturedText = capturedAt.UtcDateTime.ToString("o", CultureInfo.InvariantCulture);
-        foreach (SandboxUsageWindowScenario window in account.UsageWindows)
-        {
-            LimitKind kind = ParseLimitKind(window.Kind);
-            limits.Add(new JsonObject
-            {
-                ["rawKind"] = window.Kind,
-                ["kind"] = kind.ToString(),
-                ["group"] = kind == LimitKind.Session ? "session" : "weekly",
-                ["percent"] = window.Percent,
-                ["severity"] = window.Severity ?? SandboxUsagePayload.SeverityFor(window.Percent),
-                ["resetsAt"] = window.ResetsAt?.UtcDateTime.ToString("o", CultureInfo.InvariantCulture),
-                ["scopeDisplayName"] = window.ScopeDisplayName,
-                ["isActive"] = window.IsActive,
-                ["capturedAt"] = capturedText,
-            });
-        }
-
-        return new JsonObject
-        {
-            ["capturedAt"] = capturedText,
-            ["source"] = QuotaSource.Cached.ToString(),
-            ["limits"] = limits,
-            ["extraUsage"] = new JsonObject
-            {
-                ["isEnabled"] = false,
-                ["disabledReason"] = "not_enabled",
-                ["spendLimitReached"] = false,
-            },
-        };
+        JsonObject entry = PeerSyncJson.UsageSnapshotToJson(snapshot);
+        _ = entry.Remove("account");
+        return entry;
     }
 
     private static async Task SeedLaneHistoryAsync(
@@ -486,14 +445,6 @@ internal static class SandboxComposition
 
         await File.WriteAllTextAsync(historyPath, lines.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken);
     }
-
-    private static LimitKind ParseLimitKind(string kind) => kind switch
-    {
-        "session" => LimitKind.Session,
-        "weekly_all" => LimitKind.WeeklyAll,
-        "weekly_scoped" => LimitKind.WeeklyScoped,
-        _ => LimitKind.Unknown,
-    };
 
     private sealed class SandboxBootstrapHostedService(
         SandboxRuntime runtime,

@@ -131,7 +131,7 @@ internal sealed class McpStdioServer(
         toolName switch
         {
             "get_status" => ReadRequest(CliCommands.BuildStatusPath(JsonText.ReadString(args, "machine")), JsonText.ReadString(args, "ifNoneMatch")),
-            "get_diagnostics" => ReadRequest(CliCommands.BuildDiagnosticsPath(JsonText.ReadString(args, "machine"), JsonText.ReadInt(args, "limit"))),
+            "get_diagnostics" => ReadRequest(CliCommands.BuildDiagnosticsPath(JsonText.ReadString(args, "machine"), JsonText.Int(args, "limit"))),
             "get_burn_plan" => ReadRequest("/api/recommendations"),
             "get_recent_actions" => ReadRequest(CliCommands.BuildQueryPath("/api/actions", LimitOf(args), ("traceId", JsonText.ReadString(args, "traceId")))),
             "get_traces" => ReadRequest(CliCommands.BuildQueryPath("/api/traces", LimitOf(args), ("traceId", JsonText.ReadString(args, "traceId")))),
@@ -153,7 +153,7 @@ internal sealed class McpStdioServer(
         Result<CliCommands.CliRequest, string>.Success(new CliCommands.CliRequest(HttpMethod.Get, path, null, ifNoneMatch));
 
     private static (string Key, string? Value) LimitOf(JsonObject args) =>
-        ("limit", CliCommands.FormatPositiveInt(JsonText.ReadInt(args, "limit")));
+        ("limit", CliCommands.FormatPositiveInt(JsonText.Int(args, "limit")));
 
     private static Result<CliCommands.CliRequest, string> BuildSmartRotateToolRequest(JsonObject args)
     {
@@ -197,7 +197,7 @@ internal sealed class McpStdioServer(
     {
         string? email = JsonText.ReadString(args, "email");
         string? machine = JsonText.ReadString(args, "machine");
-        bool wait = JsonText.ReadBool(args, "wait") ?? false;
+        bool wait = JsonText.Bool(args, "wait") ?? false;
         string path = CliCommands.BuildRefreshPath(machine, email, wait);
         return Result<CliCommands.CliRequest, string>.Success(new CliCommands.CliRequest(HttpMethod.Post, path, null));
     }

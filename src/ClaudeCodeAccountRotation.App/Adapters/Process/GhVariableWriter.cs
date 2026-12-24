@@ -119,7 +119,7 @@ internal sealed partial class GhVariableWriter(string executable, TimeSpan timeo
         }
 
         return Result<Unit, GhApiFailure>.Failure(new GhApiFailure(
-            (status == 0 ? "gh api exited with code " + exit.ExitCode.ToString(CultureInfo.InvariantCulture) : "GitHub answered HTTP " + status.ToString(CultureInfo.InvariantCulture))
+            GhApiReader.Answered(status, exit.ExitCode)
                 + " for " + path + "; check `gh auth status` and that the sign-in may write it (admin:org)",
             RateLimited: false,
             status == 0 ? null : status));

@@ -1,6 +1,6 @@
 # Official Claude Code Recovery Hooks & Headless Loop Wrapper
 
-Zero-noise, local-only Claude Code hooks and an optional headless workflow supervisor built strictly on official, documented Claude Code hooks (`SubagentStart`, `SubagentStop`, `StopFailure`, `SessionStart`) and CLI flags (`--session-id`, `--resume`, `--continue`, `--allow-account-switch`).
+Zero-noise, local-only Claude Code hooks and an optional headless workflow supervisor built strictly on official, documented Claude Code hooks (`SubagentStart`, `SubagentStop`, `StopFailure`, `SessionStart`) and CLI flags (`--session-id`, `--resume`, `--allow-account-switch`).
 
 ## Safety & Signal-to-Noise Guarantees
 
@@ -42,7 +42,7 @@ claude --help | Select-String -Pattern 'allow-account-switch|session-id|resume|c
 
 Feature availability by Claude Code version:
 
-- `StopFailure` hook and `spend_limit_reached` error type: **v2.1.333+**
+- `StopFailure` hook: **v2.1.78+**
 - `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` (optional interactive dialog opt-out): **v2.1.339+** — verify behavior on your installed binary before enabling; opt-in only.
 - `--allow-account-switch` for headless `claude -p --resume` / `--continue`: **v2.1.341+**
 
@@ -56,60 +56,7 @@ Ensure scripts are executable:
 chmod +x /path/to/claude-code-account-rotation/hooks/claude-code/*.sh
 ```
 
-Merge [`settings.snippet.json`](./settings.snippet.json) into `~/.claude/settings.json`, replacing `/path/to/claude-code-account-rotation` with your checkout path:
-
-```json
-{
-  "hooks": {
-    "SubagentStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/path/to/claude-code-account-rotation/hooks/claude-code/subagent-checkpoint.sh",
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/path/to/claude-code-account-rotation/hooks/claude-code/subagent-checkpoint.sh",
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "StopFailure": [
-      {
-        "matcher": "rate_limit|authentication_failed|billing_error|spend_limit_reached",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/path/to/claude-code-account-rotation/hooks/claude-code/stop-failure-notify.sh",
-            "timeout": 5
-          }
-        ]
-      }
-    ],
-    "SessionStart": [
-      {
-        "matcher": "resume|fork",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/path/to/claude-code-account-rotation/hooks/claude-code/session-resume-recover.sh",
-            "timeout": 5
-          }
-        ]
-      }
-    ]
-  }
-}
-```
+Merge [`settings.snippet.json`](./settings.snippet.json) into `~/.claude/settings.json`, replacing `/path/to/claude-code-account-rotation` with your checkout path.
 
 ### Windows (`%USERPROFILE%\.claude\settings.json`)
 
@@ -223,8 +170,7 @@ Pass `--disable-account-dialog` (`.sh`) or `-DisableAccountDialog` (`.ps1`) only
 
 1. Configure each **side** independently (`Desktop Win`, `Desktop WSL`, `Laptop Win`, `Laptop WSL`) with paths local to that OS filesystem (never invoke Windows `/mnt/c/...` binaries from WSL hooks).
 2. Run `bash hooks/claude-code/test-hooks.sh` on Linux/WSL sides to confirm local dependencies (`jq` or `python3`, `curl`) pass the isolated smoke test.
-3. Verify `claude --version` and `claude --help` on every side so `--allow-account-switch` availability is confirmed before relying on the headless loop wrapper.
-4. Keep separate interactive sign-ins / token families per side rather than copying `.credentials.json` across machines or across Windows and WSL.
+3. Keep separate interactive sign-ins / token families per side rather than copying `.credentials.json` across machines or across Windows and WSL.
 
 ## Official Documentation
 
