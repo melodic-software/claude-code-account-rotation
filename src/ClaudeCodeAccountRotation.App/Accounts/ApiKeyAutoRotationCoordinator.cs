@@ -579,9 +579,6 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         }
     }
 
-    private static RosterEntry? KeyHolder(Roster roster, CiRole role) =>
-        roster.Entries.FirstOrDefault(entry => entry.CiRoles.Any(assignment => assignment.Role.Equals(role) && assignment.HasKey));
-
     private static DateTimeOffset KeySetCutoff(CiRoleAssignment assignment) =>
         assignment.KeySetAt
         ?? (assignment.KeySetOn is DateOnly on

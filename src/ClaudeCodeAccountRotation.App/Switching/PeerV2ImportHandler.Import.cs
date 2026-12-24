@@ -367,8 +367,6 @@ internal sealed partial class PeerV2ImportHandler
                 return ImportAnswerResult.Failure(childDash.Error);
             }
 
-            AccountEmail? childOutgoing = childDash.Value.LiveAccount;
-
             ImportRequest childRequest = new(
                 envelope.Email,
                 child.InPeerNamespace(claimedPath),
@@ -381,6 +379,7 @@ internal sealed partial class PeerV2ImportHandler
                 return ImportAnswerResult.Failure(childAnswer.Error);
             }
 
+            AccountEmail? resolvedOutgoing = childAnswer.Value.Outgoing ?? childDash.Value.LiveAccount;
             PeerV2Protocol.SealedPayloadWire? sealedExport = null;
             if (childAnswer.Value.ExportedFingerprint is RefreshTokenFingerprint exportedFp)
             {
@@ -391,7 +390,7 @@ internal sealed partial class PeerV2ImportHandler
                     return ImportAnswerResult.Failure("child side export failed native fingerprint verification");
                 }
 
-                string outgoingName = childAnswer.Value.Outgoing?.Value ?? childOutgoing?.Value ?? envelope.Email.Value;
+                string outgoingName = resolvedOutgoing?.Value ?? envelope.Email.Value;
                 byte[] exportAad = PeerV2Protocol.ExportAad(outgoingName, child.Side.Value, exportedFp.Sha256Hex);
                 Result<PeerV2Protocol.SealedPayloadWire, string> sealedResult =
                     await SealExportAsync(exportPath, envelope.Caller, exportAad, cancellationToken);
@@ -404,7 +403,6 @@ internal sealed partial class PeerV2ImportHandler
                 sealedExport = sealedResult.Value;
             }
 
-            AccountEmail? resolvedOutgoing = childAnswer.Value.Outgoing ?? childOutgoing;
             JsonObject? matchedOutgoingAccount = PeerV2Protocol.AccountBlockNaming(childDash.Value.LiveAccountBlock, resolvedOutgoing);
             ITimer timeoutTimer = _clock.CreateTimer(OnActiveImportTimedOut, importId, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             ActiveImport installed = new(

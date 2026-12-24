@@ -133,8 +133,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator
         }
 
         Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
-        List<RosterEntry> holders = [.. check.Roles.Select(role => KeyHolder(roster, role)).OfType<RosterEntry>()];
-        List<CiRole> exhaustedRoles = [.. check.Roles.Where(role => KeyHolder(roster, role) is RosterEntry holder && ApiCreditPool.IsExhausted(holder, pass.Now))];
+        List<CiRole> exhaustedRoles = [.. check.Roles.Where(role => roster.HolderOf(role, keyHalf: true) is RosterEntry holder && ApiCreditPool.IsExhausted(holder, pass.Now))];
         if (exhaustedRoles.Count == 0)
         {
             return;
@@ -150,7 +149,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator
         {
             await SendSpareAsync(pass, check, new KeyTransfer(organization, exhaustedRoles, account, apiKey, StampSynchronously: false), cancellationToken);
         }
-        else if (holders.Exists(holder => !ApiCreditPool.IsExhausted(holder, pass.Now)))
+        else if (check.Roles.Any(role => roster.HolderOf(role, keyHalf: true) is RosterEntry holder && !ApiCreditPool.IsExhausted(holder, pass.Now)))
         {
             pass.Notes.Add($"No eligible spare API key available in {organization}; {exhaustedRoles.Count} role(s) remain exhausted while other role(s) still hold credit.");
         }
@@ -211,7 +210,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator
             return;
         }
 
-        List<CiRole> rolesToPush = [.. check.Roles.Where(role => KeyHolder(roster, role)?.Email != account.Email)];
+        List<CiRole> rolesToPush = [.. check.Roles.Where(role => roster.HolderOf(role, keyHalf: true)?.Email != account.Email)];
         bool everyRoleHoldsTheKey = await PushFreshKeyAsync(
             pass,
             check,

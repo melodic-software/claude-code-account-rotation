@@ -43,14 +43,11 @@ internal sealed class SandboxCiSecretWriter(SandboxRuntime runtime) : ICiSecretW
         runtime.RecordSideEffect(
             "gh.secret.set",
             secret.Owner + "/" + secret.Name,
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["organization"] = secret.Owner,
-                ["name"] = secret.Name,
-                ["visibility"] = vis,
-                ["repositoryCount"] = repositories.Count.ToString(CultureInfo.InvariantCulture),
-                ["valueLength"] = value.Length.ToString(CultureInfo.InvariantCulture),
-            });
+            ("organization", secret.Owner),
+            ("name", secret.Name),
+            ("visibility", vis),
+            ("repositoryCount", repositories.Count.ToString(CultureInfo.InvariantCulture)),
+            ("valueLength", value.Length.ToString(CultureInfo.InvariantCulture)));
         return Task.FromResult(Result<Unit, string>.Success(Unit.Value));
     }
 }
@@ -67,9 +64,9 @@ internal sealed class SandboxGhVariableWriter(SandboxRuntime runtime) : IGhVaria
         ArgumentException.ThrowIfNullOrWhiteSpace(organization);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(visibility);
-        if (runtime.Faults.GhRateLimited)
+        if (runtime.Faults.GhFailure() is GhApiFailure rateLimited)
         {
-            return Task.FromResult(Result<Unit, GhApiFailure>.Failure(new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true, Status: 429)));
+            return Task.FromResult(Result<Unit, GhApiFailure>.Failure(rateLimited));
         }
 
         bool updated = runtime.TrySetOrgVariable(organization, name, value, visibility.Kind, visibility.SelectedRepositoryIds);
@@ -84,13 +81,10 @@ internal sealed class SandboxGhVariableWriter(SandboxRuntime runtime) : IGhVaria
         runtime.RecordSideEffect(
             "gh.variable.set",
             organization + "/" + name,
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["organization"] = organization,
-                ["name"] = name,
-                ["value"] = value,
-                ["visibility"] = visibility.Kind,
-            });
+            ("organization", organization),
+            ("name", name),
+            ("value", value),
+            ("visibility", visibility.Kind));
         return Task.FromResult(Result<Unit, GhApiFailure>.Success(Unit.Value));
     }
 }
@@ -100,9 +94,9 @@ internal sealed class SandboxGhApiReader(SandboxRuntime runtime) : IGhApiReader
     public Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        if (runtime.Faults.GhRateLimited)
+        if (runtime.Faults.GhFailure() is GhApiFailure rateLimited)
         {
-            return Task.FromResult(Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true, Status: 429)));
+            return Task.FromResult(Result<JsonNode, GhApiFailure>.Failure(rateLimited));
         }
 
         (string route, Dictionary<string, string> query) = SplitPathAndQuery(path);
@@ -118,7 +112,7 @@ internal sealed class SandboxGhApiReader(SandboxRuntime runtime) : IGhApiReader
             ["orgs", _, "actions", "variables", _] => GetOrgVariableResponse(segments[1], segments[4], path),
             ["orgs", _, "actions", "variables", _, "repositories"] => ListVariableSelectedReposResponse(segments[1], segments[4]),
             ["repos", _, _, "actions", "variables", _] => GetRepoVariableResponse(segments[1] + "/" + segments[2], segments[5], path),
-            ["repos", _, _, "actions", _, ..] => HandleRepoActionsRead(segments),
+            ["repos", _, _, "actions", _, ..] => HandleRepoActionsRead(shape[^1]),
             ["repos", _, _, "check-runs", _, "annotations", ..] => Result<JsonNode, GhApiFailure>.Success(new JsonArray()),
             _ => NotFound(path),
         });
@@ -145,12 +139,7 @@ internal sealed class SandboxGhApiReader(SandboxRuntime runtime) : IGhApiReader
         JsonArray items = [];
         foreach (SandboxMutableSecret secret in slice)
         {
-            items.Add(new JsonObject
-            {
-                ["name"] = secret.Name,
-                ["visibility"] = secret.Visibility,
-                ["updated_at"] = secret.UpdatedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-            });
+            items.Add(SecretJson(secret));
         }
 
         return Result<JsonNode, GhApiFailure>.Success(new JsonObject
@@ -167,13 +156,15 @@ internal sealed class SandboxGhApiReader(SandboxRuntime runtime) : IGhApiReader
             return NotFound(path);
         }
 
-        return Result<JsonNode, GhApiFailure>.Success(new JsonObject
-        {
-            ["name"] = secret.Name,
-            ["visibility"] = secret.Visibility,
-            ["updated_at"] = secret.UpdatedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-        });
+        return Result<JsonNode, GhApiFailure>.Success(SecretJson(secret));
     }
+
+    private static JsonObject SecretJson(SandboxMutableSecret secret) => new()
+    {
+        ["name"] = secret.Name,
+        ["visibility"] = secret.Visibility,
+        ["updated_at"] = secret.UpdatedAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+    };
 
     private Result<JsonNode, GhApiFailure> ListSecretSelectedReposResponse(string org, string name)
     {
@@ -232,26 +223,14 @@ internal sealed class SandboxGhApiReader(SandboxRuntime runtime) : IGhApiReader
         });
     }
 
-    private static Result<JsonNode, GhApiFailure> HandleRepoActionsRead(string[] segments)
-    {
-        string tail = segments[^1];
-        if (string.Equals(tail, "artifacts", StringComparison.OrdinalIgnoreCase))
+    private static Result<JsonNode, GhApiFailure> HandleRepoActionsRead(string resource) =>
+        Result<JsonNode, GhApiFailure>.Success(resource switch
         {
-            return Result<JsonNode, GhApiFailure>.Success(new JsonObject { ["artifacts"] = new JsonArray() });
-        }
-
-        if (string.Equals(tail, "runs", StringComparison.OrdinalIgnoreCase))
-        {
-            return Result<JsonNode, GhApiFailure>.Success(new JsonObject { ["workflow_runs"] = new JsonArray() });
-        }
-
-        if (string.Equals(tail, "jobs", StringComparison.OrdinalIgnoreCase))
-        {
-            return Result<JsonNode, GhApiFailure>.Success(new JsonObject { ["jobs"] = new JsonArray() });
-        }
-
-        return Result<JsonNode, GhApiFailure>.Success(new JsonObject());
-    }
+            "artifacts" => new JsonObject { ["artifacts"] = new JsonArray() },
+            "runs" => new JsonObject { ["workflow_runs"] = new JsonArray() },
+            "jobs" => new JsonObject { ["jobs"] = new JsonArray() },
+            _ => new JsonObject(),
+        });
 
     private static Result<JsonNode, GhApiFailure> NotFound(string path) =>
         Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 404 for " + path, RateLimited: false, Status: 404));
@@ -290,19 +269,16 @@ internal sealed class SandboxGhActionsRerunClient(SandboxRuntime runtime) : IGhA
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repository);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(runId);
-        if (runtime.Faults.GhRateLimited)
+        if (runtime.Faults.GhFailure() is GhApiFailure rateLimited)
         {
-            return Task.FromResult(Result<Unit, GhApiFailure>.Failure(new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true, Status: 429)));
+            return Task.FromResult(Result<Unit, GhApiFailure>.Failure(rateLimited));
         }
 
         runtime.RecordSideEffect(
             "gh.actions.rerun",
             repository + "#" + runId.ToString(CultureInfo.InvariantCulture),
-            new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["repository"] = repository,
-                ["runId"] = runId.ToString(CultureInfo.InvariantCulture),
-            });
+            ("repository", repository),
+            ("runId", runId.ToString(CultureInfo.InvariantCulture)));
         return Task.FromResult(Result<Unit, GhApiFailure>.Success(Unit.Value));
     }
 }

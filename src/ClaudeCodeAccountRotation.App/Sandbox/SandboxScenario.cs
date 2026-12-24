@@ -2,8 +2,10 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Sandbox;
 
@@ -77,7 +79,19 @@ internal sealed record SandboxBrowserProfileScenario(
 internal sealed record SandboxFaultState(
     bool UsageRateLimited = false,
     bool GhRateLimited = false,
-    string? UsageErrorDetail = null);
+    string? UsageErrorDetail = null)
+{
+    public GhApiFailure? GhFailure() =>
+        GhRateLimited ? new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true, Status: 429) : null;
+
+    public string? UsageFailureDetail() =>
+        UsageRateLimited ? UsageErrorDetail ?? "sandbox injected HTTP 429 rate limit" : null;
+
+    public UsageReadFailure? UsageFailure() =>
+        UsageFailureDetail() is string detail
+            ? new UsageReadFailure(UsageReadFailureKind.RateLimited, detail, TimeSpan.FromSeconds(60))
+            : null;
+}
 
 internal sealed record SandboxScenario(
     int Version,
@@ -110,14 +124,14 @@ internal sealed record SandboxScenario(
         string org = DefaultOrganization;
         IReadOnlyList<string> repos = DefaultLaneRepositories(org);
 
-        (string Prefix, bool Keyed, string Category, string Workflow)[] roleSpecs =
+        LaneRoleSpec[] roleSpecs =
         [
-            ("INTAKE", true, "intake", "intake-triage.yml"),
-            ("PR_UNBLOCK", true, "pr-pipeline", "pr-unblock.yml"),
-            ("PR_VERIFY", true, "pr-pipeline", "pr-verify.yml"),
-            ("AUTOMATIONS", true, "maintenance", "maintenance-audit.yml"),
-            ("REVIEWS", false, "review", "pr-review-hosted.yml"),
-            ("REVIEWS_SECURITY", false, "review", "pr-review-security-hosted.yml"),
+            new("INTAKE", true, "intake", "intake-triage.yml"),
+            new("PR_UNBLOCK", true, "pr-pipeline", "pr-unblock.yml"),
+            new("PR_VERIFY", true, "pr-pipeline", "pr-verify.yml"),
+            new("AUTOMATIONS", true, "maintenance", "maintenance-audit.yml"),
+            new("REVIEWS", false, "review", "pr-review-hosted.yml"),
+            new("REVIEWS_SECURITY", false, "review", "pr-review-security-hosted.yml"),
         ];
 
         List<SandboxCiRoleScenario> ciHolderRoles =
@@ -289,7 +303,7 @@ internal sealed record SandboxScenario(
         List<SandboxOrgSecretScenario> orgSecrets = [];
         for (int i = 0; i < roleSpecs.Length; i++)
         {
-            (string Prefix, bool Keyed, string Category, string Workflow) spec = roleSpecs[i];
+            LaneRoleSpec spec = roleSpecs[i];
             DateTimeOffset updatedAt = reference.AddDays(-5 - i);
             orgSecrets.Add(new SandboxOrgSecretScenario(org, spec.Prefix + "_" + CiRole.TokenSuffix, "all", updatedAt));
             if (spec.Keyed)
@@ -377,14 +391,14 @@ internal sealed record SandboxScenario(
         return ParseObject(root);
     }
 
-    public static Result<SandboxScenario, string> ParseObject(JsonObject root, TimeProvider? clock = null)
+    public static Result<SandboxScenario, string> ParseObject(JsonObject root)
     {
         ArgumentNullException.ThrowIfNull(root);
-        int version = ReadInt(root, "version") ?? CurrentVersion;
+        int version = JsonText.Int(root, "version") ?? CurrentVersion;
         string organization = JsonText.NonBlank(root, "organization") ?? DefaultOrganization;
         string machineId = JsonText.NonBlank(root, "machineId") ?? DefaultMachineId;
         string machineLabel = JsonText.NonBlank(root, "machineLabel") ?? DefaultMachineLabel;
-        DateTimeOffset generatedAt = ReadInstant(root, "generatedAt") ?? (clock ?? TimeProvider.System).GetUtcNow();
+        DateTimeOffset generatedAt = JsonText.Instant(root, "generatedAt") ?? TimeProvider.System.GetUtcNow();
 
         Result<List<string>?, string> laneRepos = ReadOptionalStringArray(root, "laneRepositories", trimNonBlank: true);
         if (laneRepos.IsFailure)
@@ -410,8 +424,8 @@ internal sealed record SandboxScenario(
 
         SandboxFaultState faults = root["faults"] is JsonObject faultObj
             ? new SandboxFaultState(
-                ReadBool(faultObj, "usageRateLimited"),
-                ReadBool(faultObj, "ghRateLimited"),
+                JsonText.Bool(faultObj, "usageRateLimited") ?? false,
+                JsonText.Bool(faultObj, "ghRateLimited") ?? false,
                 JsonText.NonBlank(faultObj, "usageErrorDetail"))
             : new SandboxFaultState();
 
@@ -509,7 +523,7 @@ internal sealed record SandboxScenario(
                 JsonText.NonBlank(item, "organization") ?? organization,
                 name,
                 JsonText.NonBlank(item, "visibility") ?? "all",
-                ReadInstant(item, "updatedAt") ?? generatedAt,
+                JsonText.Instant(item, "updatedAt") ?? generatedAt,
                 selected.Value));
         }
 
@@ -521,7 +535,7 @@ internal sealed record SandboxScenario(
         List<SandboxLaneHistoryScenario> history = [];
         foreach (JsonObject item in JsonText.Objects(root["laneHistory"]))
         {
-            if (ReadInstant(item, "at") is DateTimeOffset at
+            if (JsonText.Instant(item, "at") is DateTimeOffset at
                 && JsonText.NonBlank(item, "half") is string half
                 && JsonText.NonBlank(item, "via") is string via)
             {
@@ -667,17 +681,17 @@ internal sealed record SandboxScenario(
         return Result<SandboxAccountScenario?, string>.Success(new SandboxAccountScenario(
             email,
             JsonText.NonBlank(obj, "alias"),
-            ReadBool(obj, "isLive"),
-            ReadBool(obj, "hasCredentials", fallback: true),
+            JsonText.Bool(obj, "isLive") ?? false,
+            JsonText.Bool(obj, "hasCredentials") ?? true,
             JsonText.NonBlank(obj, "browser"),
             JsonText.NonBlank(obj, "browserProfileDirectory"),
-            ReadBool(obj, "paused"),
+            JsonText.Bool(obj, "paused") ?? false,
             ParseUsageWindows(obj),
             ParseCiRoles(obj, defaultOrg),
-            ReadBool(obj, "hasConsoleApiKey"),
-            ReadBool(obj, "hasCiToken"),
-            ReadBool(obj, "costSettingsConfirmed"),
-            ReadInt(obj, "apiCreditResetDay"),
+            JsonText.Bool(obj, "hasConsoleApiKey") ?? false,
+            JsonText.Bool(obj, "hasCiToken") ?? false,
+            JsonText.Bool(obj, "costSettingsConfirmed") ?? false,
+            JsonText.Int(obj, "apiCreditResetDay"),
             holders.Value));
     }
 
@@ -691,10 +705,10 @@ internal sealed record SandboxScenario(
                 windows.Add(new SandboxUsageWindowScenario(
                     kind,
                     percent,
-                    ReadInstant(item, "resetsAt"),
+                    JsonText.Instant(item, "resetsAt"),
                     JsonText.NonBlank(item, "severity"),
                     JsonText.NonBlank(item, "scopeDisplayName"),
-                    ReadBool(item, "isActive", fallback: true)));
+                    JsonText.Bool(item, "isActive") ?? true));
             }
         }
 
@@ -706,11 +720,11 @@ internal sealed record SandboxScenario(
         .. JsonText.Objects(account["ciRoles"]).Select(role => new SandboxCiRoleScenario(
             JsonText.NonBlank(role, "prefix") ?? string.Empty,
             JsonText.NonBlank(role, "organization") ?? defaultOrg,
-            ReadBool(role, "keyed"),
-            ReadDate(role, "tokenSetOn"),
-            ReadInstant(role, "tokenSetAt"),
-            ReadDate(role, "keySetOn"),
-            ReadInstant(role, "keySetAt"),
+            JsonText.Bool(role, "keyed") ?? false,
+            JsonText.Date(role, "tokenSetOn"),
+            JsonText.Instant(role, "tokenSetAt"),
+            JsonText.Date(role, "keySetOn"),
+            JsonText.Instant(role, "keySetAt"),
             JsonText.NonBlank(role, "tokenSecretOverride"))),
     ];
 
@@ -744,7 +758,7 @@ internal sealed record SandboxScenario(
 
     private static JsonObject BuildLaneCatalogJson(
         string organization,
-        (string Prefix, bool Keyed, string Category, string Workflow)[] specs)
+        LaneRoleSpec[] specs)
     {
         JsonArray roles = [];
         foreach ((string prefix, bool keyed, string category, string workflow) in specs)
@@ -782,7 +796,7 @@ internal sealed record SandboxScenario(
 
     private static JsonObject BuildLaneCatalogFromAccounts(string organization, IReadOnlyList<SandboxAccountScenario> accounts)
     {
-        (string Prefix, bool Keyed, string Category, string Workflow)[] specs =
+        LaneRoleSpec[] specs =
         [
             .. accounts
                 .SelectMany(static a => a.CiRoles)
@@ -791,7 +805,7 @@ internal sealed record SandboxScenario(
                 .Select(static group =>
                 {
                     SandboxCiRoleScenario first = group.First();
-                    return (
+                    return new LaneRoleSpec(
                         first.Prefix,
                         first.Keyed,
                         first.Keyed ? "pr-pipeline" : "review",
@@ -805,7 +819,7 @@ internal sealed record SandboxScenario(
     private static List<SandboxLaneHistoryScenario> BuildDefaultLaneHistory(
         DateTimeOffset reference,
         string organization,
-        (string Prefix, bool Keyed, string Category, string Workflow)[] roleSpecs)
+        LaneRoleSpec[] roleSpecs)
     {
         string[] rotationPool =
         [
@@ -821,7 +835,7 @@ internal sealed record SandboxScenario(
         const int totalEntries = 35;
         for (int index = 0; index < totalEntries; index++)
         {
-            (string Prefix, bool Keyed, string Category, string Workflow) spec = roleSpecs[index % roleSpecs.Length];
+            LaneRoleSpec spec = roleSpecs[index % roleSpecs.Length];
             string half = spec.Keyed && index % 2 == 1 ? LaneHistoryEntry.KeyHalf : LaneHistoryEntry.TokenHalf;
             string previous = rotationPool[index % rotationPool.Length];
             string account = index >= totalEntries - roleSpecs.Length
@@ -835,24 +849,8 @@ internal sealed record SandboxScenario(
         return entries;
     }
 
-    private static bool ReadBool(JsonObject obj, string key, bool fallback = false) =>
-        obj[key] is JsonValue v && v.TryGetValue(out bool parsed) ? parsed : fallback;
-
-    private static int? ReadInt(JsonObject obj, string key) =>
-        obj[key] is JsonValue v && v.TryGetValue(out int parsed) ? parsed : null;
-
     private static double? ReadDouble(JsonObject obj, string key) =>
         obj[key] is JsonValue v && v.TryGetValue(out double parsed) ? parsed : null;
 
-    private static DateTimeOffset? ReadInstant(JsonObject obj, string key) =>
-        JsonText.NonBlank(obj, key) is string text
-        && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed)
-            ? parsed
-            : null;
-
-    private static DateOnly? ReadDate(JsonObject obj, string key) =>
-        JsonText.NonBlank(obj, key) is string text
-        && DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly parsed)
-            ? parsed
-            : null;
+    private readonly record struct LaneRoleSpec(string Prefix, bool Keyed, string Category, string Workflow);
 }

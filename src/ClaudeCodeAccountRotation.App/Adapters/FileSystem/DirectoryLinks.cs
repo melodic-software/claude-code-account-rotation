@@ -107,7 +107,7 @@ internal static class DirectoryLinks
             return Result<LinkHop, string>.Failure(Unresolvable);
         }
 
-        return string.Equals(next, path, Comparison)
+        return string.Equals(next, path, PathComparison.Comparison)
             ? Result<LinkHop, string>.Failure("has a junction or symbolic link that could not be resolved")
             : Result<LinkHop, string>.Success(new LinkHop(next, CrossedLink: true, targetMissing));
     }
@@ -169,7 +169,7 @@ internal static class DirectoryLinks
         if (segments.Length == 1)
         {
             string? rawParent = Path.GetDirectoryName(fullSlot);
-            if (rawParent is null || !string.Equals(rawParent, fullRoot, Comparison))
+            if (rawParent is null || !string.Equals(rawParent, fullRoot, PathComparison.Comparison))
             {
                 return Result<string, string>.Failure("A profile folder is a junction or symbolic link; credentials are not stored through one.");
             }
@@ -197,7 +197,7 @@ internal static class DirectoryLinks
         }
 
         string? rawRoot = Path.GetDirectoryName(rawAccountFolder);
-        if (rawRoot is null || !string.Equals(rawRoot, fullRoot, Comparison))
+        if (rawRoot is null || !string.Equals(rawRoot, fullRoot, PathComparison.Comparison))
         {
             return Result<string, string>.Failure("A profile folder is a junction or symbolic link; credentials are not stored through one.");
         }
@@ -305,8 +305,6 @@ internal static class DirectoryLinks
     }
 
     private static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-
-    private static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
     private enum ComponentKind
     {

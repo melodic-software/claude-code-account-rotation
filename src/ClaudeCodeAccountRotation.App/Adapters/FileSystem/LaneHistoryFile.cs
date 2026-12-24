@@ -88,19 +88,19 @@ internal sealed partial class LaneHistoryFile : IDisposable
         List<LaneHistoryEntry> changes = [];
         foreach (CiRole role in Roles(after).Concat(Roles(before)).Distinct())
         {
-            Compare(role, LaneHistoryEntry.TokenHalf, static assignment => assignment.HasToken);
+            Compare(role, LaneHistoryEntry.TokenHalf, keyHalf: false);
             if (role.HasKeyHalf)
             {
-                Compare(role, LaneHistoryEntry.KeyHalf, static assignment => assignment.HasKey);
+                Compare(role, LaneHistoryEntry.KeyHalf, keyHalf: true);
             }
         }
 
         return changes;
 
-        void Compare(CiRole role, string half, Func<CiRoleAssignment, bool> isSet)
+        void Compare(CiRole role, string half, bool keyHalf)
         {
-            string? previous = Holder(before, role, isSet);
-            string? account = Holder(after, role, isSet);
+            string? previous = before.HolderOf(role, keyHalf)?.Email.Value;
+            string? account = after.HolderOf(role, keyHalf)?.Email.Value;
             if (!string.Equals(previous, account, StringComparison.OrdinalIgnoreCase))
             {
                 changes.Add(new LaneHistoryEntry(at, role, half, account, previous, via));
@@ -405,11 +405,6 @@ internal sealed partial class LaneHistoryFile : IDisposable
 
     private static IEnumerable<CiRole> Roles(Roster roster) =>
         roster.Entries.SelectMany(static entry => entry.CiRoles).Select(static assignment => assignment.Role);
-
-    private static string? Holder(Roster roster, CiRole role, Func<CiRoleAssignment, bool> isSet) =>
-        roster.Entries
-            .FirstOrDefault(entry => entry.CiRoles.Any(assignment => assignment.Role.Equals(role) && isSet(assignment)))
-            ?.Email.Value;
 
     private static LaneHistoryEntry? Parse(string line)
     {

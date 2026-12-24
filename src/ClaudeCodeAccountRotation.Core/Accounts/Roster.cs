@@ -19,6 +19,10 @@ public sealed class Roster
 
     public RosterEntry? Find(AccountEmail email) => _entries.Find(entry => entry.Email == email);
 
+    public RosterEntry? HolderOf(CiRole role, bool keyHalf) =>
+        _entries.Find(entry => entry.CiRoles.Any(assignment =>
+            assignment.Role.Equals(role) && (keyHalf ? assignment.HasKey : assignment.HasToken)));
+
     public IReadOnlyList<AccountEmail> SharedBrowserProfileWith(AccountEmail email)
     {
         if (Find(email) is not { Browser: BrowserFamily browser, BrowserProfileDirectory: string directory }

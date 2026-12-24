@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Security;
@@ -44,12 +43,6 @@ internal static class SandboxEndpoints
         }).AddEndpointFilter<SameOriginMutationFilter>();
     }
 
-    public static void Map(IEndpointRouteBuilder routes, SandboxRuntime runtime)
-    {
-        ArgumentNullException.ThrowIfNull(routes);
-        Map(routes.MapGroup("/api"), runtime);
-    }
-
     private static async Task<IResult> HandleScenarioUpdateAsync(
         JsonObject? body,
         IServiceProvider services,
@@ -57,7 +50,7 @@ internal static class SandboxEndpoints
         CancellationToken cancellationToken)
     {
         body ??= [];
-        bool? clearRequested = TryReadBool(body, "clearSideEffects");
+        bool? clearRequested = JsonText.Bool(body, "clearSideEffects");
         bool clearOnReload = body["clearSideEffects"] is null || clearRequested == true;
         if (body["scenario"] is JsonObject scenarioObj)
         {
@@ -71,7 +64,7 @@ internal static class SandboxEndpoints
             return ScenarioOk(runtime, "reloaded");
         }
 
-        if (body.Count == 0 || TryReadBool(body, "reset") == true)
+        if (body.Count == 0 || JsonText.Bool(body, "reset") == true)
         {
             await ReloadAsync(SandboxScenario.CreateDefault(runtime.Clock.GetUtcNow()), clearOnReload, services, runtime, cancellationToken);
             return ScenarioOk(runtime, "reset");
@@ -83,7 +76,7 @@ internal static class SandboxEndpoints
             runtime.ClearSideEffects();
         }
 
-        if ((TryReadBool(body, "injectRateLimit") ?? TryReadBool(body, "inject429")) is bool enabled)
+        if ((JsonText.Bool(body, "injectRateLimit") ?? JsonText.Bool(body, "inject429")) is bool enabled)
         {
             InjectRateLimit(runtime, JsonText.NonBlank(body, "rateLimitTarget") ?? "usage", enabled);
             appliedMutation = true;
@@ -144,11 +137,7 @@ internal static class SandboxEndpoints
             return Results.BadRequest(new { error = "injectUsageAlert requires email and percent between 0 and 100" });
         }
 
-        DateTimeOffset? resetsAt = JsonText.NonBlank(alert, "resetsAt") is string resetsText
-            && DateTimeOffset.TryParse(resetsText, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsedReset)
-                ? parsedReset
-                : null;
-        return runtime.UpdateAccountUsageWindow(email, window, percent, resetsAt)
+        return runtime.UpdateAccountUsageWindow(email, window, percent, JsonText.Instant(alert, "resetsAt"))
             ? null
             : Results.NotFound(new { error = "sandbox account not found: " + email });
     }
@@ -174,9 +163,6 @@ internal static class SandboxEndpoints
         faults = runtime.Faults,
         sideEffectCount = runtime.GetSideEffects().Count,
     });
-
-    private static bool? TryReadBool(JsonObject obj, string key) =>
-        obj[key] is JsonValue value && value.TryGetValue(out bool parsed) ? parsed : null;
 
     private static string? ReadSwitchValue(JsonNode? node)
     {

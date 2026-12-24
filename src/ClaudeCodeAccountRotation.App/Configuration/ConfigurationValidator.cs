@@ -158,12 +158,12 @@ internal static class ConfigurationValidator
         string home = homeResult.Value;
         string appData = appDataResult.Value;
 
-        if (Same(profiles, live) || Contains(profiles, live) || Contains(live, profiles))
+        if (PathComparison.Same(profiles, live) || PathComparison.Contains(profiles, live) || PathComparison.Contains(live, profiles))
         {
             return Failure("the profiles root " + profiles + " must not equal, contain, or sit inside the live config directory " + live);
         }
 
-        if (Same(profiles, home))
+        if (PathComparison.Same(profiles, home))
         {
             return Failure("the profiles root must be a folder of its own, not the home directory " + home);
         }
@@ -337,7 +337,7 @@ internal static class ConfigurationValidator
 
     private static string? SyncFolderUnderHome(string path, string home)
     {
-        if (!Contains(home, path))
+        if (!PathComparison.Contains(home, path))
         {
             return null;
         }
@@ -364,7 +364,7 @@ internal static class ConfigurationValidator
     private static bool UnderSyncRoot(string root, string syncRoot)
     {
         string lexical = Normalize(syncRoot);
-        if (Same(root, lexical) || Contains(lexical, root))
+        if (PathComparison.Same(root, lexical) || PathComparison.Contains(lexical, root))
         {
             return true;
         }
@@ -372,17 +372,10 @@ internal static class ConfigurationValidator
         Result<DirectoryLinks.CanonicalPath, string> canonical = DirectoryLinks.Canonicalize(syncRoot);
         return canonical.IsSuccess
             && !canonical.Value.TargetMissing
-            && (Same(root, canonical.Value.Path) || Contains(canonical.Value.Path, root));
+            && (PathComparison.Same(root, canonical.Value.Path) || PathComparison.Contains(canonical.Value.Path, root));
     }
 
     private static string Normalize(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-
-    private static StringComparison Comparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-
-    private static bool Same(string first, string second) => string.Equals(first, second, Comparison);
-
-    private static bool Contains(string parent, string child) =>
-        child.StartsWith(parent + Path.DirectorySeparatorChar, Comparison);
 
     private static bool IsRepositoryName(string repository) =>
         CiTokenSecret.Parse(CiTokenSecret.DefaultName, repository, null).IsSuccess
