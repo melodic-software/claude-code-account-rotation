@@ -2,7 +2,6 @@ using System.Reflection;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
-/// <summary>The page's entry document, read once from the executable's resources.</summary>
 internal static class EmbeddedPage
 {
     private const string ResourceName = "ClaudeCodeAccountRotation.App.wwwroot.index.html";

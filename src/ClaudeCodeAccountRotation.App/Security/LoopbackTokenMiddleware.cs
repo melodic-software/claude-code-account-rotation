@@ -12,14 +12,6 @@ using Microsoft.Net.Http.Headers;
 
 namespace ClaudeCodeAccountRotation.App.Security;
 
-/// <summary>
-/// Requires this process's loopback token on every route except the liveness
-/// probe and the static assets the page loads before it has a token: the
-/// script, the stylesheet, the icon, and the fonts under <c>/fonts</c>.
-/// The document itself loads either way: a missing or wrong credential returns
-/// the page with an empty token element, and a matching one embeds the token.
-/// A query string is never a credential.
-/// </summary>
 internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
 {
     internal const string CookieName = "ccar-instance";
@@ -84,7 +76,6 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         await next(context);
     }
 
-    /// <summary>Whether the signed peer request may go on; a refusal has already been written to the response.</summary>
     private static async Task<bool> AuthenticatePeerAsync(HttpContext context)
     {
         PeerRequestAuthenticator? peerAuthenticator = context.RequestServices.GetService<PeerRequestAuthenticator>();
@@ -178,11 +169,6 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
         await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes(html), context.RequestAborted);
     }
 
-    /// <summary>
-    /// The embedded page with the token element filled or left empty. Null when
-    /// the placeholder is missing or repeated, which is a broken executable
-    /// rather than a page with nowhere to put the token.
-    /// </summary>
     private static string? DocumentHtml(string? token)
     {
         string html = EmbeddedPage.IndexHtml;

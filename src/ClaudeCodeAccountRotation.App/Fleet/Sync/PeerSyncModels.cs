@@ -9,7 +9,6 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
-/// <summary>Outcome of syncing with one configured remote peer.</summary>
 internal sealed record PeerSyncOutcome(
     MachineId Machine,
     string Label,
@@ -19,7 +18,6 @@ internal sealed record PeerSyncOutcome(
     long DurationMs,
     string? Error = null);
 
-/// <summary>Outcome of a live reachability and P-256 authentication probe against one remote peer.</summary>
 internal sealed record PeerProbeOutcome(
     MachineId Machine,
     string Label,
@@ -30,7 +28,6 @@ internal sealed record PeerProbeOutcome(
     bool VersionDrift,
     string? Error = null);
 
-/// <summary>Per-peer composite watermark cursors for incremental <c>lane-history.jsonl</c> sync.</summary>
 internal sealed record PeerSyncCursor(
     DateTimeOffset? OutboundCursor = null,
     string? OutboundAfterKey = null,
@@ -40,11 +37,6 @@ internal sealed record PeerSyncCursor(
     public static PeerSyncCursor Empty { get; } = new();
 }
 
-/// <summary>
-/// Persists per-peer composite <c>(Cursor, AfterKey)</c> watermarks at
-/// <c>&lt;appDataDirectory&gt;/state/peer-sync-cursors.json</c> so restarts do not
-/// re-stream full lane history.
-/// </summary>
 internal sealed class PeerSyncCursorStore : IDisposable
 {
     public const string FileName = "peer-sync-cursors.json";
@@ -210,7 +202,6 @@ internal sealed class PeerSyncCursorStore : IDisposable
     }
 }
 
-/// <summary>Wire and cache JSON serialization/deserialization helpers for peer telemetry and sync payloads.</summary>
 internal static class PeerSyncJson
 {
     public static JsonObject TelemetryToJson(PeerTelemetrySnapshot telemetry)

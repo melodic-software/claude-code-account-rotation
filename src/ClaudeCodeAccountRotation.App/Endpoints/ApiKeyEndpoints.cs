@@ -18,16 +18,6 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// An account's Console API key, its optional Admin key, and its CI token,
-/// each pasted once on this machine (or, for the token, kept by Generate CI
-/// token) and held in the OS store. A value arrives in the request body only,
-/// and nothing returns it: each route answers with the roster entry, whose
-/// <c>consoleApiKeySetOn</c>, <c>adminKeySetOn</c> and <c>ciTokenStoredOn</c>
-/// are all the page knows, so loading the page never reads the store. A store answers with it
-/// the store's name and where Push API key would send the key. With no usable store the
-/// key is refused with the cause, and nothing is written.
-/// </summary>
 internal static partial class ApiKeyEndpoints
 {
     public static void Map(IEndpointRouteBuilder routes)
@@ -40,7 +30,6 @@ internal static partial class ApiKeyEndpoints
         MapStoredKey(mutations, "/accounts/{email}/ci-token-value", SecretKind.CiToken);
     }
 
-    /// <summary>The PUT that stores a pasted secret of <paramref name="kind"/> and the DELETE that removes it.</summary>
     private static void MapStoredKey(RouteGroupBuilder mutations, string route, SecretKind kind)
     {
         mutations.MapPut(route, (
@@ -70,13 +59,6 @@ internal static partial class ApiKeyEndpoints
             DeleteKeyAsync(kind, email, keepStoredKey, rosterFile, store, gate, options, loggers, laneCatalog, cancellationToken));
     }
 
-    /// <summary>
-    /// The optional Admin key, kept like the Console key, and the check that
-    /// spends it: one listing of the organization's API keys through the Admin
-    /// API, on the click only, to say whether the stored Console key is
-    /// archived, inactive, expired or near its expiry. The listing is key
-    /// metadata, not a model call. Neither key reaches a response or a log.
-    /// </summary>
     private static void MapAdminKey(RouteGroupBuilder mutations)
     {
         MapStoredKey(mutations, "/accounts/{email}/admin-key", SecretKind.AdminKey);
@@ -153,21 +135,6 @@ internal static partial class ApiKeyEndpoints
         mutations.MapPost("/accounts/{email}/api-key/push", PushAsync);
     }
 
-    /// <summary>
-    /// Sends the stored Console key, with no <c>setup-token</c> run, to the
-    /// key secret of each role in <c>roles</c> when the body names some (the
-    /// Set API key role picker: keyed roles only, and only roles the lane
-    /// catalog lists when one is configured), else to every keyed role the
-    /// account backs: the step after replacing a key, and the repair for a
-    /// role left split. The cost gate runs first (<see cref="CostGate"/>).
-    /// Every secret's visibility is read back next and the first read that
-    /// fails ends it, before any write. The sets run one at a time; a failed
-    /// one does not stop the rest, except a rate limit, which stops every one
-    /// after it. The roster records the halves that were set, taking each off
-    /// the account that held it before. Then <see cref="KeyCreditMarks"/>
-    /// starts stamping the organization's KEY_CREDIT_RESET_AT, and the answer
-    /// does not wait for it.
-    /// </summary>
     private static async Task<IResult> PushAsync(
         string email,
         HttpRequest request,
@@ -320,13 +287,8 @@ internal static partial class ApiKeyEndpoints
             : Failed(message + " The roster could not record it (" + unrecorded + "), so the card does not show it yet; push again to record it.");
     }
 
-    /// <summary>
-    /// The owner's answer to the cost gate from a body's <c>costSettings</c>:
-    /// <c>{"autoReload": "off", "extraUsage": "off"}</c>. Anything missing is unknown.
-    /// </summary>
     internal static CostSettingsAnswer CostAnswer(JsonObject? body) => CostAnswerFromSettings(body?["costSettings"] as JsonObject);
 
-    /// <summary>The owner's answer to the cost gate from the <c>costSettings</c> object itself.</summary>
     internal static CostSettingsAnswer CostAnswerFromSettings(JsonObject? settings) =>
         settings is null
             ? CostSettingsAnswer.None
@@ -335,13 +297,6 @@ internal static partial class ApiKeyEndpoints
     private static string? Text(JsonObject node, string name) =>
         node[name] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
-    /// <summary>
-    /// The cost gate every write of a Console key to a key secret passes
-    /// first: null when it lets the key through, else the refusal. The
-    /// account's record follows the answer: the date on a pass, cleared when
-    /// the owner says a setting is on, and left alone when the owner did not
-    /// answer. Nothing has been written to GitHub when this runs.
-    /// </summary>
     internal static async Task<IResult?> CostGateAsync(
         AccountEmail email,
         CostSettingsAnswer answer,
@@ -366,7 +321,6 @@ internal static partial class ApiKeyEndpoints
         return refusal is null ? null : Refused(refusal.Code, refusal.Message);
     }
 
-    /// <summary>The request's JSON object, or null when it has no body; anything else is the error.</summary>
     private static async Task<Result<JsonObject?, string>> OptionalBodyAsync(HttpRequest request, CancellationToken cancellationToken)
     {
         if (request.ContentLength is 0 || (request.ContentLength is null && !request.HasJsonContentType()))
@@ -402,10 +356,6 @@ internal static partial class ApiKeyEndpoints
         _ => null,
     };
 
-    /// <summary>
-    /// Stores a pasted key of <paramref name="kind"/> and records the day on
-    /// the roster. The key arrives in the body only and is never answered with.
-    /// </summary>
     private static async Task<IResult> PutKeyAsync(
         SecretKind kind,
         string email,
@@ -563,17 +513,11 @@ internal static partial class ApiKeyEndpoints
         return Results.Ok(new ApiKeyDeletionView(DashboardAssembler.View(recorded.Value, laneCatalog.IsKeyedNow)!, removal.Warning));
     }
 
-    /// <summary>
-    /// The key secrets Push API key sends the stored Console key to: one per
-    /// keyed role the account backs, never one in a single repository that an
-    /// earlier roster may still record.
-    /// </summary>
     internal static IReadOnlyList<CiRole> PushTargets(RosterEntry entry, Func<CiRole, bool> keyed) =>
         [.. entry.CiRoles
             .Select(static held => held.Role)
             .Where(role => keyed(role) && role.KeySecret is { Scope: CiSecretScope.Organization })];
 
-    /// <summary>The key's name in a log line.</summary>
     private static string Label(SecretKind kind) => kind switch
     {
         SecretKind.AdminKey => "Admin key",
@@ -581,7 +525,6 @@ internal static partial class ApiKeyEndpoints
         _ => "console API key",
     };
 
-    /// <summary>The key's name in a message to the operator.</summary>
     private static string Title(SecretKind kind) => kind switch
     {
         SecretKind.AdminKey => "Admin key",
@@ -589,7 +532,6 @@ internal static partial class ApiKeyEndpoints
         _ => "Console API key",
     };
 
-    /// <summary>Whether a pasted value has the shape of a <c>claude setup-token</c> token.</summary>
     internal static bool LooksLikeCiToken(string value) =>
         value.StartsWith(CiTokenPrefix, StringComparison.Ordinal)
         && value.Length > CiTokenPrefix.Length
@@ -603,10 +545,6 @@ internal static partial class ApiKeyEndpoints
     private static IResult Failed(string message) =>
         Results.Json(new { error = message }, statusCode: StatusCodes.Status500InternalServerError);
 
-    /// <summary>
-    /// Records the date with no cancellation, since the store has already
-    /// changed. A failure is the reason; a vanished entry is one too.
-    /// </summary>
     private static async Task<Result<RosterEntry, string>> TryRecordAsync(
         RosterFile rosterFile,
         SecretKind kind,
@@ -627,14 +565,6 @@ internal static partial class ApiKeyEndpoints
         }
     }
 
-    /// <summary>
-    /// Deletes each kind of stored key for the account. A kind the roster
-    /// records no key for has nothing to delete, so a failure there is
-    /// ignored. For a recorded key, a store that cannot be reached or refuses
-    /// is a refusal naming the cause, unless <paramref name="keepStoredKey"/>
-    /// says to go ahead: then the key is left, and the warning (also logged)
-    /// names it and the command that removes it by hand.
-    /// </summary>
     internal static async Task<StoredKeyRemoval> DeleteStoredKeysAsync(
         ISecretStore store,
         RosterEntry entry,
@@ -676,15 +606,10 @@ internal static partial class ApiKeyEndpoints
         return new StoredKeyRemoval(null, left.Count == 0 ? null : string.Join(" ", left), allDeleted);
     }
 
-    /// <summary>The command that removes a stored key by hand, on this platform.</summary>
     internal static string ManualRemoval(SecretKind kind, AccountEmail email) => OperatingSystem.IsWindows()
         ? "cmdkey /delete:" + SecretNames.Target(kind, email)
         : "unlock the keyring, then run secret-tool clear kind " + SecretNames.Kind(kind) + " email " + email.Value;
 
-    /// <summary>
-    /// Sets the date on the entry as the roster holds it at write time, so an
-    /// edit that landed since the read above is kept. Null when the entry is gone.
-    /// </summary>
     private static async Task<RosterEntry?> RecordAsync(
         RosterFile rosterFile,
         SecretKind kind,
@@ -753,31 +678,14 @@ internal static partial class ApiKeyEndpoints
     private static partial void LogCheckFailed(ILogger logger, string account, AdminApiFailureKind kind);
 }
 
-/// <summary>
-/// What deleting stored keys came to: a refusal, or done with an optional
-/// warning naming a key left behind. <c>AllDeleted</c> is true only when the
-/// store confirmed every delete.
-/// </summary>
 internal sealed record StoredKeyRemoval(string? Refusal, string? Warning, bool AllDeleted);
 
-/// <summary>The roster entry after a push, what was set and what was not, and how many secrets were not.</summary>
 internal sealed record ApiKeyPushView(RosterEntryView? Roster, string Message, int Failed);
 
-/// <summary>
-/// The roster entry after a key is stored, the store's name as the page says
-/// it, and, for a Console key, the key secrets Push API key would send it to.
-/// </summary>
 internal sealed record ApiKeyStoredView(RosterEntryView Roster, string StoredIn, IReadOnlyList<string> PushesTo);
 
-/// <summary>The roster entry after a key delete, and the warning when the key was left in the store.</summary>
 internal sealed record ApiKeyDeletionView(RosterEntryView Roster, string? Warning);
 
-/// <summary>
-/// What the Admin API says about the stored Console key: <c>found</c> with the
-/// key's name, status, expiry and a flag (<c>archived</c>, <c>inactive</c>,
-/// <c>expired</c>, <c>expiresSoon</c>, or null when it is fine), or
-/// <c>cannotTell</c> with the reason. Never a key or its hint.
-/// </summary>
 internal sealed record ApiKeyCheckView(
     string Outcome,
     string? Reason,

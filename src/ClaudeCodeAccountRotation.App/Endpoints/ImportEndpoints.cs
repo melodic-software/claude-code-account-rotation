@@ -16,17 +16,6 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// The follower's only mutating surface, and the two-call shape of the export
-/// gate: <c>POST /api/import</c> runs F1 to F4 and stops, and
-/// <c>POST /api/import/commit</c> is the leader saying it has read the export
-/// natively on the store's own volume. <c>POST /api/import/abort</c> unwinds,
-/// and <c>GET /api/import-status</c> answers the leader's reconciliation.
-/// <para>
-/// No token appears in any request, response, or log line: what crosses is an
-/// account email, a path on the store's volume, and a SHA-256 fingerprint.
-/// </para>
-/// </summary>
 internal static class ImportEndpoints
 {
     public static void Map(IEndpointRouteBuilder routes)
@@ -244,14 +233,8 @@ internal static class ImportEndpoints
 
     internal sealed record UsageReadBody(string? Email, string? Fingerprint);
 
-    /// <summary>A usage read's answer on the wire: the outcome by name, the endpoint's own body when it answered, the 429's wait in seconds, and the server capture time when known.</summary>
     internal sealed record UsageReadView(string Outcome, JsonObject? Body, double? RetryAfterSeconds, string Detail, DateTimeOffset? CapturedAt = null);
 
-    /// <summary>
-    /// This side's rate-limits observation in plain wire types: the account
-    /// is the e-mail the tee named, which the other side parses again rather
-    /// than trusting, and the two windows are the ones the tee carries.
-    /// </summary>
     internal sealed record TeeView(
         DateTimeOffset CapturedAt,
         string? Account,

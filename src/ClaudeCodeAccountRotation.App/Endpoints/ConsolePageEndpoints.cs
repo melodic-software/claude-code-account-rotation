@@ -13,13 +13,6 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// Open claude.ai and Open Console: one of the fixed Anthropic pages in the
-/// browser profile the roster maps to the account, so the page opens signed in
-/// as that account, and a key is created there as it. The click starts a browser and nothing else: no
-/// GitHub or Anthropic read, and the page name picks a URL the tool holds
-/// rather than carrying one.
-/// </summary>
 internal static class ConsolePageEndpoints
 {
     public static void Map(IEndpointRouteBuilder routes)

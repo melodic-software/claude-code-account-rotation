@@ -21,31 +21,6 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// Add, edit, remove, and adopt-live: everything the operator needs to get the
-/// other nine accounts onto this machine without editing a file by hand.
-/// <para>
-/// Only Max accounts join. The tier is read from the CLI under the account's
-/// own folder and from the folder's account block; a Team or Enterprise seat is
-/// refused with its reason, because that seat exposes no usage buckets and is
-/// never rotated. An account with nothing to read yet joins as "needs login"
-/// and is judged again once it has a login.
-/// </para>
-/// <para>
-/// Removal runs <c>claude auth logout</c> by default (<c>?logout=true</c>).
-/// Whether <c>claude auth logout</c> revokes a claude.ai refresh token
-/// server-side is not documented, so the token may stay valid until it expires;
-/// running logout still clears the CLI's own local credential state before the
-/// folder is deleted, and a failed logout refuses the delete rather than
-/// silently skipping it. <c>?logout=false</c> is the operator's deliberate
-/// override: the folder goes and the response says no logout was run. A folder
-/// that holds no pair skips the logout entirely; there is nothing to log out
-/// of. The logout and the folder deletion are each logged with the account and
-/// the outcome, and neither line carries the token or the logout's own
-/// diagnostic. A folder whose pair is stranded in recovery is put back first,
-/// so the logout runs against the lineage that is actually alive.
-/// </para>
-/// </summary>
 internal static partial class RosterEndpoints
 {
     public static void Map(IEndpointRouteBuilder routes)
@@ -457,14 +432,6 @@ internal static partial class RosterEndpoints
         LaneCatalogStore LaneCatalog,
         TimeProvider Clock);
 
-    /// <summary>
-    /// The tier evidence for an account that is not yet on the roster. The CLI
-    /// is only run where there is a login to read: under the live directory when
-    /// the account is the live one, or under its own folder when that folder
-    /// holds a pair. A brand-new account has neither, and spawning the CLI on a
-    /// folder that does not exist would cost a process and leave residue to say
-    /// nothing.
-    /// </summary>
     private sealed record TierJudgeContext(
         ProfileFolderStore Profiles,
         ClaudeStateFile StateFile,
@@ -493,29 +460,6 @@ internal static partial class RosterEndpoints
         return await ParkedFolderAdmission.JudgeAsync(folder, context.Profiles, context.Cli, context.Policy, cancellationToken);
     }
 
-    /// <summary>
-    /// What a PATCH leaves of <paramref name="existing"/>, the entry as the roster
-    /// holds it at write time, or why it is refused.
-    /// <para>
-    /// Presence-based, key by key: a record of nullable fields cannot tell "clear
-    /// the alias" from "leave the alias alone", and an edit that silently reset
-    /// the fields it did not mention would be worse than one that refused.
-    /// </para>
-    /// <para>
-    /// Edit only takes roles off: <c>removeCiRoles</c> drops each role it names
-    /// from this entry and touches no other, and <c>ciRoles</c>, the whole list,
-    /// may name only halves the entry holds with the same dates, so a list read
-    /// before another account took a half cannot take it back. The one claim is
-    /// the repair: each secret named claims that role's token half, for a CI
-    /// token whose secret was set by hand or whose roster write failed. Every
-    /// claim is dated by the request's <c>ciTokenGeneratedOn</c> or, when the
-    /// request sends none, by the date the entry already holds; with neither it
-    /// is refused. The whole edit is refused too when another account holds any
-    /// of those token halves set on a later day, or set through the tool (with an
-    /// instant) on the same day: that half is newer than the token being recorded,
-    /// so a form drawn before it was set must not take it.
-    /// </para>
-    /// </summary>
     private static (RosterEntry? Updated, IResult? Refusal) Edited(
         Roster roster,
         RosterEntry existing,
@@ -593,7 +537,6 @@ internal static partial class RosterEndpoints
         return (updated, null);
     }
 
-    /// <summary>Whether <paramref name="entry"/> holds every half <paramref name="named"/> names, with the same dates and instants.</summary>
     private static bool Holds(RosterEntry entry, CiRoleAssignment named) =>
         entry.CiRoles.FirstOrDefault(held => held.Role.Equals(named.Role)) is CiRoleAssignment held
         && (!named.HasToken || (named.TokenSetOn, named.TokenSetAt) == (held.TokenSetOn, held.TokenSetAt))
@@ -606,13 +549,6 @@ internal static partial class RosterEndpoints
             "browser must be one of " + string.Join(", ", Enum.GetNames<BrowserFamily>()).ToLowerInvariant(),
             static text => Enum.TryParse(text, ignoreCase: true, out BrowserFamily browser) ? browser : null);
 
-    /// <summary>
-    /// The browser-profile directory a body names, or null when it names none.
-    /// The rule itself lives in <see cref="BrowserProfileDirectory"/>, shared
-    /// with the launcher, so a value the roster accepts is one the launcher
-    /// will emit and a value written into the roster file by other means is
-    /// held to the same rule on its way out.
-    /// </summary>
     private static Result<string?, string> ParseProfileDirectory(JsonObject body)
     {
         Result<string?, string> value = RequiredString(body, "browserProfileDirectory", "browserProfileDirectory must be a string");
@@ -631,14 +567,6 @@ internal static partial class RosterEndpoints
             static error => Result<string?, string>.Failure("browserProfileDirectory: " + error));
     }
 
-    /// <summary>
-    /// The CI secrets a body names for the repair: the one <c>ciTokenSecret</c>
-    /// object, then each item of the <c>ciTokenSecrets</c> list, every one an
-    /// object with <c>name</c> and exactly one of <c>repository</c> or
-    /// <c>organization</c>, held to GitHub's rules. An absent key or JSON null
-    /// names none. Anything else, or a role named twice, is refused rather than
-    /// read as absent, for the same reason <see cref="RequiredString"/> refuses.
-    /// </summary>
     private static Result<IReadOnlyList<CiTokenSecret>, string> ParseCiTokenSecrets(JsonObject body)
     {
         List<JsonNode?> items = [];
@@ -683,15 +611,6 @@ internal static partial class RosterEndpoints
         return Result<IReadOnlyList<CiTokenSecret>, string>.Success(secrets);
     }
 
-    /// <summary>
-    /// The whole list of CI roles a body names, or null when it names none.
-    /// Each item is a role (<c>prefix</c>, or <c>tokenSecret</c> for a token-only
-    /// one, and exactly one of <c>repository</c> or <c>organization</c>) and the
-    /// halves set from this account: <c>tokenSetOn</c> and <c>keySetOn</c>, each
-    /// with its optional instant. A half is named by its date, so an instant
-    /// without its date is refused, as is a key half on a role that has none.
-    /// JSON null clears every role.
-    /// </summary>
     private static Result<IReadOnlyList<CiRoleAssignment>?, string> ParseCiRoles(JsonObject body)
     {
         if (!body.TryGetPropertyValue("ciRoles", out JsonNode? node))
@@ -729,10 +648,6 @@ internal static partial class RosterEndpoints
         return Result<IReadOnlyList<CiRoleAssignment>?, string>.Success(roles);
     }
 
-    /// <summary>
-    /// The roles a body takes off the account, each named as a <c>ciRoles</c>
-    /// item is but with no halves, or none when the key is absent or JSON null.
-    /// </summary>
     private static Result<IReadOnlyList<CiRole>, string> ParseRemoveCiRoles(JsonObject body)
     {
         if (!body.TryGetPropertyValue("removeCiRoles", out JsonNode? node) || node is null)
@@ -760,7 +675,6 @@ internal static partial class RosterEndpoints
         return Result<IReadOnlyList<CiRole>, string>.Success(roles);
     }
 
-    /// <summary>The role an item names: <c>prefix</c> or <c>tokenSecret</c>, and exactly one of <c>repository</c> or <c>organization</c>.</summary>
     private static Result<CiRole, string> ParseRoleName(JsonNode? node)
     {
         if (node is not JsonObject item)
@@ -860,7 +774,6 @@ internal static partial class RosterEndpoints
             key + " must be an ISO 8601 instant with its offset",
             static text => DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed) ? parsed : null);
 
-    /// <summary>The value <paramref name="parse"/> reads from the string a body names, null when it names none, or <paramref name="invalid"/>.</summary>
     private static Result<T?, string> ParseOptional<T>(JsonObject body, string key, string invalid, Func<string, T?> parse)
         where T : struct
     {
@@ -878,15 +791,6 @@ internal static partial class RosterEndpoints
         return parse(text) is T parsed ? Result<T?, string>.Success(parsed) : Result<T?, string>.Failure(invalid);
     }
 
-    /// <summary>
-    /// The string a body names for <paramref name="key"/>, or null when the key
-    /// is absent or explicitly JSON null. A key present with a non-string value
-    /// (a number, bool, array, or object) is refused with
-    /// <paramref name="errorMessage"/> rather than read as absent: a nullable
-    /// field's PATCH clears on presence, so treating a malformed value the same
-    /// as "not sent" would silently wipe the field instead of rejecting the
-    /// request.
-    /// </summary>
     private static Result<int?, string> ParseApiCreditResetDay(JsonObject body)
     {
         if (!body.TryGetPropertyValue("apiCreditResetDay", out JsonNode? node) || node is null)
@@ -936,5 +840,4 @@ internal static partial class RosterEndpoints
     private static partial void LogLogoutFailed(ILogger logger, string account);
 }
 
-/// <summary>What a removal did, including whether <c>claude auth logout</c> ran.</summary>
 internal sealed record RemovalView(string Removed, bool LoggedOut, string? Warning);

@@ -8,11 +8,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Configuration;
 
-/// <summary>
-/// Parses, serializes, and validates optional <c>machine</c> and
-/// <c>remotePeers[]</c> fleet configuration sections. Absent or null sections
-/// preserve legacy single-machine behavior.
-/// </summary>
 internal static class FleetConfigurationParser
 {
     internal const double MaxCommitBudgetSeconds = 300;

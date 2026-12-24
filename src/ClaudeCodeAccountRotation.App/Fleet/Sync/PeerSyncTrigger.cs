@@ -2,11 +2,6 @@ using System.Threading.Channels;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
-/// <summary>
-/// Non-blocking mutation signal consumed by <see cref="PeerSyncWorker"/> to
-/// coalesce bursts of local roster, usage, or switch changes into an immediate
-/// debounced peer sync without introducing circular or forbidden dependencies.
-/// </summary>
 internal sealed class PeerSyncTrigger
 {
     private readonly Channel<bool> _signals = Channel.CreateBounded<bool>(

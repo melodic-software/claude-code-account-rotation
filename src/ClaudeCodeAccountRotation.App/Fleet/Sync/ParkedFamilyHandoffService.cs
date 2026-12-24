@@ -20,21 +20,14 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
-/// <summary>Outcome of pulling an idle parked OAuth session family from an online peer.</summary>
 internal sealed record ParkedFamilyPullResult(
     MachineId SourceMachine,
     string SourceLabel,
     SessionFamilyId InstalledFamily,
     string HandoffId);
 
-/// <summary>HTTP-style response from handling a peer-v2 parked-family pull or ack request.</summary>
 internal sealed record HandoffEndpointResult(int StatusCode, JsonObject Body);
 
-/// <summary>
-/// Crash-safe two-phase on-demand handoff of an idle parked OAuth session family
-/// between <see cref="PeerScope.FullOperator"/> peers over ECDH/AES-256-GCM.
-/// Never touches a live Windows or WSL family and never duplicates a refresh token.
-/// </summary>
 internal sealed partial class ParkedFamilyHandoffService
 {
     public const string HandoffTransitDirectoryName = "handoff";
@@ -409,12 +402,6 @@ internal sealed partial class ParkedFamilyHandoffService
         return new HandoffEndpointResult(statusCode, body);
     }
 
-    /// <summary>
-    /// Requester entry point: attempts to pull an idle parked session family for
-    /// <paramref name="email"/> from an online <see cref="PeerScope.FullOperator"/>
-    /// peer that advertises one, installing it atomically into the local
-    /// <see cref="SessionFamilyStore"/> and acknowledging retirement on the source.
-    /// </summary>
     public async Task<Result<ParkedFamilyPullResult, string>> TryPullFromFleetAsync(
         AccountEmail email,
         CancellationToken cancellationToken,
@@ -455,10 +442,6 @@ internal sealed partial class ParkedFamilyHandoffService
         return Result<ParkedFamilyPullResult, string>.Failure(lastError ?? "no peer could provide an idle parked family");
     }
 
-    /// <summary>
-    /// Reclaims expired staged handoffs on this source peer and replays any pending
-    /// acks left by a crash between local install and ack delivery.
-    /// </summary>
     public Task<(int Reclaimed, int AcksReplayed)> ReconcileAsync(CancellationToken cancellationToken) =>
         ReconcileAsync(Timeout.InfiniteTimeSpan, cancellationToken);
 
