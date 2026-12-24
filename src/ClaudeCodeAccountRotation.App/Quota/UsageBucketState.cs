@@ -2,12 +2,6 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Quota;
 
-/// <summary>
-/// One account's usage in the form the per-bucket merge needs. The one set of
-/// merge rules behind both <see cref="QuotaState"/> and
-/// <see cref="UsageSnapshotCache"/>, so memory and the cache file cannot drift
-/// apart. Every limit it holds carries its own capture instant.
-/// </summary>
 internal sealed record UsageBucketState(
     UsageSnapshot Current,
     Dictionary<UsageBucketKey, UsageLimit> Buckets,
@@ -31,7 +25,6 @@ internal sealed record UsageBucketState(
             snapshot.ExtraUsage is null ? null : snapshot.CapturedAt);
     }
 
-    /// <summary>Whether this is an on-demand read that lists no session window, as an Ultra account's does.</summary>
     public static bool IsSessionlessRead(UsageSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -39,10 +32,6 @@ internal sealed record UsageBucketState(
             && !snapshot.Limits.Any(static limit => limit.Kind == LimitKind.Session);
     }
 
-    /// <summary>
-    /// Merges <paramref name="incoming"/> in, newest capture per bucket. The
-    /// result takes over <see cref="Buckets"/>, so this instance is spent.
-    /// </summary>
     public UsageBucketState Merge(UsageSnapshot incoming)
     {
         ArgumentNullException.ThrowIfNull(incoming);
@@ -96,10 +85,6 @@ internal sealed record UsageBucketState(
         return new UsageBucketState(merged, Buckets, sessionlessAt, extraUsageAt);
     }
 
-    /// <summary>
-    /// An on-demand read keeps its source, unless the other side is a statusline
-    /// snapshot and a session window stands. Otherwise the newer snapshot names it.
-    /// </summary>
     private QuotaSource MergeSource(UsageSnapshot incoming, bool isSessionless)
     {
         bool anyRead = Current.Source == QuotaSource.OnDemandRefresh || incoming.Source == QuotaSource.OnDemandRefresh;
@@ -118,7 +103,6 @@ internal sealed record UsageBucketState(
         limit with { CapturedAt = limit.CapturedAt ?? snapshotCapturedAt };
 }
 
-/// <summary>What makes two limits the same window: the kind alone for the two account-wide windows, and the raw kind and scope for the rest.</summary>
 internal readonly record struct UsageBucketKey(LimitKind Kind, string RawKind, string ScopeDisplayName)
 {
     public static UsageBucketKey Of(UsageLimit limit) =>

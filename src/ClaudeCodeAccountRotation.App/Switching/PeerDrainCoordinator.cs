@@ -7,7 +7,6 @@ using Microsoft.Extensions.Hosting;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>Client contract for one peer participating in a two-phase fleet drain.</summary>
 internal interface IPeerDrainClient
 {
     string Name { get; }
@@ -19,13 +18,6 @@ internal interface IPeerDrainClient
     Task<Result<Unit, string>> CancelAsync(string token, CancellationToken cancellationToken);
 }
 
-/// <summary>
-/// Two-phase prepare/commit/cancel drain coordinator for this host.
-/// Phase 1 acquires <see cref="CredentialMutationGate"/>, verifies no journals
-/// are open without mutating them, closes AssignJobs admission, and issues a
-/// bounded drain lease token backed by an active expiry timer. Phase 2 commits
-/// shutdown only on a matching active token.
-/// </summary>
 internal sealed class PeerDrainCoordinator : IDisposable
 {
     public static readonly TimeSpan DefaultLeaseDuration = TimeSpan.FromSeconds(30);
@@ -204,11 +196,6 @@ internal sealed class PeerDrainCoordinator : IDisposable
         return Task.FromResult(true);
     }
 
-    /// <summary>
-    /// Orchestrates two-phase drain across multiple peers: prepares every peer
-    /// first, cancelling all prepared leases if any peer refuses, and commits
-    /// shutdown only once all peers are ready.
-    /// </summary>
     public static async Task<Result<IReadOnlyList<string>, string>> DrainPeersAsync(
         IReadOnlyList<IPeerDrainClient> peers,
         CancellationToken cancellationToken)

@@ -5,7 +5,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>How far a switch got before the journal was last written.</summary>
 internal enum SwitchStep
 {
     Planned,
@@ -14,10 +13,6 @@ internal enum SwitchStep
     Patched,
 }
 
-/// <summary>
-/// The intent written before the first move: what is leaving, what is arriving,
-/// and the step reached. Fingerprints, never tokens.
-/// </summary>
 internal sealed record SwitchJournalEntry(
     AccountEmail? Outgoing,
     RefreshTokenFingerprint? OutgoingFingerprint,
@@ -28,12 +23,6 @@ internal sealed record SwitchJournalEntry(
     SwitchStep StepReached,
     DateTimeOffset StartedAt);
 
-/// <summary>
-/// <c>&lt;appdata&gt;/state/switch-journal.json</c>: present only while a switch
-/// is in flight. A crash between moves leaves it behind, and startup
-/// reconciliation reads it to finish or unwind the switch from the
-/// fingerprints on disk.
-/// </summary>
 internal sealed class SwitchJournal
 {
     private static readonly JsonSerializerOptions _serializerOptions = new()
@@ -80,7 +69,6 @@ internal sealed class SwitchJournal
         }
     }
 
-    /// <summary>The on-disk shape: primitives only, so the value types need no converters.</summary>
     private sealed record JournalDocument(
         string? Outgoing,
         string? OutgoingFingerprint,

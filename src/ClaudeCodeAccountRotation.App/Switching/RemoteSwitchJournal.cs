@@ -8,17 +8,12 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>Slot details for one half (incoming or outgoing) of a remote hand-off.</summary>
 internal sealed record RemoteSwitchSlotRef(
     AccountEmail Email,
     RefreshTokenFingerprint Fingerprint,
     string FolderPath,
     JsonObject? AccountBlock = null);
 
-/// <summary>
-/// Leader journal entry for an in-flight network hand-off to a remote machine
-/// and side. Stores fingerprints and slot references, never raw tokens.
-/// </summary>
 internal sealed record RemoteSwitchJournalEntry(
     TargetId Target,
     RemoteSwitchSlotRef Incoming,
@@ -26,7 +21,6 @@ internal sealed record RemoteSwitchJournalEntry(
     WslSwitchStep StepReached,
     DateTimeOffset StartedAt);
 
-/// <summary>Persists <see cref="RemoteSwitchJournalEntry"/> at <c>&lt;appdata&gt;/state/remote-switch-journal.json</c>.</summary>
 internal sealed class RemoteSwitchJournal
 {
     private static readonly JsonSerializerOptions _serializerOptions = new()

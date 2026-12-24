@@ -11,25 +11,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Quota;
 
-/// <summary>
-/// Where a successful read's numbers go so they survive a restart and the card
-/// can say "via cached" with the original capture time instead of falling back
-/// to "unknown".
-/// <para>
-/// The operator restarts the tool to install a build, and a pass costs the rate
-/// window; without this file every card goes back to "unknown" and the window
-/// pays for the same ten reads again. A cached figure stays honest without any
-/// staleness rule of its own, because the card blanks a row whose reset time has
-/// passed since it was captured and names the source on every "as of" line.
-/// </para>
-/// <para>
-/// What is in the file is the security property: percentages, instants, bucket
-/// names, and e-mail addresses. No token of any kind, and nothing derived from
-/// one. It sits under the same app data as the credential-bearing recovery
-/// files, and a reader looking for a second holder of a lineage must be able to
-/// rule this out by its shape.
-/// </para>
-/// </summary>
 internal sealed partial class UsageSnapshotCache : IDisposable
 {
     public const string FileName = "usage-cache.json";
@@ -50,22 +31,8 @@ internal sealed partial class UsageSnapshotCache : IDisposable
         _logger = logger ?? NullLogger<UsageSnapshotCache>.Instance;
     }
 
-    /// <summary>
-    /// Merges one account's newest numbers into the file. Failure is silent by
-    /// design: the snapshot is already in <see cref="QuotaState"/> and is what the
-    /// page renders either way, so a file this tool could not write costs a
-    /// restart's memory and must not turn a successful read into a failed one on
-    /// the card.
-    /// <para>
-    /// It takes no cancellation token, which is the point rather than an
-    /// oversight: the same reasoning the gated write-back runs under. By the time
-    /// this is called the read has already been paid for out of the rate window,
-    /// and a shutdown arriving between the read and this write would throw that
-    /// read away and leave the pass's own outcome unrecorded. Having no parameter
-    /// at all is what makes that unarguable at every call site. The section is one
-    /// small file written beside its temp, well inside the host's drain.
-    /// </para>
-    /// </summary>
+    // Takes no cancellation token, because a cancelled save would leave a read that succeeded without a recorded outcome:
+    // https://github.com/melodic-software/claude-code-account-rotation/blob/a04e934036cf31df26fbe8e38bd8a7412f4e11b4/docs/topics/usage-cards/DEVIATIONS.md?plain=1#L108-L112
     public async Task SaveAsync(AccountEmail account, UsageSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -88,12 +55,6 @@ internal sealed partial class UsageSnapshotCache : IDisposable
         }
     }
 
-    /// <summary>
-    /// Merges <paramref name="snapshot"/> into the cached entry for its account
-    /// per limit bucket by newest capture timestamp, preserving
-    /// <see cref="QuotaSource.OnDemandRefresh"/> and Ultra's sessionless semantics.
-    /// Returns the resulting merged snapshot.
-    /// </summary>
     public async Task<UsageSnapshot> MergeAsync(UsageSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -123,17 +84,6 @@ internal sealed partial class UsageSnapshotCache : IDisposable
         }
     }
 
-    /// <summary>
-    /// Every entry the file still holds, as snapshots attributed to
-    /// <see cref="QuotaSource.Cached"/> and keeping the instant they were captured
-    /// at. Read once at startup.
-    /// <para>
-    /// Tolerant throughout, the tee reader's posture: a missing file, a torn one,
-    /// one that parses as something else, and an entry naming an unparsable
-    /// e-mail all load nothing rather than failing. An entry is loaded whole or
-    /// not at all, so a card never shows a half-read set of buckets.
-    /// </para>
-    /// </summary>
     public async Task<IReadOnlyList<UsageSnapshot>> LoadAsync(CancellationToken cancellationToken)
     {
         byte[] bytes;
@@ -267,7 +217,6 @@ internal sealed partial class UsageSnapshotCache : IDisposable
         }
     }
 
-    /// <summary>Round-trip form, so the instant that comes back is the instant that went in.</summary>
     private static string? Instant(DateTimeOffset? value) =>
         value?.ToString("o", CultureInfo.InvariantCulture);
 

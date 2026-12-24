@@ -4,23 +4,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Quota;
 
-/// <summary>
-/// Runs refresh passes off the request thread. The route that starts a pass
-/// answers 202 at once and the page's existing poll watches the pass land, which
-/// is the only shape that works here: a pass outlives its request (a browser
-/// navigating away would abort it mid-rotation and strand a pair), it outruns
-/// the request pipeline's own timeouts, and the dashboard's poll takes the
-/// mutation gate with a zero wait every ten seconds, so a pass holding a request
-/// open would fight it. The CI-role route's <c>?wait=true</c> holds a request
-/// open on <see cref="QuotaState.CurrentRun"/> only: the pass still runs here
-/// and the request holds no gate, so the poll is unaffected.
-/// <para>
-/// One request at a time: the channel is bounded at one and
-/// <see cref="TryStart"/> claims <see cref="QuotaState.InProgress"/> before
-/// writing to it, so a second Refresh all arriving mid-pass is refused by the
-/// route rather than queued behind ten accounts.
-/// </para>
-/// </summary>
 internal sealed partial class QuotaRefreshWorker : BackgroundService
 {
     private readonly Channel<RefreshRequest> _requests =
@@ -41,14 +24,6 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
         _logger = logger;
     }
 
-    /// <summary>
-    /// Starts one pass, or reports that one is already running. The run's
-    /// completion source is created here, under the state's own lock, before the
-    /// request reaches the channel: a caller that awaits
-    /// <see cref="QuotaState.CurrentRun"/> the instant this returns true is then
-    /// guaranteed to wait for this pass rather than to see the previous one's
-    /// finished task.
-    /// </summary>
     public bool TryStart(RefreshRequest request)
     {
         lock (_yieldMutex)
@@ -70,12 +45,6 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
         return false;
     }
 
-    /// <summary>
-    /// Ends the pass in flight at its next stopping point and waits for it, so a
-    /// switch the operator clicked is never refused because a read was running.
-    /// The accounts already read keep their numbers; a gated token unit that has
-    /// started still finishes, because it runs under no token at all.
-    /// </summary>
     public async Task YieldAsync(CancellationToken cancellationToken)
     {
         if (!_state.InProgress)
@@ -105,13 +74,6 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
         await _state.CurrentRun.WaitAsync(cancellationToken);
     }
 
-    /// <summary>
-    /// Closes the channel to new work before the base class cancels the loop.
-    /// Without it, a Refresh all that arrives during shutdown claims the run,
-    /// writes into a channel nothing will read again, and is answered 202 for a
-    /// pass that never runs; with it the write fails, the claim is given back,
-    /// and the route says a refresh could not be started.
-    /// </summary>
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         _requests.Writer.TryComplete();

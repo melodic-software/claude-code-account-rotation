@@ -7,39 +7,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-/// <summary>
-/// The leader's intent for a switch of the other side, written before the
-/// claim: which pair is arriving on that side, which is leaving it, and the
-/// step reached. Fingerprints, never tokens.
-/// <para>
-/// The two mailbox paths are not stored, because they are derived from the
-/// folder names and the side by the same code that created them; storing them
-/// would be a second statement of the same fact that a rename could leave
-/// stale.
-/// </para>
-/// <para>
-/// <paramref name="OutgoingAccount"/> is written at the <b>claim</b>, from the
-/// other side's dashboard, and refreshed from the commit's answer. It has to
-/// be there from the first write for the same reason the follower journals
-/// both blocks: a leader that dies between the commit and its own journal
-/// write can never learn it again, because by then the other side's state file
-/// names the incoming account. Without it the park would put the outgoing pair
-/// into a folder with no identity — a slot <c>ProfileFolderStore</c> skips, so
-/// no card and a later switch refused — which is the whole failure for an
-/// account that has only ever lived on the other side.
-/// </para>
-/// </summary>
-/// <param name="Incoming">
-/// The account arriving on that side, or null for a <b>release</b>, which
-/// sends nothing: its incoming fingerprint and folder path are absent with it,
-/// because there is no slot this hand-off takes a pair out of. The only
-/// account a release names is the one coming back, which is the outgoing half.
-/// </param>
-/// <param name="LoggedOut">
-/// The account the CLI on that side logged out of, whose file there holds no
-/// login. Nothing of it comes back, so the outgoing half is empty; L4 drops the
-/// holder record that still names that side, and the slot then needs a login.
-/// </param>
 internal sealed record WslSwitchJournalEntry(
     SideName Side,
     AccountEmail? Incoming,
@@ -53,27 +20,11 @@ internal sealed record WslSwitchJournalEntry(
     JsonObject? OutgoingAccount = null,
     AccountEmail? LoggedOut = null)
 {
-    /// <summary>Whether this hand-off sends nothing and only takes a pair back.</summary>
     public bool IsRelease => Incoming is null;
 
-    /// <summary>
-    /// The account the other side answers about: what the import request, the
-    /// commit, the abort and every status read are keyed on. A switch names the
-    /// arriving account; a release has none and names the one leaving, or the
-    /// one logged out.
-    /// </summary>
     public AccountEmail Subject => (Incoming ?? Outgoing ?? LoggedOut)!.Value;
 }
 
-/// <summary>
-/// <c>&lt;appdata&gt;/state/wsl-switch-journal.json</c>: present only while a
-/// hand-off to the other side is in flight. The same shape as
-/// <see cref="SwitchJournal"/>, and deliberately a second file rather than a
-/// second step in that one: a Windows switch and a WSL switch never run at
-/// once (both take the leader's mutation gate), but their crash tables are
-/// different and reading one journal with two vocabularies in it would put
-/// the two tables in one method.
-/// </summary>
 internal sealed class WslSwitchJournal
 {
     private static readonly JsonSerializerOptions _serializerOptions = new()
@@ -118,7 +69,6 @@ internal sealed class WslSwitchJournal
         }
     }
 
-    /// <summary>The on-disk shape: primitives only, so the value types need no converters.</summary>
     private sealed record JournalDocument(
         string Side,
         string? Incoming,
