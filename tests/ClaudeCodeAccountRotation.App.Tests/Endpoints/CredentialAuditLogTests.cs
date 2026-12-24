@@ -15,12 +15,6 @@ using Microsoft.Extensions.Options;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// The audit lines for a login, a server-side logout, and a credential-folder
-/// deletion. Each names the account and the outcome. A planted access token,
-/// refresh token, client secret, and one-time code are in the material those
-/// operations touch, and none of them may appear in the log text.
-/// </summary>
 public sealed class CredentialAuditLogTests
 {
     private const string LiveEmail = "live@example.com";
@@ -64,10 +58,6 @@ public sealed class CredentialAuditLogTests
         return (await response.Content.ReadFromJsonAsync<JsonObject>(cancellationToken))!;
     }
 
-    /// <summary>
-    /// A credential file in the CLI's shape plus a client secret, which the
-    /// shape itself does not carry. The login child writes this and exits.
-    /// </summary>
     private static async Task CompleteWithPlantedPairAsync(ScriptedLoginChild child, string code)
     {
         ArgumentNullException.ThrowIfNull(child);

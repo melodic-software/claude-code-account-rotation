@@ -10,11 +10,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// An account's CI token kept in the OS store beside its Console key, by paste
-/// or by Generate CI token, and Assign to role sending either stored value, or
-/// both, to one role's secrets with no new sign-in.
-/// </summary>
 public sealed partial class CiTokenRoleEndpointTests
 {
     private static readonly string _pastedToken = SetupTokenScript.FakeToken('P', 60);

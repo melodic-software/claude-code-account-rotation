@@ -5,18 +5,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// The live usage read through the CLI (#220), against a Node stand-in that
-/// speaks the CLI's stream-json control protocol the way 2.1.312 does: system
-/// events first, a control response for some other request, then the one for
-/// <c>get_usage</c>, and an exit only once its input closes. It records the
-/// arguments, working directory, environment and request it was given.
-/// <para>
-/// Node is found on PATH; without it these tests skip, unless
-/// <c>CCAR_REQUIRE_REAL_CLI_TESTS=1</c> says they must run. The collection runs
-/// alone, which is what lets one test set a process environment variable.
-/// </para>
-/// </summary>
 [Collection(StandInScripts.Name)]
 public sealed class ClaudeCliUsageReaderTests : IDisposable
 {
@@ -76,7 +64,6 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
 
     private string RecordPath => Path.Combine(_root, "record.json");
 
-    /// <summary>The stand-in in <paramref name="mode"/>, answering <paramref name="usage"/> (the control response's inner object).</summary>
     private ClaudeCliUsageReader Reader(string mode, JsonObject? usage = null, TimeSpan? timeout = null)
     {
         string node = RequiredTool.OnPath("node");
@@ -99,7 +86,6 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
 
     private JsonObject Record() => JsonNode.Parse(File.ReadAllText(RecordPath))!.AsObject();
 
-    /// <summary>The inner <c>get_usage</c> response as 2.1.312 printed it, trimmed: the generic array, extra usage, and codenamed windows beside them.</summary>
     internal static JsonObject Usage(DateTimeOffset asOf) => JsonNode.Parse(
         """
         {

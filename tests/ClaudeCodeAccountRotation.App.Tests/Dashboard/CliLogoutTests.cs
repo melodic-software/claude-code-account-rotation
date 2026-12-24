@@ -6,11 +6,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Dashboard;
 
-/// <summary>
-/// The live credential file can lose its tokens while the app is running. The
-/// dashboard refresh is the read that already watches that file: one Error log,
-/// one recorded time, and a blocking card until a later read parses a pair again.
-/// </summary>
 public sealed class CliLogoutTests
 {
     private const string LiveEmail = "a@example.com";

@@ -16,11 +16,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// The follower's half of a Refresh for the account it holds (#185): it reads
-/// usage with its own live access token when the leader asks, through the real
-/// route and the leader's real adapter, and never refreshes a token for it.
-/// </summary>
 public sealed class FollowerUsageReadTests : IAsyncDisposable
 {
     private const string Email = "a@example.com";
@@ -51,11 +46,6 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
         _factory.Usage.AccessTokens.ShouldBe(["access-refresh-a"]);
     }
 
-    /// <summary>
-    /// That side's CLI reads its own live account, and a fresh answer is what
-    /// the leader gets, in the endpoint's shape and with no request of the
-    /// tool's own.
-    /// </summary>
     [Fact]
     public async Task ItAnswersWithItsCliReadWhenTheCliAnswersFresh()
     {
@@ -69,11 +59,6 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
         _factory.Usage.Calls.ShouldBe(0);
     }
 
-    /// <summary>
-    /// The CLI on that side rotates the pair on its first refresh after a
-    /// hand-off, so the leader's record names an older fingerprint. That side's
-    /// own record of the live pair's owner is what still names the account.
-    /// </summary>
     [Fact]
     public async Task ItReadsARotatedPairItsOwnRecordStillNamesForThatAccount()
     {
@@ -99,11 +84,6 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
         _factory.Usage.Calls.ShouldBe(0);
     }
 
-    /// <summary>
-    /// The live fingerprint is on this side's dashboard, so a caller that sends
-    /// it beside another account's email proves nothing: the owner record names
-    /// whose figures these are.
-    /// </summary>
     [Fact]
     public async Task ItRefusesTheLiveFingerprintPairedWithAnAccountItsRecordDoesNotName()
     {
@@ -116,11 +96,6 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
         _factory.Usage.Calls.ShouldBe(0);
     }
 
-    /// <summary>
-    /// The CLI here logged in as another account over the one the leader handed
-    /// it, and the owner record was released for that login (#586). Only this
-    /// answer lets the leader drop its holder record for the account.
-    /// </summary>
     [Fact]
     public async Task AnAccountWhoseOwnerRecordWasReleasedForACliLoginIsAnsweredAsNotTheLivePairsOwner()
     {
@@ -142,11 +117,6 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
         _factory.Usage.Calls.ShouldBe(0);
     }
 
-    /// <summary>
-    /// A session wrote an older identity back over the state file, so it names
-    /// another account while the owner record still names this one. That side
-    /// still holds the account, so the answer must not be the release.
-    /// </summary>
     [Fact]
     public async Task AnAccountTheOwnerRecordStillNamesIsNeverAnsweredAsReleased()
     {
@@ -161,7 +131,6 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
         File.Exists(LiveOwnerRecord.PathUnder(_factory.Roots.AppData)).ShouldBeTrue("a read releases nothing");
     }
 
-    /// <summary>An expired access token is the session's to renew: nothing is sent and nothing is refreshed.</summary>
     [Fact]
     public async Task AnExpiredAccessTokenIsLeftToTheSessionAndNothingIsSent()
     {
@@ -189,7 +158,6 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
         read.Value.RetryAfter.ShouldBe(TimeSpan.FromSeconds(90));
     }
 
-    /// <summary>The route is a mutation: a caller without the custom header is refused before anything is read.</summary>
     [Fact]
     public async Task TheRouteRefusesACallerWithoutTheMutationHeader()
     {
@@ -202,10 +170,6 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
         _factory.Usage.Calls.ShouldBe(0);
     }
 
-    /// <summary>
-    /// The follower reads usage and nothing more: it has no token client, so
-    /// no code on that side can POST a refresh token and rotate a pair.
-    /// </summary>
     [Fact]
     public void TheFollowerCanReadUsageButCannotRefreshATokenAtAll()
     {
@@ -214,7 +178,6 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
         _factory.Services.GetService<IUsageEndpointClient>().ShouldNotBeNull();
     }
 
-    /// <summary>The composition the follower actually runs, without the test's replacement of the usage client.</summary>
     [Fact]
     public void TheFollowersOwnRegistrationResolvesTheRealUsageClient()
     {

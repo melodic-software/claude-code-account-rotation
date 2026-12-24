@@ -14,12 +14,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// The leader's side of a hand-off over temp roots: its own live directory and
-/// state file, the shared store with its <c>.transit/wsl</c> mailbox, and a
-/// scripted other side. The coordinator is built directly rather than through
-/// HTTP so a test can say what the follower answers and when.
-/// </summary>
 internal sealed class WslSwitchHarness : IDisposable
 {
     public WslSwitchHarness()
@@ -42,7 +36,6 @@ internal sealed class WslSwitchHarness : IDisposable
 
     public string StateFilePath { get; }
 
-    /// <summary>The profiles root, which for this lane is the store both sides share.</summary>
     public string Store { get; }
 
     public string AppData { get; }
@@ -79,11 +72,6 @@ internal sealed class WslSwitchHarness : IDisposable
         RefreshLockWaitBound: TimeSpan.FromMilliseconds(200),
         MutationGateTimeout: TimeSpan.FromSeconds(1));
 
-    /// <summary>
-    /// A coordinator over these roots. Built fresh on every call because that is
-    /// what a restart is: the crash-table facts write a journal by hand and then
-    /// ask a coordinator that has never seen this hand-off to finish it.
-    /// </summary>
     public WslSwitch Coordinator(bool withPeer = true, MachineId? localMachine = null)
     {
         SwitchOptions options = Options;
@@ -114,7 +102,6 @@ internal sealed class WslSwitchHarness : IDisposable
 
     public static JsonObject AccountJson(string email) => new() { ["accountUuid"] = "uuid-" + email, ["emailAddress"] = email };
 
-    /// <summary>The leader's own live pair, which every refused hand-off must leave exactly where it is.</summary>
     public async Task WriteLeaderLiveAsync(string email, string refreshToken, CancellationToken cancellationToken)
     {
         await CredentialFiles.WriteAsync(LiveDirectory, refreshToken, cancellationToken);
@@ -122,7 +109,6 @@ internal sealed class WslSwitchHarness : IDisposable
         await File.WriteAllTextAsync(StateFilePath, state.ToJsonString(), cancellationToken);
     }
 
-    /// <summary>A slot holding its pair: the shape the incoming account's slot has before L2.</summary>
     public async Task<RefreshTokenFingerprint> ParkedSlotAsync(string email, string refreshToken, CancellationToken cancellationToken)
     {
         await IdentifiedSlotAsync(email, cancellationToken);
@@ -130,7 +116,6 @@ internal sealed class WslSwitchHarness : IDisposable
         return CredentialFiles.Pair(refreshToken).Fingerprint;
     }
 
-    /// <summary>A slot with an identity and no pair: what an account live on the other side leaves here.</summary>
     public async Task IdentifiedSlotAsync(string email, CancellationToken cancellationToken)
     {
         string folder = FolderFor(email);
@@ -155,7 +140,6 @@ internal sealed class WslSwitchHarness : IDisposable
         return profile["emailAddress"]!.GetValue<string>();
     }
 
-    /// <summary>L2's disk effect, written by hand for the crash-table facts.</summary>
     public async Task ClaimBySideAsync(string email, string refreshToken, CancellationToken cancellationToken)
     {
         await HeldSlotAsync(email, SideName.Wsl, refreshToken, cancellationToken);
@@ -163,7 +147,6 @@ internal sealed class WslSwitchHarness : IDisposable
         await File.WriteAllTextAsync(ClaimedPath(email), CredentialFiles.Shape(refreshToken).ToJsonString(), cancellationToken);
     }
 
-    /// <summary>What the follower's F4 leaves in the mailbox for the outgoing account.</summary>
     public async Task WriteExportAsync(string email, string refreshToken, CancellationToken cancellationToken)
     {
         Directory.CreateDirectory(Mailbox);
@@ -183,47 +166,26 @@ internal sealed class WslSwitchHarness : IDisposable
     }
 }
 
-/// <summary>
-/// The other side, scripted. Every call is recorded in order, so a test can
-/// say not only what the coordinator asked but what it did <i>not</i> ask —
-/// which is how "no commit was sent" and "no import was sent" are asserted.
-/// <para>
-/// The defaults behave as the follower does: the import copies the outgoing
-/// pair into the export and stops, the commit consumes the claimed file the
-/// way a swap does, and the abort deletes the export it wrote. A test that
-/// wants another answer sets the matching hook.
-/// </para>
-/// </summary>
 internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationInstance
 {
     public SideName Side => SideName.Wsl;
 
     public List<string> Calls { get; } = [];
 
-    /// <summary>What this side holds, which the leader's L1 reads and its plan is built on.</summary>
     public string? OutgoingEmail { get; set; } = "a@example.com";
 
     public string? OutgoingRefreshToken { get; set; } = "refresh-a";
 
-    /// <summary>The application version the dashboard reports; drift is non-blocking when wire protocol is compatible.</summary>
     public string Version { get; set; } = AppComposition.Version;
 
-    /// <summary>The wire protocol version the dashboard reports; null mimics a legacy v1 peer omitting the field.</summary>
     public int? ProtocolVersion { get; set; } = Core.Fleet.ProtocolVersion.Current.Value;
 
     public string? DashboardError { get; set; }
 
-    /// <summary>What this side's own rate-limits tee holds, which its dashboard carries.</summary>
     public StatuslineSnapshot? Tee { get; set; }
 
-    /// <summary>When the login behind this side's live pair runs out, as its dashboard reports it.</summary>
     public DateTimeOffset? LoginExpiresAt { get; set; }
 
-    /// <summary>
-    /// The CLI here logged out of <see cref="OutgoingEmail"/>: the dashboard
-    /// still names it beside no fingerprint, and nothing is exported or
-    /// handed back for it.
-    /// </summary>
     public bool LiveLoginDead { get; set; }
 
     public Func<ImportRequest, Task<Result<ImportAnswer, string>>>? OnImport { get; set; }
@@ -242,7 +204,6 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
                 null));
         };
 
-    /// <summary>What the logout of a dead login answers. By default, that it logged out.</summary>
     public Func<Task<Result<LogOutAnswer, string>>>? OnLogOut { get; set; }
 
     public Func<Task<Result<ImportResult, string>>>? OnCommit { get; set; }
@@ -251,7 +212,6 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
 
     public ImportStatus Status { get; set; } = new(false, null, null, null, "not imported: no record of it here");
 
-    /// <summary>What the status route answers with instead, for a side that is not answering at all.</summary>
     public string? StatusError { get; set; }
 
     public RefreshTokenFingerprint? OutgoingFingerprint =>
@@ -350,7 +310,6 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
             : Result<ImportStatus, string>.Success(Status));
     }
 
-    /// <summary>What <c>/api/shutdown</c> answers; unset, a call is a test error.</summary>
     public Func<Result<string, string>>? OnShutdown { get; set; }
 
     public Task<Result<string, string>> ShutdownAsync(CancellationToken cancellationToken)
@@ -369,10 +328,8 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
             : await OnLogOut();
     }
 
-    /// <summary>The usage reads the leader asked this side for, in order, with the fingerprint each named.</summary>
     public List<(AccountEmail Email, RefreshTokenFingerprint? Expected)> UsageReads { get; } = [];
 
-    /// <summary>The answers to those reads, in order. An empty queue is a side that does not answer.</summary>
     public Queue<Result<PeerUsageRead, string>> UsageAnswers { get; } = new();
 
     public Task<Result<PeerUsageRead, string>> ReadUsageAsync(AccountEmail email, RefreshTokenFingerprint? expected, CancellationToken cancellationToken)
@@ -384,7 +341,6 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
             : Result<PeerUsageRead, string>.Failure("no usage answer scripted"));
     }
 
-    /// <summary>The commit's answer: which account left this side, and the block the leader's park needs. A dead login leaves none.</summary>
     public ImportResult Result() => new(
         OutgoingEmail is null || LiveLoginDead ? null : WslSwitchHarness.Email(OutgoingEmail),
         OutgoingFingerprint,
@@ -392,7 +348,6 @@ internal sealed class FakePeerRotationInstance(string mailbox) : IPeerRotationIn
         false);
 }
 
-/// <summary>A login runner that owns nothing, so no plan is ever refused for a login in flight.</summary>
 internal sealed class NoLoginsRunning : ILoginSessionRunner
 {
     public Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken) =>

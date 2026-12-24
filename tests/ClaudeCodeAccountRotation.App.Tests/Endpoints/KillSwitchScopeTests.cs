@@ -4,11 +4,6 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// Scope path resolution and view projection for <see cref="KillSwitchScope"/>,
-/// including enterprise-scoped Actions variables alongside organization and
-/// repository scopes.
-/// </summary>
 public sealed class KillSwitchScopeTests
 {
     private static KillSwitch LanesSwitch(KillSwitchScope scope, string name = "AUTOMATION_LANES_ENABLED", bool writable = false) =>

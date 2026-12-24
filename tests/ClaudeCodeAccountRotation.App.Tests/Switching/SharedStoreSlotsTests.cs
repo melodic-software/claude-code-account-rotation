@@ -10,11 +10,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// The leader's reading of a store slot: the design's reconciliation table
-/// through <c>SlotStateRule</c>, plus the two verdicts that table leaves to the
-/// caller, over real files in a temp store.
-/// </summary>
 public sealed class SharedStoreSlotsTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));

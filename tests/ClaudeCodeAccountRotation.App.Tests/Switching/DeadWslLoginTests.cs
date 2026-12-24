@@ -9,13 +9,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// The other side's CLI logged out and left its live file behind with no login
-/// in it. The follower reports that as a dead login, and a switch or a release
-/// from it finishes in one call: the dead file goes, the holder record naming
-/// that side goes, and the slot needs a login. Nothing holding a refresh token
-/// is ever removed.
-/// </summary>
 public sealed class DeadWslLoginTests : IDisposable
 {
     private const string Dead = "a@example.com";
@@ -27,7 +20,6 @@ public sealed class DeadWslLoginTests : IDisposable
 
     public void Dispose() => _roots.Dispose();
 
-    /// <summary>The two files the CLI can leave behind a logout.</summary>
     public static TheoryData<string> DeadFiles() => new(
         new JsonObject { ["claudeAiOauth"] = new JsonObject { ["accessToken"] = string.Empty, ["refreshToken"] = string.Empty, ["expiresAt"] = 0 } }.ToJsonString(),
         new JsonObject { ["mcpOAuth"] = new JsonObject() }.ToJsonString());
@@ -38,7 +30,6 @@ public sealed class DeadWslLoginTests : IDisposable
         await _roots.WriteStateFileAsync(Dead, Token);
     }
 
-    /// <summary>The leader's board: the other side holds A, whose slot is empty and names that side; B is parked.</summary>
     private static async Task SetUpLeaderAsync(WslSwitchHarness harness)
     {
         await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
@@ -106,11 +97,6 @@ public sealed class DeadWslLoginTests : IDisposable
         (await follower.StatusAsync(Token)).LiveAccount?.Email.ShouldBeNull();
     }
 
-    /// <summary>
-    /// The live file is the CLI's, not only the login's: what it keeps beside
-    /// the dead block survives the logout, owner-only, and a file with nothing
-    /// else in it goes.
-    /// </summary>
     [Fact]
     public async Task AFollowerLogOutKeepsEveryOtherKeyInTheLiveFile()
     {
@@ -160,10 +146,6 @@ public sealed class DeadWslLoginTests : IDisposable
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(live);
     }
 
-    /// <summary>
-    /// An empty access token beside a live refresh token is not a logout: the
-    /// login can still refresh. It is not reported dead and never removed.
-    /// </summary>
     [Fact]
     public async Task ARefreshTokenWithNoAccessTokenIsNotADeadLoginAndIsNeverRemoved()
     {
@@ -177,11 +159,6 @@ public sealed class DeadWslLoginTests : IDisposable
         (await File.ReadAllTextAsync(_roots.LivePath, Token)).ShouldBe(file);
     }
 
-    /// <summary>
-    /// A file that is neither a pair nor a logout answers a definite "no", not
-    /// a failure: asking again finds the same file, and a failure would hold the
-    /// leader's journal open for good. The release unwinds and the record stays.
-    /// </summary>
     [Fact]
     public async Task AReleaseOfAFileThatIsNeitherAPairNorALogoutUnwindsInsteadOfWedging()
     {
@@ -259,11 +236,6 @@ public sealed class DeadWslLoginTests : IDisposable
         File.Exists(harness.JournalPath).ShouldBeFalse();
     }
 
-    /// <summary>
-    /// The dashboard read is outside the gate. A side that logged in again
-    /// before the import names the account leaving, and the plan said none:
-    /// the switch is refused and the record naming that side stays.
-    /// </summary>
     [Fact]
     public async Task AStaleDeadReadingRefusesTheSwitchAndKeepsTheHolderRecord()
     {
@@ -302,11 +274,6 @@ public sealed class DeadWslLoginTests : IDisposable
         File.Exists(harness.JournalPath).ShouldBeFalse();
     }
 
-    /// <summary>
-    /// A logout whose answer never came back may have happened. The journal
-    /// stays open and the record stays, and the next poll asks again and
-    /// finishes it; clearing on silence would strand the record for good.
-    /// </summary>
     [Fact]
     public async Task ALostLogOutAnswerLeavesTheJournalOpenAndTheNextPollFinishes()
     {

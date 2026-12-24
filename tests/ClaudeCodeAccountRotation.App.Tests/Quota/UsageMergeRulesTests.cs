@@ -11,10 +11,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
-/// <summary>
-/// The merge rules memory and <c>usage-cache.json</c> share,
-/// pinned at the edges the peer-sync tests do not reach.
-/// </summary>
 public sealed class UsageMergeRulesTests : IDisposable
 {
     private const QuotaSource Read = QuotaSource.OnDemandRefresh;
@@ -51,7 +47,6 @@ public sealed class UsageMergeRulesTests : IDisposable
         }
     }
 
-    /// <summary>An on-demand read keeps the source unless the other side is a statusline snapshot and a session window stands; otherwise the newer snapshot names it.</summary>
     [Theory]
     [InlineData(Read, Read, true, Read, Read)]
     [InlineData(Read, Held, true, Read, Read)]
@@ -142,7 +137,6 @@ public sealed class UsageMergeRulesTests : IDisposable
         stored[1].CapturedAt.ShouldBe(_t0.AddMinutes(1));
     }
 
-    /// <summary>Each account is saved before the next one is merged, so an aborted sync stops at the account it reached.</summary>
     [Fact]
     public async Task ACancelledPeerSyncStopsAtTheAccountItReached()
     {
@@ -154,7 +148,6 @@ public sealed class UsageMergeRulesTests : IDisposable
         mesh.Laptop.Services.GetRequiredService<QuotaState>().AllLatest().ShouldHaveSingleItem().Account.ShouldBe(_alice);
     }
 
-    /// <summary>Hands the desktop's payload straight to the sync handler, so the transport's time limit plays no part.</summary>
     private static Task<IncomingSyncResult> ReceiveAliceAndBobAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
         AuthenticatedPeerContext caller = new(

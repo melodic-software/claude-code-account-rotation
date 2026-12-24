@@ -481,11 +481,6 @@ public sealed class SwitchEndpointTests
         (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("RefreshLockPresent");
     }
 
-    /// <summary>
-    /// A paused login (the lapsing mark a run of unexplained 400s leaves) is
-    /// retried once before the switch; a rotated pair clears the mark and the
-    /// switch moves the rotated pair live.
-    /// </summary>
     [Fact]
     public async Task ASwitchToAPausedLoginRetriesItFirstAndProceedsOnSuccess()
     {
@@ -718,13 +713,6 @@ public sealed class SwitchEndpointTests
         }
     }
 
-    /// <summary>
-    /// The 409 body's <c>refusal</c> field is the enum name, which is the
-    /// operator's stable handle on a refusal; its <c>message</c> is the
-    /// sentence beside it, and a member nobody wrote one for used to reach the
-    /// page as that same bare name. One fact over every member, so the gap is
-    /// found when the member is added rather than when an operator meets it.
-    /// </summary>
     [Fact]
     public void EveryRefusalCarriesASentenceAndNotItsEnumName()
     {
@@ -751,11 +739,6 @@ public sealed class SwitchEndpointTests
         script.ShouldContain("/api/dashboard");
     }
 
-    /// <summary>
-    /// Installs a store whose park awaits <paramref name="release"/> after
-    /// signaling <paramref name="holding"/>. The park runs only once the switch
-    /// holds the mutation gate, so the wait is inside the gate and not before it.
-    /// </summary>
     [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Test helper awaits an externally controlled TaskCompletionSource inside the mutation gate to hold a switch mid-flight.")]
     private static void HoldTheGateAfterPark(AppFactory factory, TaskCompletionSource<bool> holding, TaskCompletionSource<bool> release)
     {
@@ -770,10 +753,6 @@ public sealed class SwitchEndpointTests
             }));
     }
 
-    /// <summary>
-    /// Forwards to the host's store. <see cref="AfterParkAsync"/> runs after the
-    /// park rename and before the unpark, while the switch still holds the gate.
-    /// </summary>
     private sealed class ParkingGate(ICredentialPairStore inner) : ICredentialPairStore
     {
         public Func<Task>? AfterParkAsync { get; init; }

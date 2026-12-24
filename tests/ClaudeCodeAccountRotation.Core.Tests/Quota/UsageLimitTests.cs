@@ -2,12 +2,6 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Quota;
 
-/// <summary>
-/// Pins the one place a bucket's display name is decided. Spread across the
-/// assembler and the page it would drift, and a bucket the endpoint adds later
-/// would render as an enum member's name rather than as the endpoint's own word
-/// for it.
-/// </summary>
 public sealed class UsageLimitTests
 {
     [Theory]

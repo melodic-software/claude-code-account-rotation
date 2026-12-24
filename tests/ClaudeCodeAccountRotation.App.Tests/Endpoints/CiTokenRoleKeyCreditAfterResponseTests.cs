@@ -5,10 +5,6 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// The KEY_CREDIT_RESET_AT PATCH only logs, so a key push answers without
-/// waiting for it: the response is back while the PATCH is still running.
-/// </summary>
 public sealed partial class CiTokenRoleEndpointTests
 {
     [Fact]
@@ -31,7 +27,6 @@ public sealed partial class CiTokenRoleEndpointTests
         finishedAtAnswer.ShouldBeFalse("an answer that waited for the PATCH arrives only after the writer lets it finish");
     }
 
-    /// <summary>A rostered account with its key stored and every variable PATCH held open until the test lets it go.</summary>
     private static async Task<(HttpStatusCode StatusCode, string Body, bool FinishedAtAnswer)> SendWhileResetPatchIsHeldAsync(Func<HttpClient, Task<HttpResponseMessage>> send)
     {
         HeldVariableWriter held = new();
@@ -55,11 +50,6 @@ public sealed partial class CiTokenRoleEndpointTests
         }
     }
 
-    /// <summary>
-    /// A variable writer whose PATCH finishes when <see cref="Release"/> is set,
-    /// or by itself after <see cref="HeldFor"/>, so an answer that waits for it
-    /// still arrives, with <see cref="Finished"/> already true.
-    /// </summary>
     private sealed class HeldVariableWriter : IGhVariableWriter
     {
         public static readonly TimeSpan HeldFor = TimeSpan.FromSeconds(5);

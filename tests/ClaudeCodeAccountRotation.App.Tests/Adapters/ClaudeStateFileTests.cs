@@ -24,11 +24,6 @@ public sealed class ClaudeStateFileTests : IDisposable
             ["organizationRateLimitTier"] = "default_claude_max_20x",
         });
 
-    /// <summary>
-    /// A state file shaped like the real one: a large projects map with
-    /// non-ASCII strings, the account block in the middle, more keys after it,
-    /// and the CLI's two-space indentation. Over 90 KB.
-    /// </summary>
     private static string LargeStateFile(string email)
     {
         StringBuilder builder = new();
@@ -69,10 +64,6 @@ public sealed class ClaudeStateFileTests : IDisposable
         (await new ClaudeStateFile(_path).ReadAccountBlockAsync(TestContext.Current.CancellationToken)).ShouldBeNull();
     }
 
-    /// <summary>
-    /// The same file with the account block written first, so a truncation can land
-    /// past a whole <c>oauthAccount</c> value.
-    /// </summary>
     private static string AccountFirstStateFile(string email)
     {
         JsonObject whole = JsonNode.Parse(LargeStateFile(email))!.AsObject();
@@ -85,11 +76,6 @@ public sealed class ClaudeStateFileTests : IDisposable
         return reordered.ToJsonString();
     }
 
-    /// <summary>
-    /// A rewrite cut off inside a property that follows a whole <c>oauthAccount</c>
-    /// value. The block alone reads perfectly; only the rest of the document says
-    /// the file is half written.
-    /// </summary>
     private static byte[] TruncatedPastTheAccountBlock()
     {
         byte[] whole = Encoding.UTF8.GetBytes(AccountFirstStateFile("a@example.com"));

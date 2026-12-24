@@ -3,11 +3,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
-/// <summary>
-/// The hosted worker that runs passes off the request thread, and the one thing
-/// it owes a caller besides running them: an honest answer about whether a pass
-/// will actually run.
-/// </summary>
 public sealed class QuotaRefreshWorkerTests
 {
     [Fact]

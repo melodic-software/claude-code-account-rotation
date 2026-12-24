@@ -3,10 +3,6 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Tests;
 
-/// <summary>
-/// A logger that keeps every formatted line, so a test can assert both what
-/// reached the log and what stayed out of the value returned to the caller.
-/// </summary>
 internal sealed class RecordingLogger<T> : ILogger<T>
 {
     private readonly ConcurrentQueue<string> _lines = new();

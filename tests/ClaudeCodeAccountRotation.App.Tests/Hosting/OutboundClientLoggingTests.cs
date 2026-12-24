@@ -8,18 +8,12 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
-/// <summary>
-/// The HTTP factory's logging handler names every header at Trace and redacts
-/// every value unless the registration names headers to keep, so a bearer token
-/// cannot reach a log file. This pins that: an access token in a log outlives
-/// the token itself. The User-Agent assertion is the load-bearing one, because
-/// it is the assertion that fails the moment someone "adds redaction" by naming
-/// headers, which narrows the default rather than widening it.
-/// </summary>
 public sealed class OutboundClientLoggingTests
 {
     private const string AccessToken = "an-access-token-that-must-never-be-logged";
     private const string UserAgent = "claude-code-account-rotation/1.2.3 (+https://example.invalid)";
+    private const string NoHeaderValueInLogs =
+        "No header value may reach a log line. Log no header yourself, and remove any RedactLoggedHeaders call: it shows every header it does not name, and the default redacts them all. Adding names to its list is not a fix.";
 
     [Fact]
     public async Task NoHeaderValueReachesALogLine()
@@ -41,8 +35,8 @@ public sealed class OutboundClientLoggingTests
         (await client.ReadUsageAsync(AccessToken, TestContext.Current.CancellationToken)).Value.Dispose();
 
         logs.Lines.ShouldContain(line => line.Contains("Authorization", StringComparison.Ordinal));
-        logs.Lines.ShouldAllBe(line => !line.Contains(AccessToken, StringComparison.Ordinal));
-        logs.Lines.ShouldAllBe(line => !line.Contains(UserAgent, StringComparison.Ordinal));
+        logs.Lines.ShouldAllBe(line => !line.Contains(AccessToken, StringComparison.Ordinal), NoHeaderValueInLogs);
+        logs.Lines.ShouldAllBe(line => !line.Contains(UserAgent, StringComparison.Ordinal), NoHeaderValueInLogs);
     }
 
     [Fact]
@@ -67,7 +61,7 @@ public sealed class OutboundClientLoggingTests
 
         handler.Requests.Single().Headers.GetValues("x-api-key").Single().ShouldBe(adminKey);
         logs.Lines.ShouldContain(line => line.Contains("x-api-key", StringComparison.Ordinal));
-        logs.Lines.ShouldAllBe(line => !line.Contains(adminKey, StringComparison.Ordinal));
+        logs.Lines.ShouldAllBe(line => !line.Contains(adminKey, StringComparison.Ordinal), NoHeaderValueInLogs);
     }
 
     private sealed class CapturingLoggerProvider : ILoggerProvider

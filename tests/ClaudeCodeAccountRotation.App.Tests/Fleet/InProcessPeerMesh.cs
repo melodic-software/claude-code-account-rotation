@@ -15,11 +15,6 @@ using Microsoft.Extensions.Hosting;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
 
-/// <summary>
-/// Hosts two full in-process <see cref="AppFactory"/> peers wired together with
-/// real NIST P-256 ECDSA/ECDH cryptography and <see cref="DirectMeshHttpsTransport"/>,
-/// supporting simulated network disconnects, timeouts, and operation drops.
-/// </summary>
 internal sealed class InProcessPeerMesh : IAsyncDisposable
 {
     public static readonly MachineId DesktopId = MachineId.Parse("desktop-01").Value;

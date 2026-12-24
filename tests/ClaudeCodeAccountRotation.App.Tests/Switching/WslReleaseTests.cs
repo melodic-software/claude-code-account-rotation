@@ -7,11 +7,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// The leader's park-back against a scripted other side: L1's refusals, the
-/// same export gate, and every row of the crash table in the direction where
-/// nothing is claimed. Each fact is settled by what the store holds afterwards.
-/// </summary>
 public sealed class WslReleaseTests
 {
     private const string Held = "a@example.com";
@@ -22,11 +17,6 @@ public sealed class WslReleaseTests
     private static Task<RefreshTokenFingerprint?> FingerprintAtAsync(string path) =>
         CredentialFiles.ReadFingerprintAsync(path, Token);
 
-    /// <summary>
-    /// The board a release starts from: this side live on its own account, and
-    /// the other side holding A, whose slot is empty and carries the record
-    /// that says so.
-    /// </summary>
     private static async Task<RefreshTokenFingerprint> SetUpAsync(WslSwitchHarness harness)
     {
         await harness.WriteLeaderLiveAsync("w@example.com", "refresh-w", Token);
@@ -56,12 +46,6 @@ public sealed class WslReleaseTests
         File.Exists(harness.JournalPath).ShouldBeFalse();
     }
 
-    /// <summary>
-    /// A rotation between L1 and F2 makes the exported pair a different one from
-    /// the pair the plan named. The gate verifies the bytes, the journal carries
-    /// that fingerprint, and the park puts it in the slot. The planned
-    /// fingerprint is left nowhere, and the mailbox keeps no second file.
-    /// </summary>
     [Fact]
     public async Task AReleaseWhoseAnswerNamesARotatedFingerprintParksThatFingerprint()
     {
@@ -103,11 +87,6 @@ public sealed class WslReleaseTests
         (await HolderRecordFile.ReadAsync(harness.FolderFor(Held), Token)).ShouldBeNull();
     }
 
-    /// <summary>
-    /// The direction's own asymmetry, and the reason it is worth a fact: a
-    /// release takes no pair out of any slot, so L2 is the journal write alone
-    /// and the call list carries no claim.
-    /// </summary>
     [Fact]
     public async Task AReleaseClaimsNothingAndTakesNoPairOutOfAnySlot()
     {
@@ -168,11 +147,6 @@ public sealed class WslReleaseTests
         result.Error.ShouldBe(SwitchRefusal.LiveIdentityUnverified);
     }
 
-    /// <summary>
-    /// A slot still holding a pair for an account that is live over there is the
-    /// duplicate lineage the whole design refuses, and parking on top of it is
-    /// the moment it would become one.
-    /// </summary>
     [Fact]
     public async Task AReleaseIsRefusedWhenTheSlotStillHoldsAPairForThatAccount()
     {
@@ -188,11 +162,6 @@ public sealed class WslReleaseTests
         (await FingerprintAtAsync(harness.PairPath(Held))).ShouldBe(CredentialFiles.Pair("refresh-stray").Fingerprint);
     }
 
-    /// <summary>
-    /// The same slot, when the pair in it is a login the token endpoint refused
-    /// and that side is live on a new login: the dead pair is set aside and the
-    /// release parks that side's pair in its place.
-    /// </summary>
     [Fact]
     public async Task AReleaseSetsADeadParkedPairAsideAndParksTheSidesNewLogin()
     {
@@ -215,10 +184,6 @@ public sealed class WslReleaseTests
             FileSystemCredentialPairStore.FileName))).ShouldBe(dead);
     }
 
-    /// <summary>
-    /// Phase 7's in-transit state, from the release side: a mailbox file naming
-    /// the account this hand-off would park refuses it, and clears nothing.
-    /// </summary>
     [Fact]
     public async Task AReleaseIsRefusedWhileAHandOffForThatAccountIsAlreadyInTransit()
     {
@@ -253,12 +218,6 @@ public sealed class WslReleaseTests
         File.Exists(harness.JournalPath).ShouldBeFalse();
     }
 
-    /// <summary>
-    /// The asymmetry that would lose the operator an account if it were copied
-    /// from the switch: a release claimed nothing, so its unwind must not drop
-    /// the slot's holder record, which is the store's only statement that the
-    /// pair is on the other side.
-    /// </summary>
     [Fact]
     public async Task ARefusedReleaseKeepsTheHolderRecordBecauseThatSideStillHoldsThePair()
     {
@@ -321,12 +280,6 @@ public sealed class WslReleaseTests
         File.Exists(harness.JournalPath).ShouldBeFalse();
     }
 
-    /// <summary>
-    /// An offline side leaves everything where it is, and the banner says which
-    /// way the pair is moving: a release is carrying one back to the store
-    /// and claimed nothing, so "stays claimed" would name a claim that is not
-    /// there.
-    /// </summary>
     [Fact]
     public async Task AReleaseStandingAgainstAnOfflineSideBannersItsOwnDirectionAndClearsNothing()
     {
@@ -345,11 +298,6 @@ public sealed class WslReleaseTests
         File.Exists(harness.RecordPath(Held)).ShouldBeTrue();
     }
 
-    /// <summary>
-    /// Phase 7's superseded family, met on the way back: the returning pair is
-    /// quarantined rather than promoted over the fresh one, it is never
-    /// deleted, and the fresh family in the slot is untouched.
-    /// </summary>
     [Fact]
     public async Task AReleaseOfASupersededFamilyIsRefusedAndThenQuarantinedOnTheSecondClick()
     {
@@ -379,11 +327,6 @@ public sealed class WslReleaseTests
         harness.MailboxFiles().ShouldBeEmpty();
     }
 
-    /// <summary>
-    /// A family already in quarantine blocks nothing and is never touched: it is
-    /// a second, distinct family the operator deliberately made and has been
-    /// told about on every poll since, not a duplicate lineage.
-    /// </summary>
     [Fact]
     public async Task AQuarantinedFamilyBlocksNoReleaseAndNothingHereDeletesIt()
     {
@@ -404,12 +347,6 @@ public sealed class WslReleaseTests
         (await FingerprintAtAsync(quarantined)).ShouldBe(CredentialFiles.Pair("refresh-old").Fingerprint);
     }
 
-    /// <summary>
-    /// <c>Cancel</c> reaches a release the same way it reaches a switch, and
-    /// the thing it must not do is the same: a claim is taken back only on a
-    /// definite "not imported", and a release has none to take back, so what it
-    /// clears is the journal and nothing else.
-    /// </summary>
     [Fact]
     public async Task CancellingAReleaseClearsTheJournalAndLeavesTheAccountWithThatSide()
     {
@@ -444,7 +381,6 @@ public sealed class WslReleaseTests
         File.Exists(harness.RecordPath(Held)).ShouldBeTrue();
     }
 
-    /// <summary>The journal a release writes: nothing arriving, one account leaving.</summary>
     private static Task ReleaseJournalAtAsync(WslSwitchHarness harness, WslSwitchStep step, RefreshTokenFingerprint held) =>
         harness.Journal.WriteAsync(
             new WslSwitchJournalEntry(

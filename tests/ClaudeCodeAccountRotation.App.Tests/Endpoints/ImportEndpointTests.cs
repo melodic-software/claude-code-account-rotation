@@ -12,10 +12,6 @@ using Shouldly;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// The follower's HTTP surface: the four import routes, the dashboard the
-/// leader reads, and the routes a follower must not have at all.
-/// </summary>
 public sealed class ImportEndpointTests : IAsyncDisposable
 {
     private const string OutgoingEmail = "a@example.com";
@@ -86,10 +82,6 @@ public sealed class ImportEndpointTests : IAsyncDisposable
         dashboard["liveLoginDead"]!.GetValue<bool>().ShouldBeTrue();
     }
 
-    /// <summary>
-    /// The leader keeps its journal open on any failure, so a live pair has to
-    /// come back as an answer, not as one: 200 with <c>loggedOut: false</c>.
-    /// </summary>
     [Fact]
     public async Task ALogOutAnswersOverTheWireAndALivePairIsANoRatherThanAFailure()
     {

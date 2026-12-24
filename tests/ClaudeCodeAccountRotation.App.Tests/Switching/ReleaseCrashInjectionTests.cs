@@ -5,24 +5,11 @@ using Shouldly;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// Crash injection at every <see cref="ImportStep"/> of the <b>release</b>
-/// direction, twice: once after the journal write and once between the disk
-/// mutation and the journal write. The process is killed for real; a second
-/// follower over the same roots reconciles, and the outcome is asserted on
-/// disk.
-/// <para>
-/// A release walks the same six steps as an import, two of which have no file
-/// to move, which is the point: one crash table decides both directions and the
-/// case list is the same enum.
-/// </para>
-/// </summary>
 [Collection(OutOfProcessFollowers.Name)]
 public sealed class ReleaseCrashInjectionTests
 {
     private const string HeldEmail = "a@example.com";
 
-    /// <summary>One case per <see cref="ImportStep"/> per timing, the same list the import direction uses.</summary>
     public static IEnumerable<object[]> Cases => ImportCrashInjectionTests.Cases;
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -71,13 +58,6 @@ public sealed class ReleaseCrashInjectionTests
         (await roots.NonStagingFilesHoldingAsync(fa, Token)).Count.ShouldBe(1, injection);
     }
 
-    /// <summary>
-    /// Which injections leave the live pair already given up. The torn case is
-    /// <c>Swapped:before-journal</c>: the live file is gone while the journal
-    /// still reads <c>Exported</c>, and reconciliation must continue F6 to F8
-    /// rather than unwind a removal that already happened and delete the only
-    /// copy left.
-    /// </summary>
     private static bool RemovalHadLanded(string injection) => ImportCrashInjectionTests.SwapHadLanded(injection);
 
     private static async Task<bool> RunUntilTheCrashAsync(

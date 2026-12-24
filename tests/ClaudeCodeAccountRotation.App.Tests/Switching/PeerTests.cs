@@ -11,11 +11,6 @@ using Shouldly;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// The two places a path or a command line crosses the boundary between the
-/// two operating systems, which is the one place this leader's own conventions
-/// are the wrong ones to apply.
-/// </summary>
 [Collection(StandInScripts.Name)]
 public sealed class PeerTests
 {
@@ -116,12 +111,6 @@ public sealed class PeerTests
     public void TheRunningCheckMatchesTheDistributionByLine(string output, bool listed) =>
         WslDistributionPeerHost.IsListed(output, "Ubuntu-26.04").ShouldBe(listed);
 
-    /// <summary>
-    /// The child's exit handler takes the host's lock while the child holds its
-    /// own, and disposing the child takes the child's lock. Disposing as the
-    /// child exits must not wait on itself, which is what hung a leader after
-    /// <c>/api/shutdown</c> had already stopped the WSL side.
-    /// </summary>
     [Fact]
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The host is disposed on a task with a deadline; a using would dispose it again on the test thread and hang where the deadline should fail.")]
     public async Task DisposingAsTheChildExitsDoesNotDeadlock()
@@ -174,12 +163,6 @@ public sealed class PeerTests
 
     public static bool OnLinux => OperatingSystem.IsLinux();
 
-    /// <summary>
-    /// The wrapper is what a discarded <c>wsl.exe</c> pty cannot be: a place the
-    /// follower's own line survives. A second start keeps that line in
-    /// <c>follower.log.1</c> and writes the new line to <c>follower.log</c>. A
-    /// symlink at the log path is not a place that line may go.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task TheWrapperKeepsThePreviousFollowerLogAndRefusesASymlink()
     {
@@ -250,11 +233,6 @@ public sealed class PeerTests
         }
     }
 
-    /// <summary>
-    /// <c>peers[].launch.executablePath</c> is whatever the operator installed.
-    /// A sibling named <c>claude-code-account-rotation-linux-x64</c> must not
-    /// win over that path.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task TheWrapperRunsTheNamedFollowerRatherThanASibling()
     {
@@ -294,12 +272,6 @@ public sealed class PeerTests
         }
     }
 
-    /// <summary>
-    /// <c>ConfigurationFile.Merge</c>
-    /// keeps the platform default when <c>appDataDirectory</c> is omitted, null,
-    /// blank, or the file does not exist yet. The log has to land in that same
-    /// directory or the first start exits before the application can create it.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task AnOmittedOrNullAppDataDirectoryUsesThePlatformDefault()
     {
@@ -352,11 +324,6 @@ public sealed class PeerTests
         }
     }
 
-    /// <summary>
-    /// The default serializer writes <c>&amp;</c> as <c>\u0026</c>. A text scan
-    /// that keeps the escape would log beside a directory the application never
-    /// opens.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task AnEscapedAppDataDirectoryIsDecoded()
     {
@@ -391,10 +358,6 @@ public sealed class PeerTests
         }
     }
 
-    /// <summary>
-    /// A second start leaves the first start's bytes in <c>follower.log.1</c>
-    /// and a new <c>follower.log</c>. The new file is not an append.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ASecondStartLeavesTheFirstLogsBytesInThePreviousFile()
     {
@@ -423,10 +386,6 @@ public sealed class PeerTests
         }
     }
 
-    /// <summary>
-    /// Shifting drops the oldest once <c>follower.log.3</c> would be pushed off.
-    /// A generation that does not exist is skipped.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ShiftingDropsTheOldestOnceThePreviousChainIsFull()
     {
@@ -473,12 +432,6 @@ public sealed class PeerTests
         }
     }
 
-    /// <summary>
-    /// A previous file that is already <c>follower.log.2</c> and larger than 1 MiB
-    /// is removed. The log just rotated to <c>follower.log.1</c> remains, including
-    /// when that file alone is larger than 1 MiB. A younger previous file stays
-    /// when dropping the oldest brings the sum back within the cap.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task AnOversizedPreviousFileIsRemovedWhileTheLogJustRotatedRemains()
     {
@@ -555,11 +508,6 @@ public sealed class PeerTests
         }
     }
 
-    /// <summary>
-    /// A symlink at <c>follower.log</c> is still refused. A symlink at
-    /// <c>follower.log.1</c>, <c>follower.log.2</c>, or <c>follower.log.3</c> is
-    /// refused the same way, and the target is not written.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ASymlinkAtFollowerLogOrAPreviousGenerationIsRefused()
     {
@@ -603,11 +551,6 @@ public sealed class PeerTests
         }
     }
 
-    /// <summary>
-    /// A follower that is still running holds <c>follower.log</c>. A second start
-    /// must not rename that file, and a lock whose process has exited is taken
-    /// so the next start rotates again.
-    /// </summary>
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ALiveFollowerKeepsItsLogAndADeadLockIsTaken()
     {
@@ -669,11 +612,6 @@ public sealed class PeerTests
         }
     }
 
-    /// <summary>
-    /// uutils <c>mkdir</c> 0.10 (Ubuntu 26.04) exits 0 when it loses the race to
-    /// create a directory. A second start that sees such a <c>mkdir</c> must still
-    /// find the live follower's lock and leave it alone.
-    /// </summary>
     [UnsupportedOSPlatform("windows")]
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task AMkdirThatReportsSuccessOnAHeldLockDoesNotTakeIt()
@@ -893,7 +831,6 @@ public sealed class PeerTests
 
     private readonly record struct WrapperRun(int ExitCode, string Output);
 
-    /// <summary>A peer that is never called: these facts are about paths and argument lists, not traffic.</summary>
     private sealed class StubInstance : Core.Peers.IPeerRotationInstance
     {
         public SideName Side => SideName.Wsl;

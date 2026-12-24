@@ -7,13 +7,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// The OS store adapters. Expected values come from wincred.h as the
-/// CREDENTIALW page documents it (<c>CRED_TYPE_GENERIC</c> is 1,
-/// <c>CRED_PERSIST_LOCAL_MACHINE</c> is 2, <c>ERROR_NO_SUCH_LOGON_SESSION</c>
-/// is 1312), the target format the design names, and the two causes the
-/// acceptance names for a Linux host with no usable Secret Service.
-/// </summary>
 public sealed class SecretStoreTests
 {
     private const string LibraryMissing = "libsecret is not installed";

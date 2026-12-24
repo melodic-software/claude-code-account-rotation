@@ -41,11 +41,6 @@ public sealed class RosterEndpointTests
         return await file.ReadAsync(cancellationToken);
     }
 
-    /// <summary>
-    /// Strands a rotated pair for a folder, the state a write-back that could not
-    /// land leaves behind. Written after the host has started, because startup's
-    /// own sweep would otherwise apply it before the request under test.
-    /// </summary>
     private static async Task StrandAsync(
         AppFactory factory,
         string folder,

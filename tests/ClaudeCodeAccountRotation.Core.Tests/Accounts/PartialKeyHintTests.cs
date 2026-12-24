@@ -3,11 +3,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Accounts;
 
-/// <summary>
-/// Matching a stored key by the Admin API's <c>partial_key_hint</c>. The hint is
-/// the documented example, ending <c>R2D...igAA</c>; keys are built from
-/// split pieces so no fixture holds a literal key prefix.
-/// </summary>
 public sealed class PartialKeyHintTests
 {
     private const string Prefix = "sk-ant-" + "api03-";

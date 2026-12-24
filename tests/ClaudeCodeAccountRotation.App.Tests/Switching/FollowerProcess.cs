@@ -9,18 +9,6 @@ using ClaudeCodeAccountRotation.App.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// A real follower, out of process, over a temp layout.
-/// <para>
-/// Crash injection needs a process that actually dies. An in-process abort
-/// would still run the <c>finally</c> blocks that release the lock, delete the
-/// staging file and clear the journal — which is exactly the code a crash
-/// skips, and therefore exactly the code the crash table exists to stand in
-/// for. So these tests launch the published entry point, let it kill itself
-/// with <see cref="Process.Kill()"/> at the injected step, and then launch a
-/// second one over the same roots to reconcile.
-/// </para>
-/// </summary>
 internal sealed class FollowerProcess : IAsyncDisposable
 {
     private readonly Process _process;
@@ -44,11 +32,6 @@ internal sealed class FollowerProcess : IAsyncDisposable
 
     public string Output => _output.ToString();
 
-    /// <summary>
-    /// The app's own entry point, beside the test assembly: a project reference
-    /// copies the apphost into this output directory, so nothing has to be
-    /// published to run one.
-    /// </summary>
     public static string ExecutablePath
     {
         get
@@ -85,7 +68,6 @@ internal sealed class FollowerProcess : IAsyncDisposable
         return follower;
     }
 
-    /// <summary>A loopback port nothing is listening on right now.</summary>
     public static int FreePort()
     {
         using TcpListener listener = new(IPAddress.Loopback, 0);
@@ -103,7 +85,6 @@ internal sealed class FollowerProcess : IAsyncDisposable
         return client;
     }
 
-    /// <summary>Line 2 of this follower's instance file. The health probe does not use it.</summary>
     private string ReadInstanceToken()
     {
         var node = JsonNode.Parse(File.ReadAllText(_configPath));
@@ -122,11 +103,6 @@ internal sealed class FollowerProcess : IAsyncDisposable
         return lines[1].Trim();
     }
 
-    /// <summary>
-    /// A request whose answer may never arrive because the process kills itself
-    /// while serving it. Either outcome is a pass for the caller; what the test
-    /// asserts is the process's exit and what is on disk.
-    /// </summary>
     public static async Task<HttpResponseMessage?> PostOrDieAsync(HttpClient client, string route, JsonObject body, CancellationToken cancellationToken)
     {
         using StringContent content = new(body.ToJsonString(), Encoding.UTF8, "application/json");

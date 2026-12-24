@@ -25,34 +25,10 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Tests;
 
-/// <summary>
-/// Hosts the app in-process over a temp layout (live directory, state file,
-/// profiles root, app data) with the CLI port doubled, so no test ever touches
-/// the machine's real Claude Code directories.
-/// </summary>
 internal sealed class AppFactory : WebApplicationFactory<Program>
 {
     private readonly bool _stateFileWatcher;
 
-    /// <param name="sharedStore">
-    /// <c>store.shared</c>, off by default exactly as production is, so every
-    /// test written before this key existed still exercises the behavior the
-    /// operator's own build has.
-    /// </param>
-    /// <param name="profilesRoot">
-    /// Where the store sits, for the one case that cannot use a root of its
-    /// own: a leader and a follower hosted together share one store, and the
-    /// mailbox both of them name is derived from this path.
-    /// </param>
-    /// <param name="peerStorePath">
-    /// <c>peers[].storePathFromPeer</c> for a <c>wsl</c> entry, or null for no
-    /// peers at all, which is the ordinary state.
-    /// </param>
-    /// <param name="stateFileWatcher">
-    /// Runs <see cref="StateFileWatcher"/>, off by default: its startup pass
-    /// takes the mutation gate about a second after the host starts, and a
-    /// test that needs the gate free then is refused under load.
-    /// </param>
     public AppFactory(bool sharedStore = false, string? profilesRoot = null, string? peerStorePath = null, bool stateFileWatcher = false)
     {
         _stateFileWatcher = stateFileWatcher;
@@ -108,11 +84,6 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         File.WriteAllText(ConfigPath, raw.ToJsonString());
     }
 
-    /// <summary>
-    /// Services replaced after this factory's own, for the dependency a test
-    /// must build from another host: the peer registry of a leader wired to a
-    /// follower. Set before the first client, which is when the host is built.
-    /// </summary>
     public Action<IServiceCollection>? Overrides { get; set; }
 
     public string Root { get; }
@@ -131,67 +102,30 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
 
     public Quota.ScriptedLiveUsage LiveUsage { get; } = new();
 
-    /// <summary>Moved by hand, so the ten-minute login expiry is asserted without a sleep.</summary>
     public TestClock Clock { get; } = new(new DateTimeOffset(2026, 9, 7, 12, 0, 0, TimeSpan.Zero));
 
-    /// <summary>The scripted <c>claude auth login</c> every login test drives.</summary>
     public LoginChildScript LoginChild { get; } = new();
 
     public BrowserRecorder Browser { get; } = new();
 
-    /// <summary>The Remote Control task, doubled so no test reads or restarts this machine's own.</summary>
     public FakeRemoteControlTask RemoteControl { get; } = new();
 
-    /// <summary>The scripted <c>claude setup-token</c> every CI token test drives.</summary>
     public SetupTokenScript SetupToken { get; } = new();
 
-    /// <summary>What would have been handed to <c>gh secret set</c>.</summary>
     public RecordingSecretWriter Secrets { get; } = new();
 
-    /// <summary>What would have been sent via PATCH to an organization variable: never the real gh.</summary>
     public RecordingVariableWriter Variables { get; } = new();
 
-    /// <summary>
-    /// What the machine's browsers are said to publish. Doubled like every other
-    /// out-of-process port: the real reader would read this developer's own
-    /// <c>Local State</c>, which is neither this machine's business to expose nor
-    /// something a test can assert against.
-    /// </summary>
     public CannedBrowserProfiles BrowserProfiles { get; } = new();
 
-    /// <summary>Every log line the host wrote, so a test can assert what never reaches one.</summary>
     public LogSink Logs { get; } = new();
 
-    /// <summary>
-    /// The socket at the bottom of every outbound handler chain. Empty by
-    /// default, so an unexpected outbound call throws rather than reaching the
-    /// network or quietly answering: this is the assertion that no test in this
-    /// repository talks to Anthropic. A test scripts it with
-    /// <see cref="Adapters.RecordingHandler.Enqueue"/> after the host is built,
-    /// and both named clients share the one queue, so a pass's token POST and its
-    /// usage GET are recorded in the order they were actually sent.
-    /// </summary>
     public RecordingHandler Outbound { get; } = new();
 
-    /// <summary>Every desktop notification a usage alert raised; none reaches this machine's desktop.</summary>
     public Quota.RecordingDesktopNotifier Desktop { get; } = new();
 
-    /// <summary>
-    /// Every delay the refresh engine asked for, in order, and none of them
-    /// taken. The engine paces itself with an injected delegate rather than
-    /// <c>Task.Delay</c> precisely so this can exist: <see cref="TestClock"/>
-    /// overrides only <c>GetUtcNow</c>, so a delay driven by the container's
-    /// <see cref="TimeProvider"/> would really sleep and a pass over ten accounts
-    /// would take ten seconds of wall clock per test.
-    /// </summary>
     public Pacer Waits { get; } = new();
 
-    /// <summary>
-    /// The account block as the CLI writes it, with <c>profileFetchedAt</c> in
-    /// epoch milliseconds only when a caller says when the login was made: a
-    /// block written before the CLI carried that key has no such field, which is
-    /// the state a card has to render as an unknown login age.
-    /// </summary>
     public static JsonObject AccountJson(string email, DateTimeOffset? profileFetchedAt = null)
     {
         JsonObject account = new() { ["accountUuid"] = "uuid-" + email, ["emailAddress"] = email };
@@ -242,7 +176,6 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         return client;
     }
 
-    /// <summary>A client with the instance bearer removed, for a refusal.</summary>
     public HttpClient CreateAnonymousClient()
     {
         HttpClient client = CreateClient();
@@ -345,14 +278,12 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         }
     }
 
-    /// <summary>The pacing delegate as a recorder: it answers at once and remembers what it was asked to wait.</summary>
     internal sealed class Pacer
     {
         private readonly ConcurrentQueue<TimeSpan> _requested = new();
 
         public IReadOnlyCollection<TimeSpan> Requested => _requested;
 
-        /// <summary>Runs inside each wait, before it answers: where a test ends a pass mid-wait.</summary>
         public Action? DuringWait { get; set; }
 
         public Task RecordAsync(TimeSpan delay, CancellationToken cancellationToken)
@@ -363,31 +294,25 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         }
     }
 
-    /// <summary>A Remote Control task a test says is running or not, and whose restarts it counts.</summary>
     internal sealed class FakeRemoteControlTask : IRemoteControlTask
     {
         public string? Name => "claude-remote-control";
 
         public bool Running { get; set; }
 
-        /// <summary>When set, every restart fails with this reason.</summary>
         public string? RestartError { get; set; }
 
         public int Restarts { get; private set; }
 
-        /// <summary>Completed when a restart begins.</summary>
         public TaskCompletionSource RestartEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        /// <summary>When set, a restart waits for it before it answers.</summary>
         public TaskCompletionSource? HoldRestart { get; set; }
 
-        /// <summary>When set, the state cannot be read and this is why.</summary>
         public string? RunningError { get; set; }
 
         public Task<Result<bool, string>> IsRunningAsync(CancellationToken cancellationToken) =>
             Task.FromResult(RunningError is string error ? Result<bool, string>.Failure(error) : Result<bool, string>.Success(Running));
 
-        /// <summary>What the last restart was told about starting a stopped task.</summary>
         public bool? LastStartIfStopped { get; private set; }
 
         [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Test double intentionally awaits an externally triggered TaskCompletionSource to pause restart mid-flight.")]
@@ -407,7 +332,6 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         }
     }
 
-    /// <summary>Records what the login flow asked the browser to open, and with which profile.</summary>
     internal sealed class BrowserRecorder : IBrowserLauncher
     {
         public List<(BrowserFamily Browser, string? ProfileDirectory, Uri Url)> Launched { get; } = [];
@@ -426,7 +350,6 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         }
     }
 
-    /// <summary>The browser profiles a test says this machine publishes.</summary>
     internal sealed class CannedBrowserProfiles : IBrowserProfileReader
     {
         public List<BrowserProfile> Found { get; } = [];
@@ -435,7 +358,6 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
             Task.FromResult<IReadOnlyList<BrowserProfile>>(Found);
     }
 
-    /// <summary>Collects every formatted log message the host writes.</summary>
     internal sealed class LogSink : ILoggerProvider
     {
         private readonly ConcurrentQueue<string> _lines = new();
@@ -464,23 +386,17 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
     {
         public string? Email { get; set; }
 
-        /// <summary>The address a folder's own login reports, for the folders that differ from <see cref="Email"/>.</summary>
         public Dictionary<string, string?> EmailByDirectory { get; } =
             new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
-        /// <summary>What every folder reports; "max" is the only tier the roster admits.</summary>
         public string? SubscriptionType { get; set; } = "max";
 
-        /// <summary>Set to make every status read fail, the way an unreadable or unparsable one does.</summary>
         public string? ReadError { get; set; }
 
-        /// <summary>Set to false to make every status read report a folder with no login.</summary>
         public bool LoggedIn { get; set; } = true;
 
-        /// <summary>Set to make every status read throw, the way a fault in the CLI adapter would.</summary>
         public Exception? ReadFault { get; set; }
 
-        /// <summary>Every config directory <c>auth logout</c> was run under, in order.</summary>
         public List<string> LogoutCalls { get; } = [];
 
         public string? LogoutError { get; set; }

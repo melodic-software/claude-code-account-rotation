@@ -5,24 +5,12 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.App.Tests;
 
-/// <summary>
-/// Stands in for a running <c>claude setup-token</c> as a pseudo-terminal hands
-/// it over: the screen's text with colors and cursor moves between the words,
-/// the sign-in URL on one row, and, once a code is typed, either the token or
-/// the retry screen. What a code does is the test's to choose.
-/// </summary>
 internal sealed class SetupTokenScript
 {
     private const char Escape = (char)0x1b;
 
-    /// <summary>
-    /// The prefix setup-token's tokens carry. Every fake token in these tests is
-    /// built from it at run time, so the source holds nothing a secret scanner
-    /// would take for a real one.
-    /// </summary>
     public const string TokenPrefix = "sk-ant-" + "oat01-";
 
-    /// <summary>A fake token of a real one's shape: low entropy by construction, and never a literal.</summary>
     public static readonly string Token = FakeToken('T', 95);
 
     public static string FakeToken(char filler, int length) => TokenPrefix + new string(filler, length) + "AA";
@@ -38,7 +26,6 @@ internal sealed class SetupTokenScript
 
     public bool PrintsUrl { get; set; } = true;
 
-    /// <summary>The default answer to a code: the success screen, colored and cursor-moved the way a terminal renders it.</summary>
     public Action<ScriptedSetupTokenChild, string> OnCode { get; set; } = static (child, _) => child.Emit(SuccessScreen(Token));
 
     public static string SuccessScreen(string token) =>
@@ -122,17 +109,14 @@ internal sealed class ScriptedSetupTokenChild : ILoginChild
     public void Dispose() => Kill();
 }
 
-/// <summary>Records what would have gone to <c>gh</c>, and answers the way the test says.</summary>
 internal sealed class RecordingSecretWriter : ICiSecretWriter
 {
     public string? CheckError { get; set; }
 
     public string? SetError { get; set; }
 
-    /// <summary>A failure for one secret only, before <see cref="SetError"/> is consulted; null lets it through.</summary>
     public Func<CiTokenSecret, string?>? SetErrorFor { get; set; }
 
-    /// <summary>The awaited form of <see cref="SetErrorFor"/>, consulted after it and before <see cref="SetError"/>.</summary>
     public Func<CiTokenSecret, Task<string?>>? SetErrorForAsync { get; set; }
 
     public List<(CiTokenSecret Secret, OrgSecretVisibility? Visibility, IReadOnlyList<string> Repositories, string Value)> Sets { get; } = [];
@@ -164,7 +148,6 @@ internal sealed class RecordingSecretWriter : ICiSecretWriter
     }
 }
 
-/// <summary>Records each organization variable PATCH it is handed, and gives the one scripted answer.</summary>
 internal sealed class RecordingVariableWriter : IGhVariableWriter
 {
     public List<(string Organization, string Name, string Value, string Visibility)> Calls { get; } = [];

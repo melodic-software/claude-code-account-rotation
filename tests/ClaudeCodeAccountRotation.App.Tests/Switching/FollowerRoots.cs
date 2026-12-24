@@ -8,15 +8,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-/// <summary>
-/// The two temp volumes a follower test runs against: a "WSL" side (live
-/// directory and app data) and a "Windows" side (the store and its
-/// <c>.transit/wsl</c> mailbox). They are two directories on one real volume,
-/// which is enough for every fact in this phase — the cross-volume
-/// <c>EXDEV</c> behavior itself is phase 4's in-distro acceptance — and it
-/// means no test here ever reaches a real store, a real live directory, or a
-/// real login.
-/// </summary>
 internal sealed class FollowerRoots : IDisposable
 {
     public FollowerRoots()
@@ -46,7 +37,6 @@ internal sealed class FollowerRoots : IDisposable
 
     public TestClock Clock { get; } = new(new DateTimeOffset(2026, 9, 20, 9, 0, 0, TimeSpan.Zero));
 
-    /// <summary>The follower's own mutation gate, owned here so the roots dispose it with everything else.</summary>
     public CredentialMutationGate Gate { get; } = new();
 
     public string LivePath => Path.Combine(LiveDirectory, CredentialFiles.FileName);
@@ -83,11 +73,6 @@ internal sealed class FollowerRoots : IDisposable
         Clock,
         NullLogger<ImportReconciler>.Instance);
 
-    /// <summary>
-    /// A follower built the way the container builds one, with the two timing
-    /// bounds shortened so the lock budget and the idle self-abort are asserted
-    /// by moving the clock rather than by waiting.
-    /// </summary>
     public FollowerImport Follower(
         SwitchOptions? options = null,
         TimeSpan? commitBudget = null,
@@ -121,7 +106,6 @@ internal sealed class FollowerRoots : IDisposable
         await File.WriteAllTextAsync(StateFilePath, state.ToJsonString(), cancellationToken);
     }
 
-    /// <summary>Puts a pair in the WSL live directory: the outgoing account A.</summary>
     public async Task<RefreshTokenFingerprint> WriteLiveAsync(string email, string refreshToken, CancellationToken cancellationToken)
     {
         await CredentialFiles.WriteAsync(LiveDirectory, refreshToken, cancellationToken);
@@ -129,7 +113,6 @@ internal sealed class FollowerRoots : IDisposable
         return RefreshTokenFingerprint.FromRefreshToken(refreshToken);
     }
 
-    /// <summary>Puts a pair in the mailbox the way the leader's L2 claim does: the incoming account B.</summary>
     public async Task<RefreshTokenFingerprint> WriteClaimedAsync(string email, string refreshToken, CancellationToken cancellationToken)
     {
         await File.WriteAllTextAsync(ClaimedPath(email), CredentialFiles.Shape(refreshToken).ToJsonString(), cancellationToken);
@@ -148,11 +131,6 @@ internal sealed class FollowerRoots : IDisposable
         return RefreshTokenFingerprint.FromRefreshToken(refreshToken);
     }
 
-    /// <summary>
-    /// The request as the leader's L3a sends it: the claimed file is named for
-    /// the incoming account and the export path for the outgoing one, which the
-    /// leader learned from the follower's dashboard at L1.
-    /// </summary>
     public ImportRequest Request(string email, RefreshTokenFingerprint fingerprint, string outgoingEmail = "a@example.com") => new(
         new AccountEmail(email),
         ClaimedPath(email),
@@ -160,11 +138,6 @@ internal sealed class FollowerRoots : IDisposable
         AccountJson(email),
         ExportPath(outgoingEmail));
 
-    /// <summary>
-    /// The request as the leader's release sends it: no claimed path, no
-    /// account block, and a fingerprint naming the pair this side is expected
-    /// to be live on rather than one arriving.
-    /// </summary>
     public ImportRequest ReleaseRequest(string email, RefreshTokenFingerprint fingerprint) => new(
         new AccountEmail(email),
         null,
@@ -178,17 +151,9 @@ internal sealed class FollowerRoots : IDisposable
         return pair?.Fingerprint;
     }
 
-    /// <summary>When the login behind the pair at <paramref name="path"/> runs out.</summary>
     public static async Task<DateTimeOffset?> LoginExpiryOfAsync(string path, CancellationToken cancellationToken) =>
         (await StagedImportCredentialPairStore.ReadFreshAsync(path, cancellationToken))?.LoginExpiresAt;
 
-    /// <summary>
-    /// Every file under both roots that parses as a credential pair with this
-    /// fingerprint, staging files excluded. The staging name is the one place
-    /// the design allows a second copy to sit while a hand-off is in flight;
-    /// everywhere else, a fingerprint appearing twice is the defect the whole
-    /// protocol exists to prevent.
-    /// </summary>
     public async Task<IReadOnlyList<string>> NonStagingFilesHoldingAsync(RefreshTokenFingerprint fingerprint, CancellationToken cancellationToken)
     {
         List<string> found = [];
@@ -218,13 +183,6 @@ internal sealed class FollowerRoots : IDisposable
         return found;
     }
 
-    /// <summary>
-    /// Best effort, and deliberately so: a follower this test killed holds its
-    /// <c>instance.lock</c> open with delete-on-close, and on Windows the name
-    /// survives in a delete-pending state for a moment after the process goes.
-    /// A temp directory that outlives the run by a few seconds is not a defect
-    /// worth failing an assertion over.
-    /// </summary>
     [SuppressMessage("BannedApi", "RS0030:Do not use banned APIs", Justification = "Synchronous IDisposable.Dispose retries Windows delete-pending temp directory removal after child exit where Task.Delay cannot be awaited.")]
     public void Dispose()
     {

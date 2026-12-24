@@ -6,12 +6,6 @@ using Microsoft.Extensions.Http;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
-/// <summary>
-/// The primary handler is what stops a redirect from replaying a refresh-token
-/// POST. A scripted 307 on the client proves the client sends one request; this
-/// proves the handler the composition root actually installs refuses redirects
-/// and keeps the factory's two-minute pooled connection lifetime.
-/// </summary>
 public sealed class OutboundPrimaryHandlerTests
 {
     [Fact]

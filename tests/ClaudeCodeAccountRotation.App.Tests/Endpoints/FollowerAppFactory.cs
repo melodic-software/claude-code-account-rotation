@@ -13,16 +13,10 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// The follower hosted in process over <see cref="FollowerRoots"/>: the same
-/// composition the WSL side runs, so what this asserts about routes is what
-/// the router really maps and not a second wiring written for a test.
-/// </summary>
 internal sealed class FollowerAppFactory : WebApplicationFactory<Program>
 {
     private readonly bool _stateFileWatcher;
 
-    /// <param name="stateFileWatcher">As <see cref="AppFactory"/>'s: off unless a test exercises it.</param>
     public FollowerAppFactory(bool stateFileWatcher = false)
     {
         _stateFileWatcher = stateFileWatcher;
@@ -35,7 +29,6 @@ internal sealed class FollowerAppFactory : WebApplicationFactory<Program>
 
     public AppFactory.LogSink Logs { get; } = new();
 
-    /// <summary>The usage endpoint this side reads through when the leader asks, scripted so nothing reaches the network.</summary>
     public ScriptedUsage Usage { get; } = new();
 
     public ScriptedLiveUsage LiveUsage { get; } = new();
@@ -47,7 +40,6 @@ internal sealed class FollowerAppFactory : WebApplicationFactory<Program>
         return client;
     }
 
-    /// <summary>A client with the instance bearer removed, for a refusal.</summary>
     public HttpClient CreateAnonymousClient()
     {
         HttpClient client = CreateClient();

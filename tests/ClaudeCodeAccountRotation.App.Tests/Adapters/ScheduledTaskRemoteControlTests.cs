@@ -9,7 +9,6 @@ public sealed class ScheduledTaskRemoteControlTests
     private const string Running = "4\r\n";
     private const string Ready = "3\r\n";
 
-    /// <summary>The action the provisioning task registers, as <c>/Query /XML</c> prints it.</summary>
     internal const string TaskXml = """
         <?xml version="1.0" encoding="UTF-16"?>
         <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -25,21 +24,11 @@ public sealed class ScheduledTaskRemoteControlTests
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    /// <summary>
-    /// This test machine's environment: the variables the task XML names, with
-    /// roots that are not drive letters so the machine-path gate stays clean.
-    /// </summary>
     internal static string Expand(string text) => text
         .Replace("%SystemRoot%", "\\Windows", StringComparison.OrdinalIgnoreCase)
         .Replace("%ProgramFiles%", "\\Program Files", StringComparison.OrdinalIgnoreCase)
         .Replace("%USERPROFILE%", "\\Profiles\\someone", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>
-    /// The machine as observed: the task engine's conhost, the pwsh it runs, and
-    /// the claude.exe server under that; beside them a terminal running its own
-    /// <c>claude remote-control</c>, which no restart may touch. Command lines
-    /// are expanded, as Win32_Process reports them, while the task XML is not.
-    /// </summary>
     internal static IReadOnlyList<ProcessEntry> Machine { get; } =
     [
         new(4, 0, "svchost.exe", "\\Windows\\system32\\svchost.exe -k netsvcs"),
@@ -202,11 +191,6 @@ public sealed class ScheduledTaskRemoteControlTests
         killer.Killed.ShouldBe([30, 20, 10]);
     }
 
-    /// <summary>
-    /// After a switch: the task's conhost and pwsh have exited, the task reads
-    /// Ready, and the server they started is still running under the previous
-    /// account with a parent id that no longer exists.
-    /// </summary>
     private static IReadOnlyList<ProcessEntry> Orphaned { get; } = [.. Machine.Where(static process => process.Id is not (10 or 20))];
 
     [Fact]
@@ -488,14 +472,12 @@ public sealed class ScheduledTaskRemoteControlTests
         ScheduledTaskRemoteControl.ParseProcessTable("not json").IsFailure.ShouldBeTrue();
     }
 
-    /// <summary>Records which ids it was asked to end, and refuses one when told to.</summary>
     internal sealed class Killer
     {
         public List<int> Killed { get; } = [];
 
         public int? Refuse { get; init; }
 
-        /// <summary>A script to record each kill in, so its order against /Run shows.</summary>
         public Script? Log { get; init; }
 
         public Task<Result<Unit, string>> KillAsync(ProcessEntry process, CancellationToken cancellationToken)
@@ -511,11 +493,6 @@ public sealed class ScheduledTaskRemoteControlTests
         }
     }
 
-    /// <summary>
-    /// A scripted schtasks.exe and powershell.exe: each call takes the next
-    /// answer for its verb (<c>/XML</c> for the definition query, <c>/Query</c>
-    /// for the state read), the last one repeating, and is recorded.
-    /// </summary>
     internal sealed class Script
     {
         private readonly Dictionary<string, Queue<Result<(int, string), string>>> _answers = [];

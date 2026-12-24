@@ -179,20 +179,6 @@ public sealed class OAuthRefreshLockTests : IDisposable
 
     public static bool OnWindows => OperatingSystem.IsWindows();
 
-    /// <summary>
-    /// A create that cannot make the directory is a refusal, never a throw.
-    /// <para>
-    /// The case this exists for is not a misconfigured machine: it is the
-    /// ordinary release. A directory whose delete has been issued but whose
-    /// last reference is not gone yet is delete-pending, and Windows answers a
-    /// create against that name with <c>ACCESS_DENIED</c> rather than
-    /// <c>ALREADY_EXISTS</c>. A contending acquirer polling every 250 ms lands
-    /// in that window on a loaded machine, and treating it as a fault turned an
-    /// ordinary hand-off into an <c>IOException</c> out of
-    /// <c>AcquireAsync</c>. A denied parent is the deterministic way to
-    /// reach the same branch.
-    /// </para>
-    /// </summary>
     [SupportedOSPlatform("windows")]
     [Fact(SkipUnless = nameof(OnWindows), Skip = "Access control lists are a Windows behavior")]
     public async Task RefusesWithinTheBoundWhenTheLockDirectoryCannotBeCreated()
@@ -225,7 +211,6 @@ public sealed class OAuthRefreshLockTests : IDisposable
         }
     }
 
-    /// <summary>A clock that moves with wall time from a chosen instant, so a wait bound can expire.</summary>
     private sealed class MovingClock(DateTimeOffset start) : TimeProvider
     {
         private readonly long _timestamp = Stopwatch.GetTimestamp();

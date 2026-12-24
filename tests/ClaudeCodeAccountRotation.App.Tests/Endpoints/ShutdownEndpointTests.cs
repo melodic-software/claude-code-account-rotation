@@ -11,12 +11,6 @@ using Microsoft.Extensions.Hosting;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// <c>POST /api/shutdown</c> on the leader and the follower. Exit code 0 is
-/// <c>Program.cs</c> returning after <c>RunAsync</c> once
-/// <see cref="IHostApplicationLifetime.StopApplication"/> finishes the host;
-/// these tests stay in process and watch <see cref="IHostApplicationLifetime.ApplicationStopping"/>.
-/// </summary>
 public sealed class ShutdownEndpointTests
 {
     private static readonly Uri _shutdown = new("/api/shutdown", UriKind.Relative);
@@ -321,13 +315,6 @@ public sealed class ShutdownEndpointTests
     private static IHostApplicationLifetime Lifetime(IServiceProvider services) =>
         services.GetRequiredService<IHostApplicationLifetime>();
 
-    /// <summary>
-    /// How long to wait for <see cref="IHostApplicationLifetime.ApplicationStopping"/>
-    /// after a 200. <c>HttpResponse.OnCompleted</c> runs once the response has
-    /// finished, and TestServer can hand the body to the client before that
-    /// callback, so sampling the token at the end of <c>ReadAsStringAsync</c>
-    /// races the callback.
-    /// </summary>
     private static readonly TimeSpan _applicationStoppingGrace = TimeSpan.FromSeconds(5);
 
     private static async Task<(HttpStatusCode Status, string Body, bool Stopping)> PostAsync(

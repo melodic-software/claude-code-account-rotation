@@ -4,11 +4,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Switching;
 
-/// <summary>
-/// One fact per row of the reconciliation table in the cross-OS rotation design
-/// record (section 9.4), read from the Windows side, plus the two precedence
-/// facts the table's ordering implies.
-/// </summary>
 public sealed class SlotStateRuleTests
 {
     private static readonly DateTimeOffset _since = new(2026, 9, 20, 14, 2, 0, TimeSpan.Zero);

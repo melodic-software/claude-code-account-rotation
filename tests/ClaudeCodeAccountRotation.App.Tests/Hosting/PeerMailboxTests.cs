@@ -3,12 +3,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
-/// <summary>
-/// A configured side's mailbox exists as soon as the leader is up. The
-/// follower's own validator refuses to start without it, and the only other
-/// creator is the first claim — which cannot happen until a follower is
-/// running, so a fresh install had no way in.
-/// </summary>
 public sealed class PeerMailboxTests
 {
     [Fact]

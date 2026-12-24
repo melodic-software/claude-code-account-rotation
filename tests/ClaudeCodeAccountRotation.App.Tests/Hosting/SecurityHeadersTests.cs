@@ -1,10 +1,5 @@
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
-/// <summary>
-/// The page and its static assets are same-origin. The policy names that, and
-/// every response carries it, including the script and the stylesheet the
-/// document loads.
-/// </summary>
 public sealed class SecurityHeadersTests
 {
     [Theory]

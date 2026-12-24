@@ -181,7 +181,6 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
         file.SetAccessControl(security);
     }
 
-    /// <summary>The tee file as rate-limits 0.8.0 writes it.</summary>
     internal static string Tee(string? email, long fiveHourResetsAt = 1788800400, long sevenDayResetsAt = 1789315200)
     {
         JsonObject tee = new()

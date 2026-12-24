@@ -12,11 +12,6 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// What the runner does when two calls arrive at once, and what it re-reads
-/// before it lets a child near a folder. The endpoint tests drive the happy
-/// path; these drive the races, so they hold the real runner directly.
-/// </summary>
 public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
 {
     private const string ParkedEmail = "parked@example.com";
@@ -68,10 +63,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
     private static Task FinishAsync(ClaudeCliLoginSessionRunner runner, LoginSessionId sessionId) =>
         runner.FinishedAsync(sessionId).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-    /// <summary>
-    /// Probes the gate without waiting: a zero timeout settles the acquire before
-    /// it returns, so the answer reflects the gate at the moment of the call.
-    /// </summary>
     private async Task<bool> GateIsFreeAsync()
     {
         try
@@ -141,12 +132,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         gateWasHeld.ShouldBeTrue();
     }
 
-    /// <summary>
-    /// A caller that sees a login's outcome switches next, and the app's switch
-    /// waits zero time for the gate, so the gate must already be free when the
-    /// outcome becomes visible. The logger runs on the pump right where the
-    /// outcome is published, so it can look at that moment without timing luck.
-    /// </summary>
     [Fact]
     public async Task TheMutationGateIsFreeByTheTimeAFinishedLoginShowsItsOutcome()
     {
@@ -363,11 +348,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         }
     }
 
-    /// <summary>
-    /// Prints the authorize URL, then throws <see cref="NotSupportedException"/> from
-    /// the next read and from Kill, which is neither cancellation nor a closed
-    /// pipe. A finish that ran only from a <c>finally</c> after Kill would be skipped.
-    /// </summary>
     private sealed class FaultingLoginChild : ILoginChild
     {
         public const string Sentinel = "pump-fault-sentinel";
@@ -412,7 +392,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
             OnLog?.Invoke();
     }
 
-    /// <summary>A read that neither cancellation nor Kill unblocks.</summary>
     private sealed class HungLoginChild : ILoginChild
     {
         private readonly TaskCompletionSource<string?> _hung = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -442,10 +421,6 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         }
     }
 
-    /// <summary>
-    /// Records timers instead of waiting on the wall clock. The lifetime source
-    /// and the eviction each create one; the test fires the one it cares about.
-    /// </summary>
     private sealed class CapturingClock(DateTimeOffset start) : TimeProvider
     {
         private DateTimeOffset _now = start;

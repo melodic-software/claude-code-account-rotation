@@ -737,7 +737,6 @@ public sealed partial class ApiKeyAutoRotationTests
         }
     }
 
-    /// <summary>One holder of the AUTOMATIONS key whose credit resets on the 8th, an optional spare, and the metered switch as a live store.</summary>
     private static async Task<(AppFactory Factory, ScriptedReader Reader, ScriptedSecretWriter SecretWriter, ScriptedVariableWriter VariableWriter, Dictionary<string, string> Switches, RecordingDesktopNotifier Notifier, TestClock Clock)> StartWithSwitchAsync(
         string metered,
         bool creditLeft,
@@ -788,7 +787,6 @@ public sealed partial class ApiKeyAutoRotationTests
             static roster => roster.With(roster.Find(Email("holder@example.com"))! with { ApiCreditExhaustedAt = new DateTimeOffset(2026, 12, 6, 14, 30, 0, TimeSpan.Zero) }),
             Token);
 
-    /// <summary>Fails one read of the metered switch in each pass while <paramref name="failingRead"/> gives its number; call the result before each pass.</summary>
     private static Action FailMeteredRead(ScriptedReader reader, Func<int?> failingRead, bool rateLimited = false)
     {
         Func<Result<JsonNode, GhApiFailure>> read = reader.OnGet[MeteredPath];
@@ -1368,7 +1366,6 @@ public sealed partial class ApiKeyAutoRotationTests
     {
         public Dictionary<string, Func<Result<JsonNode, GhApiFailure>>> OnGet { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Awaited handlers, consulted before <see cref="OnGet"/>.</summary>
         public Dictionary<string, Func<Task<Result<JsonNode, GhApiFailure>>>> OnGetAsync { get; } = new(StringComparer.Ordinal);
         public List<string> RequestedPaths { get; } = [];
 
@@ -1414,7 +1411,6 @@ public sealed partial class ApiKeyAutoRotationTests
 
         public Action<string, string, string, VariableVisibility>? OnSet { get; set; }
 
-        /// <summary>The awaited form of <see cref="OnSet"/>, run after it.</summary>
         public Func<string, string, string, VariableVisibility, Task>? OnSetAsync { get; set; }
 
         public Result<Unit, GhApiFailure>? NextResult { get; set; }

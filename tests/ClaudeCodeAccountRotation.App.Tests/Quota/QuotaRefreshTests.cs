@@ -9,13 +9,6 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
-/// <summary>
-/// The refresh pass over a real credential store on disk, with the two outbound
-/// ports scripted. The facts here are the security-sensitive ones: exactly one
-/// token POST per account per pass, the rotated pair written back or parked
-/// where it can be recovered, the live pair never refreshed, and no token in a
-/// log line or on a card.
-/// </summary>
 public sealed class QuotaRefreshTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -129,11 +122,6 @@ public sealed class QuotaRefreshTests
         harness.OutcomeFor("live@example.com")!.Kind.ShouldBe(RefreshOutcomeKind.SessionWillRefresh);
     }
 
-    /// <summary>
-    /// A CLI logout leaves a live file with no tokens. The pass used to throw
-    /// building its candidates and read nobody; the logged-out account now says
-    /// why it was not read and every parked account is read as usual.
-    /// </summary>
     [Fact]
     public async Task ALoggedOutLiveFileCostsOnlyTheLiveAccountItsTurn()
     {

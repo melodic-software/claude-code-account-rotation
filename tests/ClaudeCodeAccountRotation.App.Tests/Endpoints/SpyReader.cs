@@ -15,7 +15,7 @@ internal sealed class SpyReader : IGhApiReader
 
     public bool FallbackToNotFound { get; set; }
 
-    /// <summary>A page in the documented shape of "List organization secrets": https://docs.github.com/en/rest/actions/secrets#list-organization-secrets.</summary>
+    // Response body: https://docs.github.com/en/rest/actions/secrets#list-organization-secrets
     public static JsonObject SecretsPage(int total, params (string Name, string UpdatedAt)[] secrets) => new()
     {
         ["total_count"] = total,
@@ -28,7 +28,7 @@ internal sealed class SpyReader : IGhApiReader
         })]),
     };
 
-    /// <summary>A file as "Get repository content" answers: https://docs.github.com/en/rest/repos/contents#get-repository-content.</summary>
+    // Response body: https://docs.github.com/en/rest/repos/contents#get-repository-content
     public static Result<JsonNode, GhApiFailure> RepositoryFile(string text) => Result<JsonNode, GhApiFailure>.Success(new JsonObject
     {
         ["type"] = "file",

@@ -4,11 +4,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-/// <summary>
-/// The <c>gh secret set</c> adapter: the argument list it builds, and, against
-/// a stand-in <c>gh</c>, that the value travels on standard input and never on
-/// the command line.
-/// </summary>
 [Collection(StandInScripts.Name)]
 public sealed class GhSecretWriterTests : IDisposable
 {
@@ -92,12 +87,6 @@ public sealed class GhSecretWriterTests : IDisposable
         File.Exists(recorded + ".args").ShouldBeFalse();
     }
 
-    /// <summary>
-    /// The hunt for a way past the repository refusal: every writer in the app,
-    /// with every visibility and repository list it takes, refuses before
-    /// anything runs, and setting a secret is the only thing a writer does with
-    /// one. A new writer fails here until it is added.
-    /// </summary>
     [Fact]
     public async Task NoWriterAndNoArgumentGetsARepositoryRoleSecretWritten()
     {
@@ -194,7 +183,6 @@ public sealed class GhSecretWriterTests : IDisposable
 
     private GhSecretWriter Writer(string gh) => new(gh, TimeSpan.FromSeconds(30), _gate);
 
-    /// <summary>A gh that runs <paramref name="body"/>.</summary>
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     private string Script(string body)
     {
@@ -204,7 +192,6 @@ public sealed class GhSecretWriterTests : IDisposable
         return path;
     }
 
-    /// <summary>A gh that records its arguments and standard input, prints something, and exits as told.</summary>
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     private string StandIn(string recorded, int exitCode) =>
         Script(

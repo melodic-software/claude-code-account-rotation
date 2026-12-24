@@ -3,7 +3,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Tests;
 
-/// <summary>Builds credential files in the CLI's shape for adapter tests.</summary>
 internal static class CredentialFiles
 {
     public const string FileName = ".credentials.json";
@@ -33,7 +32,6 @@ internal static class CredentialFiles
     public static Task<RefreshTokenFingerprint?> FingerprintAsync(string directory, CancellationToken cancellationToken) =>
         ReadFingerprintAsync(Path.Combine(directory, FileName), cancellationToken);
 
-    /// <summary>The fingerprint of a pair at an exact path, for the files the mailbox holds under names of its own.</summary>
     public static async Task<RefreshTokenFingerprint?> ReadFingerprintAsync(string path, CancellationToken cancellationToken)
     {
         if (!File.Exists(path))

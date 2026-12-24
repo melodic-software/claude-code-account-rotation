@@ -16,12 +16,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// A real hand-off between two hosted processes: the Windows leader and the
-/// WSL follower, both in this test host, over one store on one temp volume.
-/// Nothing here scripts an answer — the coordinator talks to the follower's own
-/// routes through the adapter the operator's build uses.
-/// </summary>
 public sealed class SideEndpointTests
 {
     private const string Incoming = "b@example.com";
@@ -38,16 +32,10 @@ public sealed class SideEndpointTests
 
     private static readonly Uri _release = new("/api/sides/wsl/release", UriKind.Relative);
 
-    /// <summary>
-    /// The link between the two hosts, standing in for the loopback socket: it
-    /// records what crossed it, and can refuse to carry anything, which is what
-    /// a stopped distribution looks like from the leader's side.
-    /// </summary>
     internal sealed class PeerLink : DelegatingHandler
     {
         public bool Offline { get; set; }
 
-        /// <summary>The route whose request, and every one after it, the link refuses to carry.</summary>
         public string? OfflineFrom { get; set; }
 
         public List<(string Route, HttpStatusCode Status, bool SentOrigin, bool SentHeader)> Sent { get; } = [];
@@ -75,11 +63,6 @@ public sealed class SideEndpointTests
         }
     }
 
-    /// <summary>
-    /// The leader over the follower's own store, with its peer registry built
-    /// over the follower's client. Both sides are the same assembly, so the
-    /// version check the coordinator runs before anything moves passes.
-    /// </summary>
     internal static AppFactory LeaderOver(FollowerAppFactory follower, PeerLink link)
     {
         AppFactory leader = new(sharedStore: true, profilesRoot: follower.Roots.Store, peerStorePath: follower.Roots.Store);
@@ -159,11 +142,6 @@ public sealed class SideEndpointTests
         (await CredentialFiles.FingerprintAsync(leader.LiveDirectory, Token)).ShouldBe(CredentialFiles.Pair("refresh-w").Fingerprint);
     }
 
-    /// <summary>
-    /// The park-back over the real wire, and the state the whole route exists
-    /// for: WSL holds exactly one account, and the operator wants it back
-    /// without shuffling that side onto another one.
-    /// </summary>
     [Fact]
     public async Task AReleaseOfTheWslSideThroughTheRouteMovesOnePairBackAndLeavesThatSideEmpty()
     {
@@ -236,12 +214,6 @@ public sealed class SideEndpointTests
         dashboard.ToJsonString().ShouldNotContain("refresh-");
     }
 
-    /// <summary>
-    /// Design 12 across the real wire: the leader reads no usage for a pair the
-    /// other side holds, so that card's figures are the follower's own
-    /// rate-limits tee, carried on the follower's dashboard and merged
-    /// here with the age it was taken at.
-    /// </summary>
     [Fact]
     public async Task AHeldAccountsFiguresOnThePageComeFromTheFollowersOwnTee()
     {
@@ -265,12 +237,6 @@ public sealed class SideEndpointTests
             .ShouldBe((await FollowerRoots.LoginExpiryOfAsync(follower.Roots.LivePath, Token))!.Value);
     }
 
-    /// <summary>
-    /// A card's Refresh for the account the distribution holds reads it there,
-    /// across the real wire, with that side's live access token (#185). The
-    /// leader's own usage client and token client are never called, and the
-    /// card then shows a fresh read rather than "unknown".
-    /// </summary>
     [Fact]
     public async Task RefreshingAHeldAccountReadsItThroughTheSideThatHoldsIt()
     {
@@ -294,12 +260,6 @@ public sealed class SideEndpointTests
         card["refresh"]!["state"]!.GetValue<string>().ShouldBe("read");
     }
 
-    /// <summary>
-    /// A session in the distribution that was mid-turn at the switch writes the
-    /// outgoing account's windows under the incoming account's name. The switch
-    /// route remembers that side's windows from before the swap, so the
-    /// incoming card does not show them.
-    /// </summary>
     [Fact]
     public async Task TheOutgoingWindowsWrittenUnderTheIncomingNameAfterAWslSwitchAreNotShown()
     {
@@ -317,11 +277,6 @@ public sealed class SideEndpointTests
         card["usage"]!["source"].ShouldBeNull();
     }
 
-    /// <summary>
-    /// A hand-off whose commit answer was lost stays journaled and is finished
-    /// by a later poll, after the swap already ran over there. The guard has to
-    /// be standing then too, or the outgoing windows land on the incoming card.
-    /// </summary>
     [Fact]
     public async Task TheGuardStandsForAHandOffAPollFinishesAfterTheSwitchRequestFailed()
     {

@@ -13,11 +13,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// The kill switches: read on the Check roles click, organization
-/// switches the page may flip and repository switches it only shows, and a
-/// toggle that sends only the value of an organization variable that exists.
-/// </summary>
 public sealed class KillSwitchEndpointTests
 {
     private const string HolderEmail = "holder@example.com";
@@ -48,7 +43,7 @@ public sealed class KillSwitchEndpointTests
         return (factory, reader, writer);
     }
 
-    /// <summary>"Get an organization variable", documented shape: https://docs.github.com/en/rest/actions/variables#get-an-organization-variable.</summary>
+    // Response body: https://docs.github.com/en/rest/actions/variables#get-an-organization-variable
     private static Result<JsonNode, GhApiFailure> Variable(string name, string value, string visibility = "all") => Result<JsonNode, GhApiFailure>.Success(new JsonObject
     {
         ["name"] = name,
@@ -516,12 +511,10 @@ public sealed class KillSwitchEndpointTests
         autoState.Snapshot.IsAutoDisabled("octo").ShouldBeFalse();
     }
 
-    /// <summary>Records every write it is handed, the visibility as its kind and joined ids, and gives the one scripted answer.</summary>
     private sealed class SpyWriter : IGhVariableWriter
     {
         public List<(string Organization, string Name, string Value, string Visibility, string Ids)> Calls { get; } = [];
 
-        /// <summary>Whether each write's token could have been cancelled.</summary>
         public List<bool> Cancellable { get; } = [];
 
         public Result<Unit, GhApiFailure> Answer { get; set; } = Result<Unit, GhApiFailure>.Success(Unit.Value);

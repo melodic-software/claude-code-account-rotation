@@ -12,11 +12,6 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
-/// <summary>
-/// The shared store through the hosted app over temp roots: the refusal the
-/// page gets when the other side holds an account, the plain word every card
-/// carries, and the fact that with <c>store.shared</c> off none of it happens.
-/// </summary>
 public sealed class SharedStoreEndpointTests
 {
     private static Uri SwitchUri(string email) => new("/api/accounts/" + Uri.EscapeDataString(email) + "/switch", UriKind.Relative);
@@ -26,7 +21,6 @@ public sealed class SharedStoreEndpointTests
 
     private static readonly Uri _dashboard = new("/api/dashboard", UriKind.Relative);
 
-    /// <summary>A slot as a held one really looks: an identity, no pair, and a record naming the other side.</summary>
     private static async Task HeldByWslAsync(AppFactory factory, string email, string refreshToken, CancellationToken cancellationToken)
     {
         string folder = Path.Combine(factory.ProfilesRoot, email);
@@ -88,7 +82,6 @@ public sealed class SharedStoreEndpointTests
         body["refusal"]!.GetValue<string>().ShouldBe(nameof(SwitchRefusal.TargetHasNoCredentials));
     }
 
-    /// <summary>Live on a@example.com, with a b@example.com slot the other side holds and a roster entry for it.</summary>
     private static async Task<AppFactory> LiveOnAWithBHeldByWslAsync(
         bool sharedStore,
         CancellationToken cancellationToken,
@@ -252,7 +245,6 @@ public sealed class SharedStoreEndpointTests
         Card(dashboard, "a@example.com")["cliLoggedOut"].ShouldBeNull();
     }
 
-    /// <summary>A side that answers its dashboard, which is all the escape hatch's own guard asks it.</summary>
     private sealed class AnsweringSide(bool liveLoginDead = false) : IPeerRotationInstance
     {
         public SideName Side => SideName.Wsl;
@@ -354,12 +346,6 @@ public sealed class SharedStoreEndpointTests
         dashboard.ToJsonString().ShouldNotContain("refresh-");
     }
 
-    /// <summary>
-    /// The page reads the chip the server sends and the two switch verdicts
-    /// beside it, so the slot's plain wire word is not a thing it renders or
-    /// branches on. Asserted against the served script because that, not the
-    /// file in the tree, is what an operator's browser runs.
-    /// </summary>
     [Fact]
     public async Task ThePageRendersNoneOfTheSlotsPlainWords()
     {

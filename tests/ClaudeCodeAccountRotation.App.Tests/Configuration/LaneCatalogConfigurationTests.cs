@@ -4,13 +4,8 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Configuration;
 
-/// <summary>
-/// <c>laneCatalog</c>: optional, absent in every file an earlier release wrote,
-/// and each part held to GitHub's rules before it can reach an API path.
-/// </summary>
 public sealed class LaneCatalogConfigurationTests : IDisposable
 {
-    /// <summary>The 2.5.0 template, as <c>git show v2.5.0:src/ClaudeCodeAccountRotation.App/config.template.json</c> prints it.</summary>
     private const string Release250Template = """
         {
           "liveConfigDirectory": null,
