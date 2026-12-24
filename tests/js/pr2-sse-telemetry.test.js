@@ -3,7 +3,6 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const { pathToFileURL } = require("node:url");
 const {
   WWWROOT,
   makeAccount,
@@ -11,9 +10,10 @@ const {
   makeStubApi,
   mountShellDom,
   makeSampleDashboard,
+  loadMod,
+  withFakeDom,
+  mountInstanceToken,
 } = require("./wave4-test-harness.js");
-
-const loadMod = (rel) => import(pathToFileURL(path.join(WWWROOT, "modules", rel)).href);
 
 const TRACEPARENT_PATTERN = /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/;
 const HTTP_OK = 200;
@@ -97,11 +97,17 @@ function matchSingleSelector(node, selector) {
   return Boolean(metaMatch && node.tagName === "META" && node.attributes?.name === metaMatch[1]);
 }
 
-const createSelectorMatcher = () => (node, selector) =>
+const matchSelector = (node, selector) =>
   selector
     .split(",")
     .map((s) => s.trim())
     .some((part) => matchSingleSelector(node, part));
+
+const jsonRes = (body, status = HTTP_OK) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  text: async () => JSON.stringify(body),
+});
 
 function createFakeEventSourceClass() {
   const instances = [];
@@ -144,17 +150,12 @@ function createFakeEventSourceClass() {
 }
 
 function bootAppInSandbox(fetchHandler) {
-  const { fakeDocument } = createFakeDom({ matches: createSelectorMatcher() });
+  const { fakeDocument } = createFakeDom({ matches: matchSelector });
   mountShellDom(fakeDocument);
-  const meta = fakeDocument.createElement("meta");
-  meta.setAttribute("name", "ccar-instance-token");
-  meta.setAttribute("content", "tok-pr2-test");
-  fakeDocument.head.appendChild(meta);
+  mountInstanceToken(fakeDocument, "tok-pr2-test");
 
   const intervals = [];
-  const clearedIntervals = [];
   const fetchCalls = [];
-  let capturedRuntime = null;
   let readyResolve;
   const readyPromise = new Promise((resolve) => {
     readyResolve = resolve;
@@ -183,23 +184,18 @@ function bootAppInSandbox(fetchHandler) {
       intervals.push({ id, fn, ms });
       return id;
     },
-    clearInterval: (id) => clearedIntervals.push(id),
+    clearInterval: () => {},
     setTimeout,
     clearTimeout,
     URLSearchParams,
     Uint8Array,
     crypto: globalThis.crypto,
-    __capture: (rt) => {
-      capturedRuntime = rt;
-      readyResolve(rt);
-    },
+    __capture: readyResolve,
   };
   vm.runInNewContext(code, context);
   return {
     ready: () => readyPromise,
-    getRuntime: () => capturedRuntime,
     intervals,
-    clearedIntervals,
     fetchCalls,
   };
 }
@@ -326,12 +322,6 @@ test("app.js skips /api/sides when embedded, sanitizes X-CCAR-Action without lea
   const toasts = [];
   const embeddedSides = [{ side: "wsl", online: true, liveAccount: "alpha@example.com" }];
 
-  const jsonRes = (body, status = HTTP_OK) => ({
-    ok: status >= 200 && status < 300,
-    status,
-    text: async () => JSON.stringify(body),
-  });
-
   const sandbox = bootAppInSandbox(async (url) => {
     if (url === "/api/dashboard") {
       dashboardCalls += 1;
@@ -448,25 +438,16 @@ test("app.js queues trailing unforced refresh for SSE invalidation during refres
           releaseDashboard = resolve;
         });
       }
-      return {
-        ok: true,
-        status: HTTP_OK,
-        text: async () =>
-          JSON.stringify({
-            ...makeSampleDashboard([makeAccount("alpha@example.com")]),
-            refresh: { inProgress: false },
-            sides: [],
-          }),
-      };
+      return jsonRes({
+        ...makeSampleDashboard([makeAccount("alpha@example.com")]),
+        refresh: { inProgress: false },
+        sides: [],
+      });
     }
     if (url.endsWith("/switch")) {
-      return {
-        ok: false,
-        status: HTTP_CONFLICT,
-        text: async () => JSON.stringify({ refusal: "Busy", message: "Switch already running" }),
-      };
+      return jsonRes({ refusal: "Busy", message: "Switch already running" }, HTTP_CONFLICT);
     }
-    return { ok: true, status: HTTP_OK, text: async () => "[]" };
+    return jsonRes([]);
   });
 
   const rt = await sandbox.ready();
@@ -600,10 +581,7 @@ test("client-telemetry mints W3C traceparent, splits batches across 16KB cap, fl
 });
 
 test("refreshLiveAgoNodes updates elapsed text while preserving prefix and suffix across views", async () => {
-  const { fakeDocument } = createFakeDom({ matches: createSelectorMatcher() });
-  const prevDoc = globalThis.document;
-  globalThis.document = fakeDocument;
-  try {
+  await withFakeDom({ matches: matchSelector }, async (fakeDocument) => {
     const { refreshLiveAgoNodes } = await loadMod("dom.js");
     const { renderBurnView } = await loadMod("views/burn-view.js");
     const { createInspectorDrawer } = await loadMod("inspector-drawer.js");
@@ -681,13 +659,11 @@ test("refreshLiveAgoNodes updates elapsed text while preserving prefix and suffi
 
     const usageReadDd = host.findAll((n) => Boolean(n.dataset?.liveAgo))[0];
     assert.match(usageReadDd.textContent, /^As of .+, 15\u00a0min ago via refresh$/);
-  } finally {
-    globalThis.document = prevDoc;
-  }
+  });
 });
 
 test("boot.js exposes frozen secret-free __CCAR_INSPECT__, preserves open drawer disclosures across re-render, and wires real SSE events", async () => {
-  const { fakeDocument } = createFakeDom({ matches: createSelectorMatcher() });
+  const { fakeDocument } = createFakeDom({ matches: matchSelector });
   const prevDoc = globalThis.document;
   const prevWin = globalThis.window;
   const prevES = globalThis.EventSource;

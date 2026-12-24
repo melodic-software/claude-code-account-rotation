@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WWWROOT = path.resolve(HERE, "../../src/ClaudeCodeAccountRotation.App/wwwroot");
+import { loadMod, WWWROOT } from "./fleet-test-harness.js";
+
 const NOW = Date.parse("2026-12-23T12:00:00Z");
-
-const loadMod = (rel) => import(pathToFileURL(path.join(WWWROOT, "modules", rel)).href);
 
 class FakeNode {
   constructor(tag, text = "") {
@@ -412,8 +410,6 @@ test("studio drawer patches range inputs in place, guards server hydration, and 
 });
 
 test("notices show index of total, burn alerts scope Smart rotate CI per account, and toast CSS clears studio drawer", async () => {
-  const fs = await import("node:fs");
-  const path = await import("node:path");
   const { renderActionableNotices } = await loadMod("notices.js");
   const { renderBurnView } = await loadMod("views/burn-view.js");
   const { DEFAULT_VIEW_V2 } = await loadMod("store.js");
@@ -496,13 +492,7 @@ test("notices show index of total, burn alerts scope Smart rotate CI per account
     ]);
   });
 
-  const overlaysCss = fs.readFileSync(
-    path.join(
-      path.dirname(new URL(import.meta.url).pathname),
-      "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/overlays.css",
-    ),
-    "utf8",
-  );
+  const overlaysCss = fs.readFileSync(path.join(WWWROOT, "modules/overlays.css"), "utf8");
   assert.match(overlaysCss, /body:has\([^)]*\.studio-drawer\.open\)\s+\.toast-stack/);
   assert.match(overlaysCss, /body:has\(#inspector-host:not\(\[hidden\]\)\)\s+\.toast-stack/);
 });

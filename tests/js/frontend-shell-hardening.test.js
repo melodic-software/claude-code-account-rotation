@@ -13,6 +13,7 @@ const {
   runAppSource,
   loadMod,
   makeSampleDashboard,
+  withFakeDom: harnessWithFakeDom,
 } = require("./wave4-test-harness.js");
 
 const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
@@ -50,20 +51,11 @@ function matchFocusable(node, selector) {
   );
 }
 
-async function withFakeDom(run) {
-  const { fakeDocument } = createFakeDom({ matches: matchFocusable });
-  const fakeWindow = makeWindow();
-  const prevDoc = globalThis.document;
-  const prevWin = globalThis.window;
-  globalThis.document = fakeDocument;
-  globalThis.window = fakeWindow;
-  try {
-    return await run(fakeDocument, fakeWindow);
-  } finally {
-    globalThis.document = prevDoc;
-    globalThis.window = prevWin;
-  }
-}
+const withFakeDom = (run) =>
+  harnessWithFakeDom({ matches: matchFocusable, window: makeWindow() }, run);
+
+const findButton = (root, text) =>
+  root.findAll((n) => n.tagName === "BUTTON" && n.textContent === text)[0];
 
 test("format.js fixes joinNames(1), backs pluralize with Intl.PluralRules, and formats local time", async () => {
   const { joinNames, pluralize, formatLocalTime } = await loadMod("format.js");
@@ -465,7 +457,7 @@ test("inspector-drawer & drawer-forms fix Browser profile label, mount shared ex
     assert.equal(mutations.length, 0, "blur must not fire PATCH mutation during inline rename");
 
     const notesArea = host.findAll((n) => n.tagName === "TEXTAREA")[0];
-    const resetBtn = host.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Reset")[0];
+    const resetBtn = findButton(host, "Reset");
     assert.equal(resetBtn.disabled, true);
     notesArea.value = "draft note";
     notesArea.parentNode.parentNode.dispatch("input");
@@ -474,9 +466,7 @@ test("inspector-drawer & drawer-forms fix Browser profile label, mount shared ex
     assert.equal(notesArea.value, "");
     assert.equal(resetBtn.disabled, true);
 
-    const storeBtn = host.findAll(
-      (n) => n.tagName === "BUTTON" && n.textContent === "Store CI token",
-    )[0];
+    const storeBtn = findButton(host, "Store CI token");
     storeBtn.dispatch("click");
     assert.equal(drawer.hasUnsavedState(), true);
 
@@ -526,10 +516,9 @@ test("drawer-secrets preserves input on validation/server error and aborts settl
     const ac = new AbortController();
     const genApi = makeStubApi({
       send: async (url) => {
-        if (url.endsWith("/code")) {
-          return { ok: true, body: { state: "Pending" } };
+        if (!url.endsWith("/code")) {
+          pollCalls += 1;
         }
-        pollCalls += 1;
         return { ok: true, body: { state: "Pending" } };
       },
     });
@@ -711,9 +700,7 @@ test("boot.js scopes Fleet badge to fleet issues, honors keyboardShortcuts=false
 
     hooks.onConnectionState(false, "HTTP 503");
     assert.equal(banner.getAttribute("role"), "alert");
-    const retryBtn = banner.findAll(
-      (n) => n.tagName === "BUTTON" && n.textContent === "Retry now",
-    )[0];
+    const retryBtn = findButton(banner, "Retry now");
     assert.ok(retryBtn);
     retryBtn.dispatch("click");
     assert.equal(refreshCalls, 1);
@@ -844,8 +831,8 @@ test("inspector-drawer tracks inline rename unsaved state and recovers when muta
         .dispatch("click");
     const renameControls = () => ({
       input: host.findAll((n) => n.className === "rename-input")[0],
-      saveBtn: host.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Save")[0],
-      cancelBtn: host.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Cancel")[0],
+      saveBtn: findButton(host, "Save"),
+      cancelBtn: findButton(host, "Cancel"),
     });
 
     assert.equal(drawer.hasUnsavedState(), false);
