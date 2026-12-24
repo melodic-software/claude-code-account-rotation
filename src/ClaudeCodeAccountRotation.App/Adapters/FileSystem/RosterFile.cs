@@ -324,48 +324,55 @@ internal sealed partial class RosterFile : IDisposable
             return RosterSyncMetadata.Empty;
         }
 
+        return new RosterSyncMetadata(EntriesFromJson(syncObj["entries"]), TombstonesFromJson(syncObj["tombstones"]));
+    }
+
+    private static ImmutableDictionary<AccountEmail, RosterEntrySyncMetadata> EntriesFromJson(JsonNode? node)
+    {
         ImmutableDictionary<AccountEmail, RosterEntrySyncMetadata>.Builder entries =
             ImmutableDictionary.CreateBuilder<AccountEmail, RosterEntrySyncMetadata>();
-        if (syncObj["entries"] is JsonObject entriesObj)
+        foreach ((string emailText, JsonNode? value) in node as JsonObject ?? [])
         {
-            foreach ((string emailText, JsonNode? value) in entriesObj)
+            if (AccountEmail.Parse(emailText) is { IsSuccess: true } email && value is JsonObject entryObj)
             {
-                if (AccountEmail.Parse(emailText) is { IsSuccess: true } email && value is JsonObject entryObj)
-                {
-                    entries[email.Value] = EntryMetadataFromJson(entryObj);
-                }
+                entries[email.Value] = EntryMetadataFromJson(entryObj);
             }
         }
 
+        return entries.ToImmutable();
+    }
+
+    private static ImmutableDictionary<AccountEmail, AccountTombstone> TombstonesFromJson(JsonNode? node)
+    {
         ImmutableDictionary<AccountEmail, AccountTombstone>.Builder tombstones =
             ImmutableDictionary.CreateBuilder<AccountEmail, AccountTombstone>();
-        if (syncObj["tombstones"] is JsonObject tombstonesObj)
+        foreach ((string emailText, JsonNode? value) in node as JsonObject ?? [])
         {
-            foreach ((string emailText, JsonNode? value) in tombstonesObj)
+            if (AccountEmail.Parse(emailText) is { IsSuccess: true } email
+                && StampFromJson(value) is FieldStamp deleted
+                && !deleted.IsZero)
             {
-                if (AccountEmail.Parse(emailText) is { IsSuccess: true } email
-                    && StampFromJson(value) is FieldStamp deleted
-                    && !deleted.IsZero)
-                {
-                    ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Builder deletedHalves =
-                        ImmutableDictionary.CreateBuilder<CiRoleHalfKey, FieldStamp>();
-                    if (value is JsonObject tombstoneObj && tombstoneObj["deletedCiRoleHalves"] is JsonArray deletedHalvesArray)
-                    {
-                        foreach (JsonNode? item in deletedHalvesArray)
-                        {
-                            if (TryParseRoleHalfStamp(item, out CiRoleHalfKey? key, out FieldStamp halfStamp))
-                            {
-                                deletedHalves[key!] = halfStamp;
-                            }
-                        }
-                    }
-
-                    tombstones[email.Value] = new AccountTombstone(email.Value, deleted, deletedHalves.ToImmutable());
-                }
+                JsonNode? deletedHalves = (value as JsonObject)?["deletedCiRoleHalves"];
+                tombstones[email.Value] = new AccountTombstone(email.Value, deleted, DeletedHalvesFromJson(deletedHalves));
             }
         }
 
-        return new RosterSyncMetadata(entries.ToImmutable(), tombstones.ToImmutable());
+        return tombstones.ToImmutable();
+    }
+
+    private static ImmutableDictionary<CiRoleHalfKey, FieldStamp> DeletedHalvesFromJson(JsonNode? node)
+    {
+        ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Builder deletedHalves =
+            ImmutableDictionary.CreateBuilder<CiRoleHalfKey, FieldStamp>();
+        foreach (JsonNode? item in node as JsonArray ?? [])
+        {
+            if (TryParseRoleHalfStamp(item, out CiRoleHalfKey? key, out FieldStamp halfStamp))
+            {
+                deletedHalves[key!] = halfStamp;
+            }
+        }
+
+        return deletedHalves.ToImmutable();
     }
 
     private static RosterEntrySyncMetadata EntryMetadataFromJson(JsonObject obj)

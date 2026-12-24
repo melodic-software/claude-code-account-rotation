@@ -95,23 +95,7 @@ internal static class ImportEndpoints
                 ErrorConflict);
         });
 
-        mutations.MapPost("/usage/read", static async (
-            UsageReadBody body,
-            FollowerImport import,
-            IUsageEndpointClient usage,
-            ILiveUsageReader cli,
-            CancellationToken cancellationToken) =>
-        {
-            Result<AccountEmail, string> email = AccountEmail.Parse(body?.Email ?? string.Empty);
-            if (email.IsFailure)
-            {
-                return Results.BadRequest(new { error = email.Error });
-            }
-
-            RefreshTokenFingerprint? expected = string.IsNullOrWhiteSpace(body!.Fingerprint) ? null : new RefreshTokenFingerprint(body.Fingerprint);
-            PeerUsageRead read = await import.ReadUsageAsync(email.Value, expected, usage, cli, cancellationToken);
-            return Results.Ok(new UsageReadView(read.Outcome.ToString(), read.Body, read.RetryAfter?.TotalSeconds, read.Detail, read.CapturedAt));
-        });
+        mutations.MapPost("/usage/read", ReadUsageAsync);
 
         routes.MapGet("/api/import-status", static async (string? email, FollowerImport import, CancellationToken cancellationToken) =>
         {
@@ -152,6 +136,24 @@ internal static class ImportEndpoints
                 status.LiveLoginDead,
                 ProtocolVersion.Current.Value));
         });
+    }
+
+    private static async Task<IResult> ReadUsageAsync(
+        UsageReadBody body,
+        FollowerImport import,
+        IUsageEndpointClient usage,
+        ILiveUsageReader cli,
+        CancellationToken cancellationToken)
+    {
+        Result<AccountEmail, string> email = AccountEmail.Parse(body?.Email ?? string.Empty);
+        if (email.IsFailure)
+        {
+            return Results.BadRequest(new { error = email.Error });
+        }
+
+        RefreshTokenFingerprint? expected = string.IsNullOrWhiteSpace(body!.Fingerprint) ? null : new RefreshTokenFingerprint(body.Fingerprint);
+        PeerUsageRead read = await import.ReadUsageAsync(email.Value, expected, usage, cli, cancellationToken);
+        return Results.Ok(new UsageReadView(read.Outcome.ToString(), read.Body, read.RetryAfter?.TotalSeconds, read.Detail, read.CapturedAt));
     }
 
     private static ImportResultView? View(ImportResult? result) => result is null

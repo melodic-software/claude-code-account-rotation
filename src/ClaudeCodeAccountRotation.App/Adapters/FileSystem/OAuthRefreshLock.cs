@@ -7,7 +7,7 @@ namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 internal sealed partial class OAuthRefreshLock
 {
     public const string DirectoryName = ".oauth_refresh.lock";
-    // Claude Code passes proper-lockfile stale 60 s and update 5 s; different values on one lock can let two holders in:
+    // proper-lockfile can let two holders in when they use different stale or update values on one lock:
     // https://github.com/moxystudio/node-proper-lockfile#readme
     public static readonly TimeSpan StaleAfter = TimeSpan.FromSeconds(60);
 

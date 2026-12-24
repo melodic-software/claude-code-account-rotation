@@ -63,57 +63,22 @@ internal sealed class SessionFamilyAssembler(
         }
 
         SessionFamilySlotDetail primary = details[0];
-        if (await slots.ReadSupersededAsync(email, accountFolder, primary.HasCredentials, hold, cancellationToken) is SupersededFamily superseded)
+        SupersededFamily? superseded = await slots.ReadSupersededAsync(email, accountFolder, primary.HasCredentials, hold, cancellationToken);
+        if (superseded is { Stale: true })
         {
-            if (superseded.Stale)
-            {
-                await slots.DropStaleSupersededAsync(email, accountFolder, superseded, hold, cancellationToken);
-            }
-            else
-            {
-                warnings.Add(email.Value + " has a second token family on the " + superseded.Record.Side.Value
-                    + " side, superseded here on " + superseded.Record.Since.ToString("u", CultureInfo.InvariantCulture)
-                    + ". Switching that side away from the account quarantines that family; nothing else touches it.");
-            }
+            await slots.DropStaleSupersededAsync(email, accountFolder, superseded, hold, cancellationToken);
+        }
+        else if (superseded is not null)
+        {
+            warnings.Add(email.Value + " has a second token family on the " + superseded.Record.Side.Value
+                + " side, superseded here on " + superseded.Record.Since.ToString("u", CultureInfo.InvariantCulture)
+                + ". Switching that side away from the account quarantines that family; nothing else touches it.");
         }
 
-        CredentialPair? usableParkedPair = null;
-        foreach (SessionFamilySlotDetail detail in details)
-        {
-            if (detail.EffectiveState != SlotState.Parked || !detail.HasCredentials)
-            {
-                continue;
-            }
-
-            if (await ReadUsableParkedSlotAsync(email, detail.SlotPath, rosterEntry, capturedAt, cancellationToken) is CredentialPair usable)
-            {
-                usableParkedPair = usable;
-                break;
-            }
-        }
+        CredentialPair? usableParkedPair = await FirstUsableParkedPairAsync(email, details, rosterEntry, capturedAt, cancellationToken);
 
         SessionFamilySummary summary = MultiSessionPolicy.Summarize([.. details.Select(static detail => detail.ToCoreSlot())]);
-        List<string> activeHolderLabels = [];
-        void AddActiveHolder(string? label)
-        {
-            if (label is not null && !activeHolderLabels.Contains(label, StringComparer.OrdinalIgnoreCase))
-            {
-                activeHolderLabels.Add(label);
-            }
-        }
-
-        foreach (SessionFamilySlotDetail detail in details.Where(static detail => detail.EffectiveState != SlotState.InTransit))
-        {
-            AddActiveHolder(HolderLabel(detail.ToCoreSlot(), detail, formatHolder));
-        }
-
-        foreach (WslSideState side in sides)
-        {
-            if (side.Online && side.LiveAccount == email && !side.LiveLoginDead)
-            {
-                AddActiveHolder(SessionFamilyStore.HolderDisplayLabel(side.Side));
-            }
-        }
+        List<string> activeHolderLabels = ActiveHolderLabels(email, details, sides, formatHolder);
 
         var detailById = details.ToDictionary(static detail => detail.Id);
         IReadOnlyList<SessionFamilyView> views = [.. summary.Families.Select(slot => ToView(slot, detailById.GetValueOrDefault(slot.Id), formatHolder))];
@@ -130,6 +95,40 @@ internal sealed class SessionFamilyAssembler(
             anyHeldElsewhere,
             usableParkedPair,
             heldElsewhereRecord);
+    }
+
+    private async Task<CredentialPair?> FirstUsableParkedPairAsync(
+        AccountEmail email,
+        IReadOnlyList<SessionFamilySlotDetail> details,
+        RosterEntry? rosterEntry,
+        DateTimeOffset capturedAt,
+        CancellationToken cancellationToken)
+    {
+        foreach (SessionFamilySlotDetail detail in details.Where(static detail => detail.EffectiveState == SlotState.Parked && detail.HasCredentials))
+        {
+            if (await ReadUsableParkedSlotAsync(email, detail.SlotPath, rosterEntry, capturedAt, cancellationToken) is CredentialPair usable)
+            {
+                return usable;
+            }
+        }
+
+        return null;
+    }
+
+    private static List<string> ActiveHolderLabels(
+        AccountEmail email,
+        IReadOnlyList<SessionFamilySlotDetail> details,
+        IReadOnlyList<WslSideState> sides,
+        Func<HolderRecord, string>? formatHolder)
+    {
+        IEnumerable<string> slotHolders = details
+            .Where(static detail => detail.EffectiveState != SlotState.InTransit)
+            .Select(detail => HolderLabel(detail.ToCoreSlot(), detail, formatHolder))
+            .OfType<string>();
+        IEnumerable<string> liveSides = sides
+            .Where(side => side.Online && side.LiveAccount == email && !side.LiveLoginDead)
+            .Select(static side => SessionFamilyStore.HolderDisplayLabel(side.Side));
+        return [.. slotHolders.Concat(liveSides).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
     private async Task<CredentialPair?> ReadUsableParkedSlotAsync(

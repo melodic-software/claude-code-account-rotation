@@ -83,44 +83,14 @@ public static partial class RosterCrDT
         (DateTimeOffset? exhaustedAt, FieldStamp exhaustedStamp) =
             Screen(remoteEntry.ApiCreditExhaustedAt, remoteMeta.ApiCreditExhaustedAt, RejectedRemoteFields.ApiCreditExhaustedAt, maxAllowed, ref rejected);
 
-        HashSet<CiRoleHalfKey>? rejectedHalves = null;
-        ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp>.Builder retainedHalfStamps =
-            ImmutableDictionary.CreateBuilder<CiRoleHalfKey, CiRoleHalfStamp>();
-        foreach ((CiRoleHalfKey key, CiRoleHalfStamp halfStamp) in remoteMeta.CiRoleHalves)
-        {
-            if (IsFutureStamp(halfStamp.Stamp, maxAllowed))
-            {
-                rejectedHalves ??= [];
-                rejectedHalves.Add(key);
-            }
-            else
-            {
-                retainedHalfStamps[key] = halfStamp;
-            }
-        }
-
+        (ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp> retainedHalfStamps, HashSet<CiRoleHalfKey> rejectedHalves) =
+            ScreenHalfStamps(remoteMeta.CiRoleHalves, maxAllowed);
         ImmutableArray<CiRoleAssignment> sanitizedRoles = remoteEntry.CiRoles;
-        if (rejectedHalves is not null)
+        if (rejectedHalves.Count > 0)
         {
-            bool strippedTokenHalf = false;
-            List<CiRoleAssignment> keptRoles = [];
-            foreach (CiRoleAssignment assignment in remoteEntry.CiRoles)
-            {
-                bool dropToken = rejectedHalves.Contains(new CiRoleHalfKey(assignment.Role, CiRoleHalf.Token));
-                bool dropKey = rejectedHalves.Contains(new CiRoleHalfKey(assignment.Role, CiRoleHalf.Key));
-                if (dropToken && assignment.HasToken)
-                {
-                    strippedTokenHalf = true;
-                }
-
-                if (assignment.WithoutHalves(dropToken, dropKey) is CiRoleAssignment kept)
-                {
-                    keptRoles.Add(kept);
-                }
-            }
-
-            sanitizedRoles = [.. keptRoles];
-            if (strippedTokenHalf && !sanitizedRoles.Any(static r => r.HasToken) && ciTokenStamp.IsZero)
+            sanitizedRoles = WithoutHalves(remoteEntry.CiRoles, rejectedHalves);
+            bool lostEveryTokenHalf = remoteEntry.HasTokenHalf && !sanitizedRoles.Any(static role => role.HasToken);
+            if (lostEveryTokenHalf && ciTokenStamp.IsZero)
             {
                 ciTokenGeneratedOn = null;
             }
@@ -147,13 +117,44 @@ public static partial class RosterCrDT
             CostSettingsConfirmedOn: costStamp,
             ApiCreditResetDay: resetDayStamp,
             ApiCreditExhaustedAt: exhaustedStamp,
-            CiRoleHalves: retainedHalfStamps.ToImmutable())
+            CiRoleHalves: retainedHalfStamps)
         {
             DeletedBefore = deletedBefore,
         };
 
         return (sanitizedEntry, sanitizedMeta, rejected);
     }
+
+    private static (ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp> Retained, HashSet<CiRoleHalfKey> Rejected) ScreenHalfStamps(
+        ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp> stamps,
+        DateTimeOffset maxAllowed)
+    {
+        ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp>.Builder retained =
+            ImmutableDictionary.CreateBuilder<CiRoleHalfKey, CiRoleHalfStamp>();
+        HashSet<CiRoleHalfKey> rejected = [];
+        foreach ((CiRoleHalfKey key, CiRoleHalfStamp halfStamp) in stamps)
+        {
+            if (IsFutureStamp(halfStamp.Stamp, maxAllowed))
+            {
+                rejected.Add(key);
+            }
+            else
+            {
+                retained[key] = halfStamp;
+            }
+        }
+
+        return (retained.ToImmutable(), rejected);
+    }
+
+    private static ImmutableArray<CiRoleAssignment> WithoutHalves(ImmutableArray<CiRoleAssignment> roles, HashSet<CiRoleHalfKey> rejected) =>
+    [
+        .. roles
+            .Select(assignment => assignment.WithoutHalves(
+                rejected.Contains(new CiRoleHalfKey(assignment.Role, CiRoleHalf.Token)),
+                rejected.Contains(new CiRoleHalfKey(assignment.Role, CiRoleHalf.Key))))
+            .OfType<CiRoleAssignment>(),
+    ];
 
     private static (T? Value, FieldStamp Stamp) Screen<T>(
         T? value,

@@ -115,7 +115,7 @@ internal static partial class SameVolume
         return null;
     }
 
-    // glibc's struct stat starts with the 8-byte st_dev and has 144 bytes on x86_64, more than on arm64:
+    // glibc's struct stat starts with the 8-byte st_dev and has 144 bytes on x86_64:
     // https://github.com/bminor/glibc/blob/master/sysdeps/unix/sysv/linux/x86/bits/struct_stat.h
     [StructLayout(LayoutKind.Explicit, Size = 144)]
     private struct LinuxStat

@@ -229,6 +229,23 @@ internal static class FleetConfigurationParser
         return Result<Unit, string>.Success(Unit.Value);
     }
 
+    private static Result<TimeSpan, string> ParseCommitBudget(JsonObject peer)
+    {
+        if (!peer.TryGetPropertyValue("commitBudgetSeconds", out JsonNode? node) || node is null)
+        {
+            return Result<TimeSpan, string>.Success(RemotePeerPolicy.DefaultCommitBudget);
+        }
+
+        if (node is not JsonValue value || !value.TryGetValue(out double seconds))
+        {
+            return Result<TimeSpan, string>.Failure("remotePeers.commitBudgetSeconds must be a number");
+        }
+
+        return double.IsFinite(seconds) && seconds is > 0 and <= MaxCommitBudgetSeconds
+            ? Result<TimeSpan, string>.Success(TimeSpan.FromSeconds(seconds))
+            : Result<TimeSpan, string>.Failure("remotePeers.commitBudgetSeconds must be greater than 0 and at most 300");
+    }
+
     private static Result<RemotePeerConfiguration, string> ParseRemotePeer(JsonNode? node)
     {
         if (node is not JsonObject peer)
@@ -279,21 +296,10 @@ internal static class FleetConfigurationParser
             return Result<RemotePeerConfiguration, string>.Failure(inboundSides.Error);
         }
 
-        TimeSpan budget = RemotePeerPolicy.DefaultCommitBudget;
-        if (peer.TryGetPropertyValue("commitBudgetSeconds", out JsonNode? budgetNode) && budgetNode is not null)
+        Result<TimeSpan, string> budget = ParseCommitBudget(peer);
+        if (budget.IsFailure)
         {
-            if (budgetNode is not JsonValue budgetVal || !budgetVal.TryGetValue(out double seconds))
-            {
-                return Result<RemotePeerConfiguration, string>.Failure("remotePeers.commitBudgetSeconds must be a number");
-            }
-
-            if (!double.IsFinite(seconds) || seconds <= 0 || seconds > MaxCommitBudgetSeconds)
-            {
-                return Result<RemotePeerConfiguration, string>.Failure(
-                    "remotePeers.commitBudgetSeconds must be greater than 0 and at most 300");
-            }
-
-            budget = TimeSpan.FromSeconds(seconds);
+            return Result<RemotePeerConfiguration, string>.Failure(budget.Error);
         }
 
         Result<bool, string> paused = ParseOptionalBool(peer, "paused", "remotePeers.paused");
@@ -306,7 +312,7 @@ internal static class FleetConfigurationParser
             machine.Value,
             label,
             new RemotePeerEndpoint(transport.Value, baseUri, pinnedKey),
-            new RemotePeerPolicy(scope.Value, sides.Value, budget, inboundSides.Value),
+            new RemotePeerPolicy(scope.Value, sides.Value, budget.Value, inboundSides.Value),
             paused.Value));
     }
 

@@ -99,98 +99,21 @@ internal sealed partial class DashboardAssembler
         bool slotsEnabled,
         bool hasUsableParkedFamily)
     {
-        List<AccountHolderView> holders = [];
-        string localNativeSide = PeerV2ImportHandler.LocalSideName.Value;
-
-        if (card.IsLive)
-        {
-            holders.Add(new AccountHolderView(
-                fleet.LocalMachineId,
-                fleet.LocalMachineLabel,
-                localNativeSide,
-                IsLocal: true,
-                Online: true));
-        }
-
-        foreach (WslSideState side in localSides)
-        {
-            if (side.LiveAccount == email)
-            {
-                holders.Add(new AccountHolderView(
-                    fleet.LocalMachineId,
-                    fleet.LocalMachineLabel,
-                    side.Side.Value,
-                    IsLocal: true,
-                    Online: side.Online));
-            }
-        }
-
-        List<string> activeHolders = [.. card.ActiveHolders ?? []];
-        List<string> peerLoggedIn = [];
-        List<string> peerStoredSecrets = [];
-        string? pullAvailableFrom = null;
-
-        foreach ((RemotePeerConfiguration? peer, PeerTelemetrySnapshot? telemetry, _) in fleet.PeerEntries)
-        {
-            if (telemetry is null)
-            {
-                continue;
-            }
-
-            MachineId peerMachine = peer?.Machine ?? telemetry.MachineId;
-            string peerLabel = peer?.Label ?? telemetry.Label;
-            bool peerPaused = peer?.Paused == true;
-
-            foreach (PeerSideTelemetry side in telemetry.Sides.Where(side =>
-                !string.IsNullOrWhiteSpace(side.LiveAccount)
-                && string.Equals(side.LiveAccount, email.Value, StringComparison.OrdinalIgnoreCase)))
-            {
-                bool remoteOnline = telemetry.Online && !peerPaused && side.Online;
-                holders.Add(new AccountHolderView(
-                    peerMachine.Value,
-                    peerLabel,
-                    side.Side,
-                    IsLocal: false,
-                    Online: remoteOnline));
-
-                if (remoteOnline)
-                {
-                    string remoteHolderLabel = FormatRemoteHolderDisplayLabel(peerLabel, new SideName(side.Side));
-                    if (!activeHolders.Contains(remoteHolderLabel, StringComparer.OrdinalIgnoreCase))
-                    {
-                        activeHolders.Add(remoteHolderLabel);
-                    }
-                }
-            }
-
-            if (telemetry.LoggedInAccounts.Any(account => string.Equals(account, email.Value, StringComparison.OrdinalIgnoreCase)))
-            {
-                peerLoggedIn.Add(peerLabel);
-            }
-
-            if (telemetry.StoredSecretAccounts.Any(secret =>
-                string.Equals(secret.Email, email.Value, StringComparison.OrdinalIgnoreCase)
-                && (secret.HasConsoleApiKey || secret.HasAdminKey || secret.HasCiToken)))
-            {
-                peerStoredSecrets.Add(peerLabel);
-            }
-
-            if (pullAvailableFrom is null
-                && peer is not null
-                && !fleet.SyncPaused
-                && !peer.Paused
-                && telemetry.Online
-                && PeerScopePolicy.CanPullParkedFamily(peer.Policy.Scope)
-                && telemetry.ParkedPullableAccounts is not null
-                && telemetry.ParkedPullableAccounts.Any(account => string.Equals(account, email.Value, StringComparison.OrdinalIgnoreCase)))
-            {
-                pullAvailableFrom = peerLabel;
-            }
-        }
+        PeerPresence presence = ReadPeerPresence(email, fleet);
+        IReadOnlyList<AccountHolderView> holders = [.. LocalHolders(card, email, localSides, fleet), .. presence.Holders];
+        IReadOnlyList<string> activeHolders = card.ActiveHolders ?? [];
+        activeHolders =
+        [
+            .. activeHolders,
+            .. presence.Holders
+                .Where(static holder => holder.Online)
+                .Select(static holder => FormatRemoteHolderDisplayLabel(holder.MachineLabel, new SideName(holder.Side)))
+                .Except(activeHolders, StringComparer.OrdinalIgnoreCase),
+        ];
 
         bool anyLocalSideNeedsFamily = !card.IsLive
             || (slotsEnabled && localSides.Any(side => side.Online && side.LiveAccount != email));
-        bool canPullForSwitch = pullAvailableFrom is not null
+        bool canPullForSwitch = presence.PullAvailableFrom is not null
             && anyLocalSideNeedsFamily
             && LocalCardBlocksRemoteSwitch(card, cliLoggedOut) is null
             && !card.LoginPaused
@@ -205,7 +128,8 @@ internal sealed partial class DashboardAssembler
                 .Distinct(StringComparer.OrdinalIgnoreCase)]
             : card.OfferedTo;
 
-        List<RemoteSwitchTargetView> remoteTargets = BuildRemoteSwitchTargets(card, email, fleet, cliLoggedOut, hasUsableParkedFamily);
+        List<RemoteSwitchTargetView> remoteTargets = BuildRemoteSwitchTargets(
+            new RemoteSwitchSource(card, email, cliLoggedOut, hasUsableParkedFamily), fleet);
 
         return card with
         {
@@ -214,102 +138,182 @@ internal sealed partial class DashboardAssembler
             ActiveHolders = activeHolders,
             IsMultiActive = holders.Count(static h => h.Online) >= 2 || activeHolders.Count >= 2,
             Holders = holders,
-            PeerLoggedInMachines = peerLoggedIn,
-            PeerStoredSecrets = peerStoredSecrets,
-            PeerPullAvailableFrom = canPullForSwitch ? pullAvailableFrom : null,
+            PeerLoggedInMachines = presence.LoggedIn,
+            PeerStoredSecrets = presence.StoredSecrets,
+            PeerPullAvailableFrom = canPullForSwitch ? presence.PullAvailableFrom : null,
             RemoteTargets = remoteTargets,
         };
     }
 
-    private static List<RemoteSwitchTargetView> BuildRemoteSwitchTargets(
+    private static List<AccountHolderView> LocalHolders(
         AccountCardView card,
         AccountEmail email,
-        FleetDashboardSnapshot fleet,
-        bool cliLoggedOut,
-        bool hasUsableParkedFamily)
+        IReadOnlyList<WslSideState> localSides,
+        FleetDashboardSnapshot fleet)
     {
-        List<RemoteSwitchTargetView> targets = [];
-        foreach ((RemotePeerConfiguration? peer, PeerTelemetrySnapshot? telemetry, RemotePeerDashboardView peerView) in fleet.PeerEntries)
+        List<AccountHolderView> holders = [];
+        if (card.IsLive)
         {
-            if (peer is null)
+            holders.Add(new AccountHolderView(
+                fleet.LocalMachineId,
+                fleet.LocalMachineLabel,
+                PeerV2ImportHandler.LocalSideName.Value,
+                IsLocal: true,
+                Online: true));
+        }
+
+        holders.AddRange(localSides
+            .Where(side => side.LiveAccount == email)
+            .Select(side => new AccountHolderView(
+                fleet.LocalMachineId,
+                fleet.LocalMachineLabel,
+                side.Side.Value,
+                IsLocal: true,
+                Online: side.Online)));
+        return holders;
+    }
+
+    private static PeerPresence ReadPeerPresence(AccountEmail email, FleetDashboardSnapshot fleet)
+    {
+        List<AccountHolderView> holders = [];
+        List<string> loggedIn = [];
+        List<string> storedSecrets = [];
+        string? pullAvailableFrom = null;
+        foreach ((RemotePeerConfiguration? peer, PeerTelemetrySnapshot? telemetry, _) in fleet.PeerEntries)
+        {
+            if (telemetry is null)
             {
                 continue;
             }
 
-            bool peerOnline = telemetry?.Online == true;
-            bool parkedOnPeer = peer.Policy.Scope == PeerScope.FullOperator
-                && telemetry?.ParkedPullableAccounts?.Any(account =>
-                    string.Equals(account, email.Value, StringComparison.OrdinalIgnoreCase)) == true;
-
-            foreach (RemotePeerSideView side in peerView.Sides)
+            string peerLabel = peer?.Label ?? telemetry.Label;
+            holders.AddRange(PeerHolders(email, peer, telemetry));
+            if (telemetry.LoggedInAccounts.Any(account => Names(account, email)))
             {
-                bool isActiveOnSide = !string.IsNullOrWhiteSpace(side.LiveAccount)
-                    && string.Equals(side.LiveAccount, email.Value, StringComparison.OrdinalIgnoreCase);
-                bool sideOnline = peerOnline && side.Online;
-                bool sideAuthorized = peer.Policy.IsOutboundSideAuthorized(
-                    new SideName(side.Side),
-                    telemetry?.Sides.Select(static reported => reported.Side));
-                RemoteSwitchTargetView disabled = new(
-                    peer.Machine.Value,
-                    peer.Label,
-                    side.Side,
-                    State: "disabled",
-                    CanSwitch: false,
-                    CanRelease: false);
+                loggedIn.Add(peerLabel);
+            }
 
-                if (isActiveOnSide)
-                {
-                    targets.Add(disabled with
-                    {
-                        State = "active",
-                        CanRelease = sideOnline
-                            && !fleet.SyncPaused
-                            && !peer.Paused
-                            && sideAuthorized
-                            && peer.Policy.Scope == PeerScope.FullOperator
-                            && side.CanRelease,
-                    });
-                }
-                else if (!peerOnline)
-                {
-                    targets.Add(disabled with { Reason = peer.Label + " is offline" });
-                }
-                else if (!sideOnline)
-                {
-                    targets.Add(disabled with { Reason = side.Side + " on " + peer.Label + " is offline" });
-                }
-                else if (fleet.SyncPaused || peer.Paused)
-                {
-                    targets.Add(disabled with { Reason = "Sync is paused" });
-                }
-                else if (peer.Policy.Scope == PeerScope.ReadOnlyTelemetry)
-                {
-                    targets.Add(disabled with { Reason = peer.Label + " is read-only" });
-                }
-                else if (!sideAuthorized)
-                {
-                    targets.Add(disabled with { Reason = side.Side + " on " + peer.Label + " is not authorized" });
-                }
-                else if (LocalCardBlocksRemoteSwitch(card, cliLoggedOut) is string blockReason)
-                {
-                    targets.Add(disabled with { Reason = blockReason });
-                }
-                else if (parkedOnPeer)
-                {
-                    targets.Add(disabled with { State = "local", CanSwitch = true, Reason = "Parked on " + peer.Label });
-                }
-                else if (hasUsableParkedFamily && !card.LoginPaused)
-                {
-                    targets.Add(disabled with { State = "handoff", CanSwitch = true, Reason = "Hands off a parked token family from this machine" });
-                }
-                else
-                {
-                    targets.Add(disabled with { State = "needs-session", Reason = "No free parked token family on " + peer.Label + " or this machine" });
-                }
+            if (telemetry.StoredSecretAccounts.Any(secret =>
+                Names(secret.Email, email) && (secret.HasConsoleApiKey || secret.HasAdminKey || secret.HasCiToken)))
+            {
+                storedSecrets.Add(peerLabel);
+            }
+
+            if (pullAvailableFrom is null && !fleet.SyncPaused && OffersParkedFamily(email, peer, telemetry))
+            {
+                pullAvailableFrom = peerLabel;
+            }
+        }
+
+        return new PeerPresence(holders, loggedIn, storedSecrets, pullAvailableFrom);
+    }
+
+    private static bool Names(string? account, AccountEmail email) =>
+        string.Equals(account, email.Value, StringComparison.OrdinalIgnoreCase);
+
+    private static IEnumerable<AccountHolderView> PeerHolders(
+        AccountEmail email,
+        RemotePeerConfiguration? peer,
+        PeerTelemetrySnapshot telemetry) =>
+        telemetry.Sides
+            .Where(side => Names(side.LiveAccount, email))
+            .Select(side => new AccountHolderView(
+                (peer?.Machine ?? telemetry.MachineId).Value,
+                peer?.Label ?? telemetry.Label,
+                side.Side,
+                IsLocal: false,
+                Online: telemetry.Online && side.Online && peer?.Paused != true));
+
+    private static bool OffersParkedFamily(AccountEmail email, RemotePeerConfiguration? peer, PeerTelemetrySnapshot telemetry) =>
+        peer is { Paused: false }
+        && telemetry.Online
+        && PeerScopePolicy.CanPullParkedFamily(peer.Policy.Scope)
+        && telemetry.ParkedPullableAccounts?.Any(account => Names(account, email)) == true;
+
+    private static List<RemoteSwitchTargetView> BuildRemoteSwitchTargets(RemoteSwitchSource source, FleetDashboardSnapshot fleet)
+    {
+        List<RemoteSwitchTargetView> targets = [];
+        foreach ((RemotePeerConfiguration? peer, PeerTelemetrySnapshot? telemetry, RemotePeerDashboardView peerView) in fleet.PeerEntries)
+        {
+            if (peer is not null)
+            {
+                bool syncPaused = fleet.SyncPaused || peer.Paused;
+                targets.AddRange(peerView.Sides.Select(side => RemoteSwitchTarget(source, peer, telemetry, side, syncPaused)));
             }
         }
 
         return targets;
+    }
+
+    private static RemoteSwitchTargetView RemoteSwitchTarget(
+        RemoteSwitchSource source,
+        RemotePeerConfiguration peer,
+        PeerTelemetrySnapshot? telemetry,
+        RemotePeerSideView side,
+        bool syncPaused)
+    {
+        RemoteSwitchTargetView disabled = new(
+            peer.Machine.Value,
+            peer.Label,
+            side.Side,
+            State: "disabled",
+            CanSwitch: false,
+            CanRelease: false);
+        string? unreachable = UnreachableReason(peer, telemetry, side, syncPaused);
+        if (Names(side.LiveAccount, source.Email))
+        {
+            return disabled with
+            {
+                State = "active",
+                CanRelease = unreachable is null && peer.Policy.Scope == PeerScope.FullOperator && side.CanRelease,
+            };
+        }
+
+        if ((unreachable ?? LocalCardBlocksRemoteSwitch(source.Card, source.CliLoggedOut)) is string blockReason)
+        {
+            return disabled with { Reason = blockReason };
+        }
+
+        if (peer.Policy.Scope == PeerScope.FullOperator
+            && telemetry?.ParkedPullableAccounts?.Any(account => Names(account, source.Email)) == true)
+        {
+            return disabled with { State = "local", CanSwitch = true, Reason = "Parked on " + peer.Label };
+        }
+
+        return source.HasUsableParkedFamily && !source.Card.LoginPaused
+            ? disabled with { State = "handoff", CanSwitch = true, Reason = "Hands off a parked token family from this machine" }
+            : disabled with { State = "needs-session", Reason = "No free parked token family on " + peer.Label + " or this machine" };
+    }
+
+    private static string? UnreachableReason(
+        RemotePeerConfiguration peer,
+        PeerTelemetrySnapshot? telemetry,
+        RemotePeerSideView side,
+        bool syncPaused)
+    {
+        if (telemetry?.Online != true)
+        {
+            return peer.Label + " is offline";
+        }
+
+        if (!side.Online)
+        {
+            return side.Side + " on " + peer.Label + " is offline";
+        }
+
+        if (syncPaused)
+        {
+            return "Sync is paused";
+        }
+
+        if (peer.Policy.Scope == PeerScope.ReadOnlyTelemetry)
+        {
+            return peer.Label + " is read-only";
+        }
+
+        return peer.Policy.IsOutboundSideAuthorized(new SideName(side.Side), telemetry.Sides.Select(static reported => reported.Side))
+            ? null
+            : side.Side + " on " + peer.Label + " is not authorized";
     }
 
     private static string? LocalCardBlocksRemoteSwitch(AccountCardView card, bool cliLoggedOut)
@@ -454,6 +458,18 @@ internal sealed partial class DashboardAssembler
             sides,
             CanRemoteSwitch: peer.Policy.Scope == PeerScope.FullOperator);
     }
+
+    private sealed record PeerPresence(
+        IReadOnlyList<AccountHolderView> Holders,
+        IReadOnlyList<string> LoggedIn,
+        IReadOnlyList<string> StoredSecrets,
+        string? PullAvailableFrom);
+
+    private sealed record RemoteSwitchSource(
+        AccountCardView Card,
+        AccountEmail Email,
+        bool CliLoggedOut,
+        bool HasUsableParkedFamily);
 
     private sealed record FleetDashboardSnapshot(
         string LocalMachineId,

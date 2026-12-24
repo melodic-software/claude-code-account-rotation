@@ -43,10 +43,11 @@ public sealed class ScheduledTaskRemoteControlTests
     private static ScheduledTaskRemoteControl RemoteControl(Script script, Killer? killer = null, TimeSpan? stopBound = null, IReadOnlyList<ProcessEntry>? table = null) =>
         new(
             "claude-remote-control",
-            script.RunAsync,
-            script.RunAsync,
-            _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success(table ?? Machine)),
-            (killer ?? new Killer()).KillAsync,
+            new ScheduledTaskTools(
+                script.RunAsync,
+                script.RunAsync,
+                _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success(table ?? Machine)),
+                (killer ?? new Killer()).KillAsync),
             TimeProvider.System,
             stopBound ?? TimeSpan.FromSeconds(5),
             TimeSpan.FromMilliseconds(1),
@@ -407,10 +408,11 @@ public sealed class ScheduledTaskRemoteControlTests
         Script script = Restartable();
         ScheduledTaskRemoteControl remoteControl = new(
             "claude-remote-control",
-            script.RunAsync,
-            script.RunAsync,
-            _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Failure("powershell.exe exited with code 1")),
-            new Killer().KillAsync,
+            new ScheduledTaskTools(
+                script.RunAsync,
+                script.RunAsync,
+                _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Failure("powershell.exe exited with code 1")),
+                new Killer().KillAsync),
             TimeProvider.System,
             TimeSpan.FromSeconds(5),
             TimeSpan.FromMilliseconds(1),

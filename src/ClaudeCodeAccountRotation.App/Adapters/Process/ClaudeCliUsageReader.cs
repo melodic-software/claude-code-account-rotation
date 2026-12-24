@@ -282,35 +282,46 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
                     + ", before this read started; CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC set in a settings file's env block is the likely cause");
             }
 
-            JsonObject body = new();
-            if (limits.TryGetProperty("limits", out JsonElement generic) && generic.ValueKind == JsonValueKind.Array)
+            Result<JsonObject, string> body = UsageBody(limits);
+            if (body.IsFailure)
             {
-                body["limits"] = JsonNode.Parse(generic.GetRawText());
-            }
-            else if (limits.TryGetProperty("five_hour", out JsonElement fiveHour)
-                && fiveHour.ValueKind != JsonValueKind.Null
-                && Window("session", "session", fiveHour, scope: null) is null)
-            {
-                return Failure("the CLI's answer carries a 5-hour window whose figure this build cannot read");
-            }
-            else
-            {
-                JsonArray windows = Windows(limits);
-                if (windows.Count == 0)
-                {
-                    return Failure("the CLI's answer carries no usage window this build reads");
-                }
-
-                body["limits"] = windows;
+                return Failure(body.Error);
             }
 
-            if (limits.TryGetProperty("extra_usage", out JsonElement extra) && extra.ValueKind == JsonValueKind.Object)
-            {
-                body["extra_usage"] = JsonNode.Parse(extra.GetRawText());
-            }
-
-            return Result<LiveUsageAnswer, string>.Success(new LiveUsageAnswer(body, captured < now ? captured : now));
+            return Result<LiveUsageAnswer, string>.Success(new LiveUsageAnswer(body.Value, captured < now ? captured : now));
         }
+    }
+
+    private static Result<JsonObject, string> UsageBody(JsonElement limits)
+    {
+        JsonObject body = new();
+        if (limits.TryGetProperty("limits", out JsonElement generic) && generic.ValueKind == JsonValueKind.Array)
+        {
+            body["limits"] = JsonNode.Parse(generic.GetRawText());
+        }
+        else if (limits.TryGetProperty("five_hour", out JsonElement fiveHour)
+            && fiveHour.ValueKind != JsonValueKind.Null
+            && Window("session", "session", fiveHour, scope: null) is null)
+        {
+            return Result<JsonObject, string>.Failure("the CLI's answer carries a 5-hour window whose figure this build cannot read");
+        }
+        else
+        {
+            JsonArray windows = Windows(limits);
+            if (windows.Count == 0)
+            {
+                return Result<JsonObject, string>.Failure("the CLI's answer carries no usage window this build reads");
+            }
+
+            body["limits"] = windows;
+        }
+
+        if (limits.TryGetProperty("extra_usage", out JsonElement extra) && extra.ValueKind == JsonValueKind.Object)
+        {
+            body["extra_usage"] = JsonNode.Parse(extra.GetRawText());
+        }
+
+        return Result<JsonObject, string>.Success(body);
     }
 
     private static JsonArray Windows(JsonElement limits)

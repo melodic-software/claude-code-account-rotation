@@ -26,17 +26,9 @@ internal sealed partial class PeerSyncWorker(
                 return;
             }
 
-            if (triggeredByMutation)
+            if (triggeredByMutation && !await SettleMutationsAsync(stoppingToken))
             {
-                try
-                {
-                    await delay(DebounceWindow, stoppingToken);
-                    _ = trigger.DrainPending();
-                }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                {
-                    return;
-                }
+                return;
             }
 
             if (runtimeConfig.SyncPaused)
@@ -62,6 +54,20 @@ internal sealed partial class PeerSyncWorker(
             {
                 LogWorkerPassFailed(logger, exception);
             }
+        }
+    }
+
+    private async Task<bool> SettleMutationsAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await delay(DebounceWindow, stoppingToken);
+            _ = trigger.DrainPending();
+            return true;
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return false;
         }
     }
 

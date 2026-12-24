@@ -20,6 +20,13 @@ internal static class RefreshEndpoints
 {
     public static readonly TimeSpan CiRoleWait = TimeSpan.FromMinutes(3);
 
+    internal sealed record CiRoleRefreshServices(
+        QuotaRefreshWorker Worker,
+        QuotaState State,
+        RosterFile RosterFile,
+        CiRoleWaitDelay Delay,
+        TimeProvider Clock);
+
     public static void Map(IEndpointRouteBuilder routes)
     {
         ArgumentNullException.ThrowIfNull(routes);
@@ -34,13 +41,10 @@ internal static class RefreshEndpoints
         mutations.MapPost("/refresh/ci-roles", static async (
             bool? wait,
             bool? all,
-            QuotaRefreshWorker worker,
-            QuotaState state,
-            RosterFile rosterFile,
-            CiRoleWaitDelay delay,
-            TimeProvider timeProvider,
+            [AsParameters] CiRoleRefreshServices services,
             CancellationToken cancellationToken) =>
         {
+            (QuotaRefreshWorker worker, QuotaState state, RosterFile rosterFile, CiRoleWaitDelay delay, TimeProvider timeProvider) = services;
             if (wait != true)
             {
                 return Start(worker, state, timeProvider, RefreshRequest.CiRoleAccounts);

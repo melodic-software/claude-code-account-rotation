@@ -87,9 +87,7 @@ internal sealed partial class ImportReconciler
         ImportStep from = entry.StepReached == ImportStep.Exported ? ImportStep.Swapped : entry.StepReached;
         await FollowerImport.FinishAsync(
             entry,
-            _journal,
-            _stateFile,
-            _pairs,
+            new FollowerFiles(_pairs, _journal, _stateFile),
             _liveOwnerPath,
             failAfterStep: null,
             _timeProvider,

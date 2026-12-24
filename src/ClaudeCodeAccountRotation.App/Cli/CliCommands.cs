@@ -254,36 +254,30 @@ internal static class CliCommands
                 case "--force":
                     force = true;
                     break;
+                case "--account" when OptionValue(args, index) is string account:
+                    sourceAccount = account;
+                    index++;
+                    break;
                 case "--account":
-                    if (index + 1 >= args.Count || string.IsNullOrWhiteSpace(args[index + 1]) || args[index + 1].StartsWith('-'))
-                    {
-                        return Result<CliRequest, string>.Failure("--account requires an email address");
-                    }
-
-                    sourceAccount = args[++index].Trim();
+                    return Result<CliRequest, string>.Failure("--account requires an email address");
+                case "--role" when OptionValue(args, index) is string role:
+                    roles.Add(role);
+                    index++;
                     break;
                 case "--role":
-                    if (index + 1 >= args.Count || string.IsNullOrWhiteSpace(args[index + 1]) || args[index + 1].StartsWith('-'))
-                    {
-                        return Result<CliRequest, string>.Failure("--role requires a role name");
-                    }
-
-                    roles.Add(args[++index].Trim());
-                    break;
-                case "--roles":
-                    if (index + 1 >= args.Count || string.IsNullOrWhiteSpace(args[index + 1]) || args[index + 1].StartsWith('-'))
-                    {
-                        return Result<CliRequest, string>.Failure("--roles requires a comma-separated list of role names");
-                    }
-
-                    string[] parts = args[++index].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    return Result<CliRequest, string>.Failure("--role requires a role name");
+                case "--roles" when OptionValue(args, index) is string list:
+                    string[] parts = list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
                     if (parts.Length == 0)
                     {
                         return Result<CliRequest, string>.Failure("--roles requires at least one non-empty role name");
                     }
 
                     roles.AddRange(parts);
+                    index++;
                     break;
+                case "--roles":
+                    return Result<CliRequest, string>.Failure("--roles requires a comma-separated list of role names");
                 default:
                     return Result<CliRequest, string>.Failure("unknown rotate-ci option: " + arg);
             }
@@ -314,6 +308,12 @@ internal static class CliCommands
         }
 
         return Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Post, "/api/ci/smart-rotate", body));
+    }
+
+    private static string? OptionValue(IReadOnlyList<string> args, int optionIndex)
+    {
+        string? next = optionIndex + 1 < args.Count ? args[optionIndex + 1] : null;
+        return string.IsNullOrWhiteSpace(next) || next.StartsWith('-') ? null : next.Trim();
     }
 
     internal sealed record CliRequest(

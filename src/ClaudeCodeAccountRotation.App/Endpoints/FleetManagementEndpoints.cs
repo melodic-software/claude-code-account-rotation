@@ -21,6 +21,40 @@ internal static class FleetManagementEndpoints
 {
     private static readonly string[] _bundleOverrideFields = ["label", "scope", "sides", "inboundSides", "paused"];
 
+    internal sealed record PairingServices(
+        FleetRuntimeConfig RuntimeConfig,
+        PeerKeyMaterial PeerKeys,
+        RemotePeerRegistry Peers,
+        PeerRegistry LocalPeers,
+        PeerTelemetryCache TelemetryCache,
+        PeerSyncService SyncService);
+
+    private sealed record PeerPatch(
+        string? Label,
+        bool? Paused,
+        PeerScope? Scope,
+        IReadOnlyList<SideName>? Sides,
+        IReadOnlyList<SideName>? InboundSides)
+    {
+        public RemotePeerConfiguration ApplyTo(RemotePeerConfiguration existing)
+        {
+            IReadOnlyList<SideName>? defaultInboundSides = Sides is not null && existing.Policy.InboundSides is null
+                ? existing.Policy.Sides
+                : existing.Policy.InboundSides;
+            return existing with
+            {
+                Label = Label ?? existing.Label,
+                Paused = Paused ?? existing.Paused,
+                Policy = existing.Policy with
+                {
+                    Scope = Scope ?? existing.Policy.Scope,
+                    Sides = Sides ?? existing.Policy.Sides,
+                    InboundSides = InboundSides ?? defaultInboundSides,
+                },
+            };
+        }
+    }
+
     public static void Map(IEndpointRouteBuilder routes)
     {
         ArgumentNullException.ThrowIfNull(routes);
@@ -117,12 +151,7 @@ internal static class FleetManagementEndpoints
 
     private static async Task<IResult> HandleAddPeerAsync(
         JsonObject? body,
-        FleetRuntimeConfig runtimeConfig,
-        PeerKeyMaterial peerKeys,
-        RemotePeerRegistry peers,
-        PeerRegistry localPeers,
-        PeerTelemetryCache telemetryCache,
-        PeerSyncService syncService,
+        [AsParameters] PairingServices services,
         CancellationToken cancellationToken)
     {
         if (body is null)
@@ -130,42 +159,20 @@ internal static class FleetManagementEndpoints
             return Results.BadRequest(new { error = "request body must be a JSON object" });
         }
 
-        if (PeerPayloadSanitizer.ContainsForbiddenSecretKey(body))
+        Result<JsonObject, string> bundle = ReadPairingBundle(body);
+        if (bundle.IsFailure)
         {
-            return Results.BadRequest(new { error = "pairing bundle must contain only public keys, never private keys or tokens" });
+            return Results.BadRequest(new { error = bundle.Error });
         }
 
-        JsonObject bundle = body;
-        if (body["bundle"] is JsonValue bundleTextVal && bundleTextVal.TryGetValue(out string? bundleText) && !string.IsNullOrWhiteSpace(bundleText))
-        {
-            try
-            {
-                if (JsonNode.Parse(bundleText) is not JsonObject parsedBundle)
-                {
-                    return Results.BadRequest(new { error = "pairing bundle must be a JSON object" });
-                }
-
-                if (PeerPayloadSanitizer.ContainsForbiddenSecretKey(parsedBundle))
-                {
-                    return Results.BadRequest(new { error = "pairing bundle must contain only public keys, never private keys or tokens" });
-                }
-
-                parsedBundle.Remove("inboundSides");
-                ApplyTopLevelOverrides(body, parsedBundle);
-                bundle = parsedBundle;
-            }
-            catch (JsonException)
-            {
-                return Results.BadRequest(new { error = "pairing bundle is not valid JSON" });
-            }
-        }
-
-        IReadOnlyList<SideName> defaultInboundSides = LocalSides(localPeers);
+        FleetRuntimeConfig runtimeConfig = services.RuntimeConfig;
+        RemotePeerRegistry peers = services.Peers;
+        IReadOnlyList<SideName> defaultInboundSides = LocalSides(services.LocalPeers);
         Result<RemotePeerConfiguration, (int StatusCode, string Error)> mutated = await runtimeConfig.MutateRemotePeersAsync(
             () =>
             {
                 Result<RemotePeerConfiguration, (int StatusCode, string Error)> parsed =
-                    ParseAndValidateNewPeer(bundle, runtimeConfig.Machine.Id, peerKeys.PublicBundle.KeyId, peers, defaultInboundSides);
+                    ParseAndValidateNewPeer(bundle.Value, runtimeConfig.Machine.Id, services.PeerKeys.PublicBundle.KeyId, peers, defaultInboundSides);
                 if (parsed.IsFailure)
                 {
                     return Result<(IReadOnlyList<RemotePeerConfiguration>, Action, RemotePeerConfiguration), (int, string)>.Failure(parsed.Error);
@@ -186,13 +193,51 @@ internal static class FleetManagementEndpoints
         PeerSyncOutcome? initialSync = null;
         if (!newPeer.Paused && !runtimeConfig.SyncPaused)
         {
-            initialSync = await syncService.SyncPeerAsync(newPeer.Machine, cancellationToken);
+            initialSync = await services.SyncService.SyncPeerAsync(newPeer.Machine, cancellationToken);
         }
 
-        FleetPeerView view = BuildPeerView(newPeer, telemetryCache.TryGet(newPeer.Machine));
+        FleetPeerView view = BuildPeerView(newPeer, services.TelemetryCache.TryGet(newPeer.Machine));
         return Results.Created(
             "/api/fleet/peers/" + Uri.EscapeDataString(newPeer.Machine.Value),
             new FleetPeerPairedResponse(view, initialSync is null ? null : ToSyncOutcomeView(initialSync)));
+    }
+
+    private static Result<JsonObject, string> ReadPairingBundle(JsonObject body)
+    {
+        const string SecretsRefused = "pairing bundle must contain only public keys, never private keys or tokens";
+        if (PeerPayloadSanitizer.ContainsForbiddenSecretKey(body))
+        {
+            return Result<JsonObject, string>.Failure(SecretsRefused);
+        }
+
+        if (body["bundle"] is not JsonValue bundleValue || !bundleValue.TryGetValue(out string? bundleText) || string.IsNullOrWhiteSpace(bundleText))
+        {
+            return Result<JsonObject, string>.Success(body);
+        }
+
+        JsonNode? parsed;
+        try
+        {
+            parsed = JsonNode.Parse(bundleText);
+        }
+        catch (JsonException)
+        {
+            return Result<JsonObject, string>.Failure("pairing bundle is not valid JSON");
+        }
+
+        if (parsed is not JsonObject bundle)
+        {
+            return Result<JsonObject, string>.Failure("pairing bundle must be a JSON object");
+        }
+
+        if (PeerPayloadSanitizer.ContainsForbiddenSecretKey(bundle))
+        {
+            return Result<JsonObject, string>.Failure(SecretsRefused);
+        }
+
+        bundle.Remove("inboundSides");
+        ApplyTopLevelOverrides(body, bundle);
+        return Result<JsonObject, string>.Success(bundle);
     }
 
     private static async Task<IResult> HandlePatchPeerAsync(
@@ -215,66 +260,13 @@ internal static class FleetManagementEndpoints
             return Results.BadRequest(new { error = parsedId.Error });
         }
 
-        string? nextLabel = null;
-        if (body.TryGetPropertyValue("label", out JsonNode? labelNode))
+        Result<PeerPatch, string> parsedPatch = ParsePeerPatch(body);
+        if (parsedPatch.IsFailure)
         {
-            Result<string, string> parsedLabel = ParseLabel(labelNode);
-            if (parsedLabel.IsFailure)
-            {
-                return Results.BadRequest(new { error = parsedLabel.Error });
-            }
-
-            nextLabel = parsedLabel.Value;
+            return Results.BadRequest(new { error = parsedPatch.Error });
         }
 
-        bool? nextPaused = null;
-        if (body.TryGetPropertyValue("paused", out JsonNode? pausedNode))
-        {
-            Result<bool, string> parsedPaused = ParseBool(pausedNode, "paused");
-            if (parsedPaused.IsFailure)
-            {
-                return Results.BadRequest(new { error = parsedPaused.Error });
-            }
-
-            nextPaused = parsedPaused.Value;
-        }
-
-        PeerScope? nextScope = null;
-        if (body.TryGetPropertyValue("scope", out JsonNode? scopeNode))
-        {
-            Result<PeerScope, string> parsedScope = ParseScope(scopeNode);
-            if (parsedScope.IsFailure)
-            {
-                return Results.BadRequest(new { error = parsedScope.Error });
-            }
-
-            nextScope = parsedScope.Value;
-        }
-
-        List<SideName>? nextSides = null;
-        if (body.TryGetPropertyValue("sides", out JsonNode? sidesNode))
-        {
-            Result<List<SideName>, string> parsedSides = ParseSideArray(sidesNode, "sides");
-            if (parsedSides.IsFailure)
-            {
-                return Results.BadRequest(new { error = parsedSides.Error });
-            }
-
-            nextSides = parsedSides.Value;
-        }
-
-        List<SideName>? nextInboundSides = null;
-        if (body.TryGetPropertyValue("inboundSides", out JsonNode? inboundSidesNode))
-        {
-            Result<List<SideName>, string> parsedInboundSides = ParseSideArray(inboundSidesNode, "inboundSides");
-            if (parsedInboundSides.IsFailure)
-            {
-                return Results.BadRequest(new { error = parsedInboundSides.Error });
-            }
-
-            nextInboundSides = parsedInboundSides.Value;
-        }
-
+        PeerPatch patch = parsedPatch.Value;
         Result<(RemotePeerConfiguration Previous, RemotePeerConfiguration Updated), (int StatusCode, string Error)> mutated =
             await runtimeConfig.MutateRemotePeersAsync(
                 () =>
@@ -286,21 +278,7 @@ internal static class FleetManagementEndpoints
                             (StatusCodes.Status404NotFound, "unknown remote peer '" + parsedId.Value.Value + "'"));
                     }
 
-                    RemotePeerPolicy updatedPolicy = existing.Policy with
-                    {
-                        Scope = nextScope ?? existing.Policy.Scope,
-                        Sides = nextSides ?? existing.Policy.Sides,
-                        InboundSides = nextInboundSides
-                            ?? (nextSides is not null && existing.Policy.InboundSides is null
-                                ? existing.Policy.Sides
-                                : existing.Policy.InboundSides),
-                    };
-                    RemotePeerConfiguration updatedPeer = existing with
-                    {
-                        Label = nextLabel ?? existing.Label,
-                        Paused = nextPaused ?? existing.Paused,
-                        Policy = updatedPolicy,
-                    };
+                    RemotePeerConfiguration updatedPeer = patch.ApplyTo(existing);
                     List<RemotePeerConfiguration> nextPeers =
                     [
                         .. peers.All.Select(peer => peer.Machine == updatedPeer.Machine ? updatedPeer : peer),
@@ -321,6 +299,71 @@ internal static class FleetManagementEndpoints
         }
 
         return Results.Ok(BuildPeerView(updated, telemetryCache.TryGet(updated.Machine)));
+    }
+
+    private static Result<PeerPatch, string> ParsePeerPatch(JsonObject body)
+    {
+        string? nextLabel = null;
+        if (body.TryGetPropertyValue("label", out JsonNode? labelNode))
+        {
+            Result<string, string> parsedLabel = ParseLabel(labelNode);
+            if (parsedLabel.IsFailure)
+            {
+                return Result<PeerPatch, string>.Failure(parsedLabel.Error);
+            }
+
+            nextLabel = parsedLabel.Value;
+        }
+
+        bool? nextPaused = null;
+        if (body.TryGetPropertyValue("paused", out JsonNode? pausedNode))
+        {
+            Result<bool, string> parsedPaused = ParseBool(pausedNode, "paused");
+            if (parsedPaused.IsFailure)
+            {
+                return Result<PeerPatch, string>.Failure(parsedPaused.Error);
+            }
+
+            nextPaused = parsedPaused.Value;
+        }
+
+        PeerScope? nextScope = null;
+        if (body.TryGetPropertyValue("scope", out JsonNode? scopeNode))
+        {
+            Result<PeerScope, string> parsedScope = ParseScope(scopeNode);
+            if (parsedScope.IsFailure)
+            {
+                return Result<PeerPatch, string>.Failure(parsedScope.Error);
+            }
+
+            nextScope = parsedScope.Value;
+        }
+
+        List<SideName>? nextSides = null;
+        if (body.TryGetPropertyValue("sides", out JsonNode? sidesNode))
+        {
+            Result<List<SideName>, string> parsedSides = ParseSideArray(sidesNode, "sides");
+            if (parsedSides.IsFailure)
+            {
+                return Result<PeerPatch, string>.Failure(parsedSides.Error);
+            }
+
+            nextSides = parsedSides.Value;
+        }
+
+        List<SideName>? nextInboundSides = null;
+        if (body.TryGetPropertyValue("inboundSides", out JsonNode? inboundSidesNode))
+        {
+            Result<List<SideName>, string> parsedInboundSides = ParseSideArray(inboundSidesNode, "inboundSides");
+            if (parsedInboundSides.IsFailure)
+            {
+                return Result<PeerPatch, string>.Failure(parsedInboundSides.Error);
+            }
+
+            nextInboundSides = parsedInboundSides.Value;
+        }
+
+        return Result<PeerPatch, string>.Success(new PeerPatch(nextLabel, nextPaused, nextScope, nextSides, nextInboundSides));
     }
 
     private static async Task<IResult> HandleDeletePeerAsync(
@@ -408,135 +451,124 @@ internal static class FleetManagementEndpoints
         RemotePeerRegistry existingPeers,
         IReadOnlyList<SideName> defaultInboundSides)
     {
-        string? machineText = PeerSyncJson.Text(bundle, "machine");
-        Result<MachineId, string> machine = MachineId.Parse(machineText ?? string.Empty);
+        Result<MachineId, (int StatusCode, string Error)> machine = ParseNewMachine(bundle, localMachine, existingPeers);
         if (machine.IsFailure)
         {
-            return Fail(StatusCodes.Status400BadRequest, "machine: " + machine.Error);
+            return Fail<RemotePeerConfiguration>(machine.Error.StatusCode, machine.Error.Error);
+        }
+
+        Result<Uri, string> baseUri = ParseBaseUri(PeerSyncJson.Text(bundle, "baseUrl"));
+        if (baseUri.IsFailure)
+        {
+            return Fail<RemotePeerConfiguration>(StatusCodes.Status400BadRequest, baseUri.Error);
+        }
+
+        Result<PeerPublicKeyBundle, (int StatusCode, string Error)> publicKey = ParseNewPublicKey(bundle, localKeyId, existingPeers);
+        if (publicKey.IsFailure)
+        {
+            return Fail<RemotePeerConfiguration>(publicKey.Error.StatusCode, publicKey.Error.Error);
+        }
+
+        Result<PeerPatch, string> settings = ParsePeerPatch(WithoutNullFields(bundle));
+        if (settings.IsFailure)
+        {
+            return Fail<RemotePeerConfiguration>(StatusCodes.Status400BadRequest, settings.Error);
+        }
+
+        RemotePeerPolicy policy = new(
+            settings.Value.Scope ?? PeerScope.ReadOnlyTelemetry,
+            settings.Value.Sides ?? [],
+            RemotePeerPolicy.DefaultCommitBudget,
+            settings.Value.InboundSides ?? defaultInboundSides);
+        return Result<RemotePeerConfiguration, (int StatusCode, string Error)>.Success(
+            new RemotePeerConfiguration(
+                machine.Value,
+                settings.Value.Label ?? machine.Value.Value,
+                new RemotePeerEndpoint(PeerTransportKind.DirectMesh, baseUri.Value, publicKey.Value.ToPinnedString()),
+                policy,
+                settings.Value.Paused ?? false));
+    }
+
+    private static Result<MachineId, (int StatusCode, string Error)> ParseNewMachine(
+        JsonObject bundle,
+        MachineId localMachine,
+        RemotePeerRegistry existingPeers)
+    {
+        Result<MachineId, string> machine = MachineId.Parse(PeerSyncJson.Text(bundle, "machine") ?? string.Empty);
+        if (machine.IsFailure)
+        {
+            return Fail<MachineId>(StatusCodes.Status400BadRequest, "machine: " + machine.Error);
         }
 
         if (machine.Value == localMachine)
         {
-            return Fail(StatusCodes.Status400BadRequest, "cannot pair this machine with its own machine id");
+            return Fail<MachineId>(StatusCodes.Status400BadRequest, "cannot pair this machine with its own machine id");
         }
 
         if (IsDisallowedMachineId(machine.Value.Value))
         {
-            return Fail(StatusCodes.Status400BadRequest, "machine id must not be a wildcard or loopback name");
+            return Fail<MachineId>(StatusCodes.Status400BadRequest, "machine id must not be a wildcard or loopback name");
         }
 
-        if (existingPeers.ForMachine(machine.Value) is not null)
-        {
-            return Fail(StatusCodes.Status409Conflict, "remote peer '" + machine.Value.Value + "' is already paired");
-        }
+        return existingPeers.ForMachine(machine.Value) is null
+            ? Result<MachineId, (int StatusCode, string Error)>.Success(machine.Value)
+            : Fail<MachineId>(StatusCodes.Status409Conflict, "remote peer '" + machine.Value.Value + "' is already paired");
+    }
 
-        string? baseUrlText = PeerSyncJson.Text(bundle, "baseUrl");
-        if (baseUrlText is null || !Uri.TryCreate(baseUrlText, UriKind.Absolute, out Uri? baseUri))
+    private static Result<Uri, string> ParseBaseUri(string? text)
+    {
+        if (text is null || !Uri.TryCreate(text, UriKind.Absolute, out Uri? baseUri))
         {
-            return Fail(StatusCodes.Status400BadRequest, "baseUrl must be an absolute HTTPS URL");
+            return Result<Uri, string>.Failure("baseUrl must be an absolute HTTPS URL");
         }
 
         if (!string.Equals(baseUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
         {
-            return Fail(StatusCodes.Status400BadRequest, "baseUrl must use https");
+            return Result<Uri, string>.Failure("baseUrl must use https");
         }
 
         if (!IsRootOriginUri(baseUri))
         {
-            return Fail(StatusCodes.Status400BadRequest, "baseUrl must not include a path prefix, query, or fragment");
+            return Result<Uri, string>.Failure("baseUrl must not include a path prefix, query, or fragment");
         }
 
-        if (IsLoopbackOrWildcardHost(baseUri))
-        {
-            return Fail(StatusCodes.Status400BadRequest, "baseUrl must not target a loopback or wildcard address");
-        }
+        return IsLoopbackOrWildcardHost(baseUri)
+            ? Result<Uri, string>.Failure("baseUrl must not target a loopback or wildcard address")
+            : Result<Uri, string>.Success(baseUri);
+    }
 
-        string? pinnedPublicKey = PeerSyncJson.Text(bundle, "pinnedPublicKey");
-        Result<PeerPublicKeyBundle, string> parsedKey = PeerPublicKeyBundle.ParsePinned(pinnedPublicKey);
+    private static Result<PeerPublicKeyBundle, (int StatusCode, string Error)> ParseNewPublicKey(
+        JsonObject bundle,
+        string localKeyId,
+        RemotePeerRegistry existingPeers)
+    {
+        Result<PeerPublicKeyBundle, string> parsedKey = PeerPublicKeyBundle.ParsePinned(PeerSyncJson.Text(bundle, "pinnedPublicKey"));
         if (parsedKey.IsFailure)
         {
-            return Fail(StatusCodes.Status400BadRequest, parsedKey.Error);
+            return Fail<PeerPublicKeyBundle>(StatusCodes.Status400BadRequest, parsedKey.Error);
         }
 
         if (string.Equals(parsedKey.Value.KeyId, localKeyId, StringComparison.Ordinal))
         {
-            return Fail(StatusCodes.Status400BadRequest, "cannot pair a peer using this machine's own public key");
+            return Fail<PeerPublicKeyBundle>(StatusCodes.Status400BadRequest, "cannot pair a peer using this machine's own public key");
         }
 
-        if (existingPeers.ForKeyId(parsedKey.Value.KeyId) is RemotePeerConfiguration keyOwner)
-        {
-            return Fail(
+        return existingPeers.ForKeyId(parsedKey.Value.KeyId) is RemotePeerConfiguration keyOwner
+            ? Fail<PeerPublicKeyBundle>(
                 StatusCodes.Status409Conflict,
-                "pinnedPublicKey is already paired with remote peer '" + keyOwner.Machine.Value + "'");
-        }
+                "pinnedPublicKey is already paired with remote peer '" + keyOwner.Machine.Value + "'")
+            : Result<PeerPublicKeyBundle, (int StatusCode, string Error)>.Success(parsedKey.Value);
+    }
 
-        string label = machine.Value.Value;
-        if (bundle.TryGetPropertyValue("label", out JsonNode? labelNode) && labelNode is not null)
+    private static JsonObject WithoutNullFields(JsonObject body)
+    {
+        JsonObject present = body.DeepClone().AsObject();
+        foreach ((string name, _) in body.Where(static field => field.Value is null))
         {
-            Result<string, string> parsedLabel = ParseLabel(labelNode);
-            if (parsedLabel.IsFailure)
-            {
-                return Fail(StatusCodes.Status400BadRequest, parsedLabel.Error);
-            }
-
-            label = parsedLabel.Value;
+            present.Remove(name);
         }
 
-        PeerScope scope = PeerScope.ReadOnlyTelemetry;
-        if (bundle.TryGetPropertyValue("scope", out JsonNode? scopeNode) && scopeNode is not null)
-        {
-            Result<PeerScope, string> parsedScope = ParseScope(scopeNode);
-            if (parsedScope.IsFailure)
-            {
-                return Fail(StatusCodes.Status400BadRequest, parsedScope.Error);
-            }
-
-            scope = parsedScope.Value;
-        }
-
-        List<SideName> sides = [];
-        if (bundle.TryGetPropertyValue("sides", out JsonNode? sidesNode) && sidesNode is not null)
-        {
-            Result<List<SideName>, string> parsedSides = ParseSideArray(sidesNode, "sides");
-            if (parsedSides.IsFailure)
-            {
-                return Fail(StatusCodes.Status400BadRequest, parsedSides.Error);
-            }
-
-            sides = parsedSides.Value;
-        }
-
-        IReadOnlyList<SideName> inboundSides = defaultInboundSides;
-        if (bundle.TryGetPropertyValue("inboundSides", out JsonNode? inboundSidesNode) && inboundSidesNode is not null)
-        {
-            Result<List<SideName>, string> parsedInbound = ParseSideArray(inboundSidesNode, "inboundSides");
-            if (parsedInbound.IsFailure)
-            {
-                return Fail(StatusCodes.Status400BadRequest, parsedInbound.Error);
-            }
-
-            inboundSides = parsedInbound.Value;
-        }
-
-        bool paused = false;
-        if (bundle.TryGetPropertyValue("paused", out JsonNode? pausedNode) && pausedNode is not null)
-        {
-            Result<bool, string> parsedPaused = ParseBool(pausedNode, "paused");
-            if (parsedPaused.IsFailure)
-            {
-                return Fail(StatusCodes.Status400BadRequest, parsedPaused.Error);
-            }
-
-            paused = parsedPaused.Value;
-        }
-
-        return Result<RemotePeerConfiguration, (int StatusCode, string Error)>.Success(
-            new RemotePeerConfiguration(
-                machine.Value,
-                label,
-                new RemotePeerEndpoint(PeerTransportKind.DirectMesh, baseUri, parsedKey.Value.ToPinnedString()),
-                new RemotePeerPolicy(scope, sides, RemotePeerPolicy.DefaultCommitBudget, inboundSides),
-                paused));
+        return present;
     }
 
     private static Result<string, string> ParseLabel(JsonNode? node) =>
@@ -728,8 +760,8 @@ internal static class FleetManagementEndpoints
         outcome.DurationMs,
         outcome.Error);
 
-    private static Result<RemotePeerConfiguration, (int StatusCode, string Error)> Fail(int statusCode, string error) =>
-        Result<RemotePeerConfiguration, (int StatusCode, string Error)>.Failure((statusCode, error));
+    private static Result<T, (int StatusCode, string Error)> Fail<T>(int statusCode, string error) =>
+        Result<T, (int StatusCode, string Error)>.Failure((statusCode, error));
 
     internal sealed record PairingBundleView(
         string Machine,

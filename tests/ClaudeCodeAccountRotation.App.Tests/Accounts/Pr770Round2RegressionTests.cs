@@ -359,15 +359,17 @@ public sealed class Pr770Round2RegressionTests
             Token);
 
         FleetCiDelegationService delegation = mesh.Desktop.Services.GetRequiredService<FleetCiDelegationService>();
+        LocalCiAccess localAccess = new(
+            mesh.Desktop.Services.GetRequiredService<RosterFile>(),
+            mesh.Desktop.Services.GetRequiredService<ISecretStore>(),
+            mesh.Desktop.Services.GetRequiredService<ICiSecretWriter>(),
+            mesh.Desktop.Services.GetRequiredService<IGhApiReader>());
         IResult? unsupported = await delegation.TryDelegateSingleAssignAsync(
             acct,
             wantToken: true,
             wantKey: false,
             new JsonObject { ["dryRun"] = true, ["halves"] = "token", ["role"] = new JsonObject { ["prefix"] = "REVIEWS", ["organization"] = "octo" } },
-            mesh.Desktop.Services.GetRequiredService<RosterFile>(),
-            mesh.Desktop.Services.GetRequiredService<ISecretStore>(),
-            mesh.Desktop.Services.GetRequiredService<ICiSecretWriter>(),
-            mesh.Desktop.Services.GetRequiredService<IGhApiReader>(),
+            localAccess,
             Token);
         unsupported.ShouldNotBeNull();
         (unsupported as IStatusCodeHttpResult)!.StatusCode.ShouldBe(StatusCodes.Status409Conflict);
@@ -395,10 +397,7 @@ public sealed class Pr770Round2RegressionTests
             wantToken: true,
             wantKey: false,
             new JsonObject { ["dryRun"] = true, ["halves"] = "token", ["role"] = new JsonObject { ["prefix"] = "REVIEWS", ["organization"] = "octo" } },
-            mesh.Desktop.Services.GetRequiredService<RosterFile>(),
-            mesh.Desktop.Services.GetRequiredService<ISecretStore>(),
-            mesh.Desktop.Services.GetRequiredService<ICiSecretWriter>(),
-            mesh.Desktop.Services.GetRequiredService<IGhApiReader>(),
+            localAccess,
             Token);
         unconfirmed.ShouldNotBeNull();
         (unconfirmed as IStatusCodeHttpResult)!.StatusCode.ShouldBe(StatusCodes.Status502BadGateway);

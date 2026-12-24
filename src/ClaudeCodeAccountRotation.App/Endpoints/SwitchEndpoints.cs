@@ -43,76 +43,66 @@ internal static class SwitchEndpoints
             return Results.Ok(new RemoteControlView(remoteControl.Name, running.IsSuccess ? running.Value : null, running.IsFailure ? running.Error : null));
         });
 
-        mutations.MapPost("/accounts/{email}/switch", static async (
-            string email,
-            LiveDirectorySwitch executor,
-            RateLimitsTeeFileReader tee,
-            DashboardState state,
-            QuotaRefreshWorker worker,
-            QuotaRefresh refresh,
-            IRemoteControlTask remoteControl,
-            RemoteControlRestartLock restartLock,
-            ProfileFolderStore profiles,
-            ClaudeStateFile stateFile,
-            ICredentialPairStore pairs,
-            SharedStoreSlots slots,
-            LiveOwnerRecord liveOwner,
-            RosterFile rosterFile,
-            ParkedFamilyHandoffService handoffService,
-            PeerSyncTrigger syncTrigger,
-            AppTelemetry telemetry,
-            DiagnosticsRingBuffer diagnostics,
-            AppEventBus eventBus,
-            CancellationToken cancellationToken) =>
+        mutations.MapPost("/accounts/{email}/switch", HandleSwitchAsync);
+    }
+
+    internal sealed record LocalSwitchServices(
+        LiveDirectorySwitch Executor,
+        RateLimitsTeeFileReader Tee,
+        DashboardState State,
+        QuotaRefreshWorker Worker,
+        QuotaRefresh Refresh,
+        IRemoteControlTask RemoteControl,
+        RemoteControlRestartLock RestartLock,
+        ProfileFolderStore Profiles,
+        ClaudeStateFile StateFile,
+        ICredentialPairStore Pairs,
+        SharedStoreSlots Slots,
+        LiveOwnerRecord LiveOwner,
+        RosterFile RosterFile,
+        ParkedFamilyHandoffService HandoffService,
+        PeerSyncTrigger SyncTrigger,
+        AppTelemetry Telemetry,
+        DiagnosticsRingBuffer Diagnostics,
+        AppEventBus EventBus);
+
+    private static async Task<IResult> HandleSwitchAsync(
+        string email,
+        [AsParameters] LocalSwitchServices services,
+        CancellationToken cancellationToken)
+    {
+        Result<AccountEmail, string> target = AccountEmail.Parse(email);
+        if (target.IsFailure)
         {
-            Result<AccountEmail, string> target = AccountEmail.Parse(email);
-            if (target.IsFailure)
-            {
-                return Results.BadRequest(new { error = target.Error });
-            }
+            return Results.BadRequest(new { error = target.Error });
+        }
 
-            using Activity? activity = telemetry.StartActivity("switch.local");
-            long started = Stopwatch.GetTimestamp();
+        using Activity? activity = services.Telemetry.StartActivity("switch.local");
+        long started = Stopwatch.GetTimestamp();
 
-            await worker.YieldAsync(cancellationToken);
+        await services.Worker.YieldAsync(cancellationToken);
 
-            Result<Unit, SwitchRefusal> retried = await refresh.RetryPausedLoginAsync(target.Value, cancellationToken);
-            if (retried.IsFailure)
-            {
-                RecordSwitchRefusal(telemetry, diagnostics, retried.Error, started);
-                return Refused(retried.Error);
-            }
+        Result<Unit, SwitchRefusal> retried = await services.Refresh.RetryPausedLoginAsync(target.Value, cancellationToken);
+        if (retried.IsFailure)
+        {
+            RecordSwitchRefusal(services.Telemetry, services.Diagnostics, retried.Error, started);
+            return Refused(retried.Error);
+        }
 
-            if (!restartLock.TryEnter())
-            {
-                RecordSwitchRefusal(telemetry, diagnostics, SwitchRefusal.MutationInProgress, started);
-                return Refused(SwitchRefusal.MutationInProgress);
-            }
+        if (!services.RestartLock.TryEnter())
+        {
+            RecordSwitchRefusal(services.Telemetry, services.Diagnostics, SwitchRefusal.MutationInProgress, started);
+            return Refused(SwitchRefusal.MutationInProgress);
+        }
 
-            try
-            {
-                return await SwitchAndRestartAsync(
-                    target.Value,
-                    executor,
-                    tee,
-                    state,
-                    remoteControl,
-                    rosterFile,
-                    handoffService,
-                    syncTrigger,
-                    telemetry,
-                    diagnostics,
-                    eventBus,
-                    started,
-                    () => SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
-                        target.Value, profiles, stateFile, pairs, slots, liveOwner, cancellationToken),
-                    cancellationToken);
-            }
-            finally
-            {
-                restartLock.Release();
-            }
-        });
+        try
+        {
+            return await SwitchAndRestartAsync(target.Value, services, started, cancellationToken);
+        }
+        finally
+        {
+            services.RestartLock.Release();
+        }
     }
 
     private static void RecordSwitchRefusal(AppTelemetry telemetry, DiagnosticsRingBuffer diagnostics, SwitchRefusal refusal, long startedTimestamp)
@@ -125,33 +115,23 @@ internal static class SwitchEndpoints
 
     private static async Task<IResult> SwitchAndRestartAsync(
         AccountEmail target,
-        LiveDirectorySwitch executor,
-        RateLimitsTeeFileReader tee,
-        DashboardState state,
-        IRemoteControlTask remoteControl,
-        RosterFile rosterFile,
-        ParkedFamilyHandoffService handoffService,
-        PeerSyncTrigger syncTrigger,
-        AppTelemetry telemetry,
-        DiagnosticsRingBuffer diagnostics,
-        AppEventBus eventBus,
+        LocalSwitchServices services,
         long startedTimestamp,
-        Func<Task<IReadOnlyList<string>>> readActiveHolders,
         CancellationToken cancellationToken)
     {
-        Result<bool, string> remoteControlState = await remoteControl.IsRunningAsync(cancellationToken);
+        Result<bool, string> remoteControlState = await services.RemoteControl.IsRunningAsync(cancellationToken);
         bool remoteControlWasRunning = remoteControlState.IsFailure || remoteControlState.Value;
 
-        StatuslineSnapshot? before = await tee.ReadAsync(cancellationToken);
-        Result<SwitchOutcome, SwitchRefusal> outcome = await executor.SwitchToAsync(target, cancellationToken);
+        StatuslineSnapshot? before = await services.Tee.ReadAsync(cancellationToken);
+        Result<SwitchOutcome, SwitchRefusal> outcome = await services.Executor.SwitchToAsync(target, cancellationToken);
         if (outcome.IsFailure
             && outcome.Error is SwitchRefusal.TargetHasNoCredentials or SwitchRefusal.NoFreeSessionFamily or SwitchRefusal.HeldByOtherSide
-            && (await rosterFile.ReadAsync(cancellationToken)).Find(target) is not null)
+            && (await services.RosterFile.ReadAsync(cancellationToken)).Find(target) is not null)
         {
-            Result<ParkedFamilyPullResult, string> pulled = await handoffService.TryPullFromFleetAsync(target, cancellationToken);
+            Result<ParkedFamilyPullResult, string> pulled = await services.HandoffService.TryPullFromFleetAsync(target, cancellationToken);
             if (pulled.IsSuccess)
             {
-                outcome = await executor.SwitchToAsync(target, cancellationToken);
+                outcome = await services.Executor.SwitchToAsync(target, cancellationToken);
             }
         }
 
@@ -160,23 +140,24 @@ internal static class SwitchEndpoints
             PreSwitchWindows? windows = before is null
                 ? null
                 : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
-            state.Publish(current => current with { PreSwitchWindows = windows });
-            syncTrigger.NotifyLocalMutation();
+            services.State.Publish(current => current with { PreSwitchWindows = windows });
+            services.SyncTrigger.NotifyLocalMutation();
         }
 
         if (outcome.IsFailure)
         {
-            RecordSwitchRefusal(telemetry, diagnostics, outcome.Error, startedTimestamp);
+            RecordSwitchRefusal(services.Telemetry, services.Diagnostics, outcome.Error, startedTimestamp);
             IReadOnlyList<string>? holders = outcome.Error == SwitchRefusal.NoFreeSessionFamily
-                ? await readActiveHolders()
+                ? await SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
+                    target, services.Profiles, services.StateFile, services.Pairs, services.Slots, services.LiveOwner, cancellationToken)
                 : null;
             return Refused(outcome.Error, holders);
         }
 
-        telemetry.RecordSwitch("local", succeeded: true, Stopwatch.GetElapsedTime(startedTimestamp).TotalMilliseconds);
+        services.Telemetry.RecordSwitch("local", succeeded: true, Stopwatch.GetElapsedTime(startedTimestamp).TotalMilliseconds);
 
         SwitchOutcome done = outcome.Value;
-        _ = eventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
+        _ = services.EventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
         {
             ["scope"] = "local",
             ["side"] = PeerV2ImportHandler.LocalSideName.Value,
@@ -184,7 +165,7 @@ internal static class SwitchEndpoints
             ["previousAccount"] = done.ParkedAs?.Value,
         });
         (bool restarted, string? warning) = remoteControlWasRunning
-            ? await RestartRemoteControlAsync(remoteControl, done, startIfStopped: remoteControlState.IsSuccess)
+            ? await RestartRemoteControlAsync(services.RemoteControl, done, startIfStopped: remoteControlState.IsSuccess)
             : (false, null);
         return Results.Ok(new SwitchOutcomeView(
             done.Now.Value,

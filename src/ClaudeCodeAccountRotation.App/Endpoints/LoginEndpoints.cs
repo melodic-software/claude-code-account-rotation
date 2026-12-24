@@ -31,84 +31,9 @@ internal static class LoginEndpoints
             // https://learn.microsoft.com/en-us/aspnet/core/fundamentals/minimal-apis/parameter-binding#optional-parameters
             bool? supersede,
             string? browserTarget,
-            RosterFile rosterFile,
-            ProfileFolderStore profiles,
-            ClaudeStateFile stateFile,
-            ILoginSessionRunner runner,
-            IBrowserLauncher browsers,
-            SharedStoreSlots slots,
-            WslSwitch coordinator,
-            TimeProvider clock,
+            [AsParameters] LoginServices services,
             CancellationToken cancellationToken) =>
-        {
-            Result<BrowserTarget, string> targetBrowser = await ResolveBrowserTargetAsync(httpRequest, browserTarget, cancellationToken);
-            if (targetBrowser.IsFailure)
-            {
-                return Results.BadRequest(new { error = targetBrowser.Error });
-            }
-
-            Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
-            if (parsed.IsFailure)
-            {
-                return Results.BadRequest(new { error = parsed.Error });
-            }
-
-            AccountEmail target = parsed.Value;
-            RosterEntry? entry = (await rosterFile.ReadAsync(cancellationToken)).Find(target);
-            if (entry is null)
-            {
-                return NotOnRosterForBrowser(target);
-            }
-
-            if ((await stateFile.ReadAccountBlockAsync(cancellationToken))?.Email == target)
-            {
-                return Refused("AccountIsLive", "That account is already logged in on this machine; switch away from it before logging it in again.");
-            }
-
-            ParkedProfile folder = await profiles.EnsureFolderAsync(target, cancellationToken);
-
-            AccountEmail? liveAccount = (await stateFile.ReadAccountBlockAsync(cancellationToken))?.Email;
-            SlotSnapshot? slot = await slots.ReadAsync(target, folder.FolderPath, folder.HasCredentials, new WindowsHold(liveAccount, null), cancellationToken);
-            if (slot is { State: SlotState.InTransit })
-            {
-                return Refused("SlotInTransit", "A hand-off for that account is in flight; nothing may log it in again until that settles.");
-            }
-
-            if (slot is { State: SlotState.HeldElsewhere, Record: HolderRecord held })
-            {
-                string holderLocation = held.Machine is MachineId remoteMachine && !slots.IsLocalMachineHolder(held)
-                    ? remoteMachine.Value + "/" + held.Side.Value
-                    : "The " + held.Side.Value + " side";
-                if (supersede != true)
-                {
-                    return Refused("HeldByOtherSide", holderLocation + " holds that account; switch it away there first, or log in again here to supersede the family it holds.");
-                }
-
-                RemotePeerSwitch remoteCoordinator = httpRequest.HttpContext.RequestServices.GetRequiredService<RemotePeerSwitch>();
-                HolderAvailability availability = await CheckHolderAvailabilityAsync(held, slots, coordinator, remoteCoordinator, cancellationToken);
-                if (availability == HolderAvailability.Online)
-                {
-                    return Refused("SideIsOnline", holderLocation + " is answering, so switch that account away there instead; superseding it would make a second token family for no reason.");
-                }
-
-                if (availability == HolderAvailability.Unreachable)
-                {
-                    return Refused("RemoteUnreachable", holderLocation + " could not be reached to confirm it is offline; restore connectivity or switch that account away there before superseding.");
-                }
-
-                await slots.SupersedeAsync(folder.FolderPath, held with { Since = clock.GetUtcNow() }, cancellationToken);
-            }
-
-            Result<LoginSession, string> started = await runner.StartAsync(target, folder.FolderPath, cancellationToken);
-            if (started.IsFailure)
-            {
-                return Refused("LoginCouldNotStart", started.Error);
-            }
-
-            LoginSession session = started.Value;
-            string? browserError = targetBrowser.Value == BrowserTarget.Caller ? null : OpenSignIn(browsers, entry, session);
-            return Results.Ok(View(session, browserError));
-        });
+            await StartAsync(httpRequest, email, supersede == true, browserTarget, services, cancellationToken));
 
         mutations.MapPost("/login-sessions/{id}/code", static async (
             string id,
@@ -134,6 +59,104 @@ internal static class LoginEndpoints
             runner.Status(new LoginSessionId(id)) is LoginSession session
                 ? Results.Ok(View(session, browserError: null))
                 : Results.NotFound(new { error = "no login session with that id is running" }));
+    }
+
+    internal sealed record LoginServices(
+        RosterFile RosterFile,
+        ProfileFolderStore Profiles,
+        ClaudeStateFile StateFile,
+        ILoginSessionRunner Runner,
+        IBrowserLauncher Browsers,
+        SharedStoreSlots Slots,
+        WslSwitch Coordinator,
+        TimeProvider Clock);
+
+    private static async Task<IResult> StartAsync(
+        HttpRequest httpRequest,
+        string email,
+        bool supersede,
+        string? browserTarget,
+        LoginServices services,
+        CancellationToken cancellationToken)
+    {
+        Result<BrowserTarget, string> targetBrowser = await ResolveBrowserTargetAsync(httpRequest, browserTarget, cancellationToken);
+        if (targetBrowser.IsFailure)
+        {
+            return Results.BadRequest(new { error = targetBrowser.Error });
+        }
+
+        Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
+        if (parsed.IsFailure)
+        {
+            return Results.BadRequest(new { error = parsed.Error });
+        }
+
+        AccountEmail target = parsed.Value;
+        RosterEntry? entry = (await services.RosterFile.ReadAsync(cancellationToken)).Find(target);
+        if (entry is null)
+        {
+            return NotOnRosterForBrowser(target);
+        }
+
+        if ((await services.StateFile.ReadAccountBlockAsync(cancellationToken))?.Email == target)
+        {
+            return Refused("AccountIsLive", "That account is already logged in on this machine; switch away from it before logging it in again.");
+        }
+
+        ParkedProfile folder = await services.Profiles.EnsureFolderAsync(target, cancellationToken);
+
+        AccountEmail? liveAccount = (await services.StateFile.ReadAccountBlockAsync(cancellationToken))?.Email;
+        SlotSnapshot? slot = await services.Slots.ReadAsync(target, folder.FolderPath, folder.HasCredentials, new WindowsHold(liveAccount, null), cancellationToken);
+        if (slot is { State: SlotState.InTransit })
+        {
+            return Refused("SlotInTransit", "A hand-off for that account is in flight; nothing may log it in again until that settles.");
+        }
+
+        if (slot is { State: SlotState.HeldElsewhere, Record: HolderRecord held })
+        {
+            if (await SupersedeRefusalAsync(held, supersede, services, httpRequest.HttpContext.RequestServices, cancellationToken) is IResult refused)
+            {
+                return refused;
+            }
+
+            await services.Slots.SupersedeAsync(folder.FolderPath, held with { Since = services.Clock.GetUtcNow() }, cancellationToken);
+        }
+
+        Result<LoginSession, string> started = await services.Runner.StartAsync(target, folder.FolderPath, cancellationToken);
+        if (started.IsFailure)
+        {
+            return Refused("LoginCouldNotStart", started.Error);
+        }
+
+        LoginSession session = started.Value;
+        string? browserError = targetBrowser.Value == BrowserTarget.Caller ? null : OpenSignIn(services.Browsers, entry, session);
+        return Results.Ok(View(session, browserError));
+    }
+
+    private static async Task<IResult?> SupersedeRefusalAsync(
+        HolderRecord held,
+        bool supersede,
+        LoginServices services,
+        IServiceProvider provider,
+        CancellationToken cancellationToken)
+    {
+        string holderLocation = held.Machine is MachineId remoteMachine && !services.Slots.IsLocalMachineHolder(held)
+            ? remoteMachine.Value + "/" + held.Side.Value
+            : "The " + held.Side.Value + " side";
+        if (!supersede)
+        {
+            return Refused("HeldByOtherSide", holderLocation + " holds that account; switch it away there first, or log in again here to supersede the family it holds.");
+        }
+
+        RemotePeerSwitch remoteCoordinator = provider.GetRequiredService<RemotePeerSwitch>();
+        return await CheckHolderAvailabilityAsync(held, services.Slots, services.Coordinator, remoteCoordinator, cancellationToken) switch
+        {
+            HolderAvailability.Online =>
+                Refused("SideIsOnline", holderLocation + " is answering, so switch that account away there instead; superseding it would make a second token family for no reason."),
+            HolderAvailability.Unreachable =>
+                Refused("RemoteUnreachable", holderLocation + " could not be reached to confirm it is offline; restore connectivity or switch that account away there before superseding."),
+            _ => null,
+        };
     }
 
     private enum HolderAvailability

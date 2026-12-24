@@ -210,49 +210,40 @@ internal sealed partial class AppEventBus : IDisposable
     {
         if (node is JsonObject obj)
         {
-            List<string> keys = [.. obj.Select(static kvp => kvp.Key)];
-            foreach (string key in keys)
+            foreach (string key in obj.Select(static property => property.Key).ToList())
             {
-                JsonNode? child = obj[key];
-                if (child is JsonValue val && val.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text))
-                {
-                    string hashed = EmailAddressPattern().Replace(
-                        text,
-                        static match => AppTelemetry.FormatAccountTag(match.Value, hashAccountEmails: true));
-                    if (!string.Equals(hashed, text, StringComparison.Ordinal))
-                    {
-                        obj[key] = hashed;
-                    }
-                }
-                else if (child is JsonObject or JsonArray)
-                {
-                    HashEmailsRecursively(child);
-                }
+                HashEmailsIn(obj[key], hashed => obj[key] = hashed);
             }
+        }
+        else if (node is JsonArray array)
+        {
+            for (int index = 0; index < array.Count; index++)
+            {
+                int position = index;
+                HashEmailsIn(array[position], hashed => array[position] = hashed);
+            }
+        }
+    }
 
+    private static void HashEmailsIn(JsonNode? child, Action<string> replace)
+    {
+        if (child is JsonObject or JsonArray)
+        {
+            HashEmailsRecursively(child);
             return;
         }
 
-        if (node is JsonArray arr)
+        if (child is not JsonValue value || !value.TryGetValue(out string? text) || string.IsNullOrWhiteSpace(text))
         {
-            for (int index = 0; index < arr.Count; index++)
-            {
-                JsonNode? item = arr[index];
-                if (item is JsonValue val && val.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text))
-                {
-                    string hashed = EmailAddressPattern().Replace(
-                        text,
-                        static match => AppTelemetry.FormatAccountTag(match.Value, hashAccountEmails: true));
-                    if (!string.Equals(hashed, text, StringComparison.Ordinal))
-                    {
-                        arr[index] = hashed;
-                    }
-                }
-                else if (item is JsonObject or JsonArray)
-                {
-                    HashEmailsRecursively(item);
-                }
-            }
+            return;
+        }
+
+        string hashed = EmailAddressPattern().Replace(
+            text,
+            static match => AppTelemetry.FormatAccountTag(match.Value, hashAccountEmails: true));
+        if (!string.Equals(hashed, text, StringComparison.Ordinal))
+        {
+            replace(hashed);
         }
     }
 

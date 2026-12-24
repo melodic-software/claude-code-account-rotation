@@ -206,17 +206,7 @@ internal static class GhApiReads
                     new GhApiFailure("GitHub's secret list for " + target.Owner + " was not in the shape its documentation gives", RateLimited: false));
             }
 
-            foreach (JsonNode? item in listed)
-            {
-                if (item?["name"] is JsonValue name && name.TryGetValue(out string? secretName))
-                {
-                    DateTimeOffset? updatedAt = item["updated_at"] is JsonValue updated && updated.TryGetValue(out string? stamp)
-                        && DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed)
-                            ? parsed
-                            : null;
-                    secrets.Add(new ListedSecret(secretName, updatedAt));
-                }
-            }
+            secrets.AddRange(listed.Select(ReadListedSecret).OfType<ListedSecret>());
 
             if (listed.Count < PageSize)
             {
@@ -228,6 +218,20 @@ internal static class GhApiReads
             "the secret list for " + target.Owner + " ran past " + MaxPages.ToString(CultureInfo.InvariantCulture)
             + " pages, so the check read none of it rather than part",
             RateLimited: false));
+    }
+
+    private static ListedSecret? ReadListedSecret(JsonNode? item)
+    {
+        if (item?["name"] is not JsonValue name || !name.TryGetValue(out string? secretName))
+        {
+            return null;
+        }
+
+        DateTimeOffset? updatedAt = item["updated_at"] is JsonValue updated && updated.TryGetValue(out string? stamp)
+            && DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed)
+                ? parsed
+                : null;
+        return new ListedSecret(secretName, updatedAt);
     }
 
     public static async Task<Result<SecretTarget, GhApiFailure>> ReadAccessAsync(
@@ -262,19 +266,22 @@ internal static class GhApiReads
         }
 
         string? visibility = read.Value["visibility"] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
-        switch (visibility)
+        return visibility switch
         {
-            case "all":
-                return Result<SecretTarget, GhApiFailure>.Success(new SecretTarget(secret, OrgSecretVisibility.All, []));
-            case "private":
-                return Result<SecretTarget, GhApiFailure>.Success(new SecretTarget(secret, OrgSecretVisibility.Private, []));
-            case "selected":
-                break;
-            default:
-                return Result<SecretTarget, GhApiFailure>.Failure(
-                    new GhApiFailure("GitHub gave " + secret + " no visibility this tool knows, so it was not set", RateLimited: false));
-        }
+            "all" => Result<SecretTarget, GhApiFailure>.Success(new SecretTarget(secret, OrgSecretVisibility.All, [])),
+            "private" => Result<SecretTarget, GhApiFailure>.Success(new SecretTarget(secret, OrgSecretVisibility.Private, [])),
+            "selected" => await ReadSelectedAccessAsync(reader, secret, path, cancellationToken),
+            _ => Result<SecretTarget, GhApiFailure>.Failure(
+                new GhApiFailure("GitHub gave " + secret + " no visibility this tool knows, so it was not set", RateLimited: false)),
+        };
+    }
 
+    private static async Task<Result<SecretTarget, GhApiFailure>> ReadSelectedAccessAsync(
+        IGhApiReader reader,
+        CiTokenSecret secret,
+        string path,
+        CancellationToken cancellationToken)
+    {
         List<string> repositories = [];
         for (int page = 1; page <= MaxPages; page++)
         {
@@ -385,11 +392,16 @@ internal static class GhApiReads
             return Result<VariableVisibility, GhApiFailure>.Failure(new GhApiFailure("GitHub gave no visibility GitHub documents for " + path, RateLimited: false));
         }
 
-        if (kind != "selected")
-        {
-            return Result<VariableVisibility, GhApiFailure>.Success(new VariableVisibility(kind, []));
-        }
+        return kind == "selected"
+            ? await ReadSelectedVisibilityAsync(reader, path, cancellationToken)
+            : Result<VariableVisibility, GhApiFailure>.Success(new VariableVisibility(kind, []));
+    }
 
+    private static async Task<Result<VariableVisibility, GhApiFailure>> ReadSelectedVisibilityAsync(
+        IGhApiReader reader,
+        string path,
+        CancellationToken cancellationToken)
+    {
         List<long> ids = [];
         for (int page = 1; page <= MaxPages; page++)
         {
@@ -419,7 +431,7 @@ internal static class GhApiReads
 
             if (repositories.Count < PageSize)
             {
-                return Result<VariableVisibility, GhApiFailure>.Success(new VariableVisibility(kind, ids));
+                return Result<VariableVisibility, GhApiFailure>.Success(new VariableVisibility("selected", ids));
             }
         }
 

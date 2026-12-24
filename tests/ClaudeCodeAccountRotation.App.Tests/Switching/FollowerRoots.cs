@@ -84,10 +84,8 @@ internal sealed class FollowerRoots : IDisposable
         SwitchOptions resolved = options ?? Options();
         return new FollowerImport(
             resolved,
-            Pairs(),
-            Journal(),
+            new FollowerFiles(Pairs(), Journal(), stateFile ?? StateFile()),
             Reconciler(resolved),
-            stateFile ?? StateFile(),
             gate ?? Gate,
             Clock,
             NullLogger<FollowerImport>.Instance)
