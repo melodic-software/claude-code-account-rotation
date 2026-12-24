@@ -137,9 +137,7 @@ internal static class SwitchEndpoints
 
         if (outcome.IsSuccess)
         {
-            PreSwitchWindows? windows = before is null
-                ? null
-                : new PreSwitchWindows(before.FiveHourResetsAt, before.SevenDayResetsAt);
+            var windows = PreSwitchWindows.From(before);
             services.State.Publish(current => current with { PreSwitchWindows = windows });
             services.SyncTrigger.NotifyLocalMutation();
         }

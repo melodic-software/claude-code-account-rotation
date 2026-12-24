@@ -218,7 +218,7 @@ internal sealed partial class LaneHistoryFile : IDisposable
         }
     }
 
-    private static List<(LaneHistoryEntry Entry, string Key)> OrderedAfter(
+    internal static List<(LaneHistoryEntry Entry, string Key)> OrderedAfter(
         IReadOnlyList<LaneHistoryEntry> entries,
         DateTimeOffset? since,
         string? afterKey)

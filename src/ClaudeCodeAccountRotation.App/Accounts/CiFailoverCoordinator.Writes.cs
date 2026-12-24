@@ -19,7 +19,7 @@ internal sealed partial class CiFailoverCoordinator
         List<BurnCandidate> candidates = [];
         foreach (RosterEntry entry in search.Roster.Entries)
         {
-            IReadOnlyList<UsageLimit> limits = ci.Quota.MergedFor(entry.Email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
+            IReadOnlyList<UsageLimit> limits = ci.Quota.MergedLimitsFor(entry.Email);
             candidates.Add(BurnCandidate.From(entry, limits, search.Now, rosterOrder: candidates.Count) with
             {
                 HasStoredCiToken = await HasUsableTokenAsync(entry, search, cancellationToken),
@@ -54,8 +54,8 @@ internal sealed partial class CiFailoverCoordinator
         }
 
         ExtraUsageState? extraUsage = ci.Quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
-        return await IsStoredAsync(SecretKind.ConsoleApiKey, entry.Email, cancellationToken)
-            && ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, search.Now, search.ActiveHolders, search.ConflictPolicy).Eligible;
+        return ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, search.Now, search.ActiveHolders, search.ConflictPolicy).Eligible
+            && await IsStoredAsync(SecretKind.ConsoleApiKey, entry.Email, cancellationToken);
     }
 
     private async Task<bool> IsStoredAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)

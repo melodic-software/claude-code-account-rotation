@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -52,13 +53,7 @@ internal static partial class RosterEndpoints
 
         bool hasMore = filtered.Count > pageLimit;
         List<LaneHistoryEntry> page = [.. filtered.Take(pageLimit)];
-        string? nextCursor = null;
-        if (hasMore && page.Count > 0)
-        {
-            LaneHistoryEntry last = page[^1];
-            LaneHistoryBatch pageBatch = new(page, last.At, HasMore: true, EstimatedBytes: 0, NextAfterKey: last.DeduplicationKey());
-            nextCursor = EncodeLaneHistoryCursor(pageBatch);
-        }
+        string? nextCursor = hasMore ? EncodeLaneHistoryCursor(page[^1]) : null;
 
         return Results.Ok(new JsonObject
         {
@@ -90,31 +85,12 @@ internal static partial class RosterEndpoints
         IReadOnlyList<LaneHistoryEntry> entries,
         bool descending)
     {
-        HashSet<string> seen = new(StringComparer.Ordinal);
-        List<(LaneHistoryEntry Entry, string Key)> ordered = [];
-        foreach (LaneHistoryEntry entry in entries)
+        List<(LaneHistoryEntry Entry, string Key)> ordered = LaneHistoryFile.OrderedAfter(entries, since: null, afterKey: null);
+        if (descending)
         {
-            string key = entry.DeduplicationKey();
-            if (seen.Add(key))
-            {
-                ordered.Add((entry, key));
-            }
+            ordered.Reverse();
         }
 
-        ordered.Sort((left, right) =>
-        {
-            int atCompare = descending
-                ? right.Entry.At.CompareTo(left.Entry.At)
-                : left.Entry.At.CompareTo(right.Entry.At);
-            if (atCompare != 0)
-            {
-                return atCompare;
-            }
-
-            return descending
-                ? string.CompareOrdinal(right.Key, left.Key)
-                : string.CompareOrdinal(left.Key, right.Key);
-        });
         return ordered;
     }
 
@@ -158,20 +134,15 @@ internal static partial class RosterEndpoints
             || (entryAt == cursorAt && (cursorAfterKey is null || string.CompareOrdinal(entryKey, cursorAfterKey) > 0));
     }
 
-    private static string? EncodeLaneHistoryCursor(LaneHistoryBatch batch)
+    private static string EncodeLaneHistoryCursor(LaneHistoryEntry last)
     {
-        if (batch.NextCursor is not DateTimeOffset nextAt)
-        {
-            return null;
-        }
-
         JsonObject payload = new()
         {
-            ["at"] = nextAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
-            ["afterKey"] = batch.NextAfterKey,
+            ["at"] = last.At.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            ["afterKey"] = last.DeduplicationKey(),
         };
         byte[] bytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
-        return Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        return Base64Url.EncodeToString(bytes);
     }
 
     private static bool TryDecodeLaneHistoryCursor(string token, out DateTimeOffset at, out string? afterKey)

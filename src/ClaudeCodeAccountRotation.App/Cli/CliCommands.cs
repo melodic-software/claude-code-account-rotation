@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -88,16 +89,7 @@ internal static class CliCommands
             }
         }
 
-        string actor = "cli";
-        if (!string.IsNullOrWhiteSpace(spec.Actor))
-        {
-            actor = spec.Actor;
-        }
-        else if (!string.IsNullOrWhiteSpace(spec.ClientSource))
-        {
-            actor = spec.ClientSource;
-        }
-
+        string actor = string.IsNullOrWhiteSpace(spec.Actor) ? "cli" : spec.Actor;
         request.Headers.TryAddWithoutValidation(Observability.RequestTelemetryMiddleware.ActorHeaderName, actor);
 
         if (!string.IsNullOrWhiteSpace(spec.IfNoneMatch))
@@ -160,34 +152,31 @@ internal static class CliCommands
     }
 
     internal static string BuildStatusPath(string? machine) =>
-        string.IsNullOrWhiteSpace(machine)
-            ? "/api/status"
-            : "/api/status?machine=" + Uri.EscapeDataString(machine.Trim());
+        BuildQueryPath("/api/status", ("machine", machine));
 
     internal static string BuildDiagnosticsPath(string? machine, int? limit) =>
-        BuildDiagnosticsPathRaw(
-            machine,
-            limit is int lim && lim > 0 ? lim.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+        BuildQueryPath("/api/diagnostics", ("limit", FormatPositiveInt(limit)), ("machine", machine));
 
-    private static string BuildDiagnosticsPathRaw(string? machine, string? limit)
+    internal static string? FormatPositiveInt(int? value) =>
+        value is int parsed && parsed > 0 ? parsed.ToString(CultureInfo.InvariantCulture) : null;
+
+    internal static string BuildQueryPath(string basePath, params (string Key, string? Value)[] parameters)
     {
         List<string> parts = [];
-        if (!string.IsNullOrWhiteSpace(limit))
+        foreach ((string key, string? value) in parameters)
         {
-            parts.Add("limit=" + Uri.EscapeDataString(limit));
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                parts.Add(key + "=" + Uri.EscapeDataString(value.Trim()));
+            }
         }
 
-        if (!string.IsNullOrWhiteSpace(machine))
-        {
-            parts.Add("machine=" + Uri.EscapeDataString(machine.Trim()));
-        }
-
-        return parts.Count == 0 ? "/api/diagnostics" : "/api/diagnostics?" + string.Join('&', parts);
+        return parts.Count == 0 ? basePath : basePath + "?" + string.Join('&', parts);
     }
 
     private static Result<CliRequest, string> BuildDiagnosticsRequest(IReadOnlyList<string> args)
     {
-        string? limit = null;
+        int? limit = null;
         string? machine = null;
         int index = 0;
         while (index < args.Count)
@@ -196,9 +185,9 @@ internal static class CliCommands
             switch (arg)
             {
                 case "--limit" when OptionValue(args, index) is string parsedLimit
-                    && int.TryParse(parsedLimit, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int numericLimit)
+                    && int.TryParse(parsedLimit, NumberStyles.None, CultureInfo.InvariantCulture, out int numericLimit)
                     && numericLimit > 0:
-                    limit = numericLimit.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    limit = numericLimit;
                     index++;
                     break;
                 case "--limit":
@@ -218,7 +207,7 @@ internal static class CliCommands
             index++;
         }
 
-        return Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, BuildDiagnosticsPathRaw(machine, limit), null));
+        return Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, BuildDiagnosticsPath(machine, limit), null));
     }
 
     private static Result<CliRequest, string> BuildRefreshRequest(IReadOnlyList<string> args)

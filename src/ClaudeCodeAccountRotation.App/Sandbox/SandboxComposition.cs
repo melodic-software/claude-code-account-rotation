@@ -316,7 +316,7 @@ internal static class SandboxComposition
                 Roster roster = await rosterFile.ReadAsync(cancellationToken);
                 IReadOnlyList<UsageAlert> alerts = UsageAlerts.Evaluate(
                     roster,
-                    email => quota.MergedFor(email)?.Rows.Select(static r => r.Limit).ToList() ?? [],
+                    quota.MergedLimitsFor,
                     now);
                 quota.RecordAlerts(alerts, now);
             }

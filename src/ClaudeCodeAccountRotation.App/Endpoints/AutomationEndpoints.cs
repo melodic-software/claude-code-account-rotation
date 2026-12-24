@@ -75,9 +75,9 @@ internal static partial class AutomationEndpoints
         [AsParameters] StatusServices services,
         CancellationToken cancellationToken)
     {
-        if (ResolveRemotePeer(machine, services.RuntimeConfig, services.RemotePeers, out RemotePeerConfiguration? peer, out IResult? errorResult))
+        if (RemoteReadRefusal(machine, services.RuntimeConfig, services.RemotePeers, out RemotePeerConfiguration? peer) is IResult refusal)
         {
-            return errorResult!;
+            return refusal;
         }
 
         if (peer is not null)
@@ -94,19 +94,15 @@ internal static partial class AutomationEndpoints
                 return proxyError;
             }
 
-            string peerEtag = ComputeStablePeerStatusEtag(safeJson!);
-            http.Response.Headers.ETag = peerEtag;
-            http.Response.Headers.CacheControl = "no-store";
-            if (MatchesIfNoneMatch(http.Request, peerEtag))
-            {
-                return Results.StatusCode(StatusCodes.Status304NotModified);
-            }
-
-            return Results.Content(safeJson!, "application/json; charset=utf-8", Encoding.UTF8);
+            return ConditionalJson(http, ComputeStableStatusEtag(safeJson!), safeJson!);
         }
 
         (string etag, string json) = await BuildLocalStatusAsync(services, sanitizeForPeer: false, cancellationToken);
+        return ConditionalJson(http, etag, json);
+    }
 
+    private static IResult ConditionalJson(HttpContext http, string etag, string json)
+    {
         http.Response.Headers.ETag = etag;
         http.Response.Headers.CacheControl = "no-store";
         if (MatchesIfNoneMatch(http.Request, etag))
@@ -122,20 +118,11 @@ internal static partial class AutomationEndpoints
         bool sanitizeForPeer,
         CancellationToken cancellationToken)
     {
-        DashboardAssembler assembler = services.Assembler;
-        FleetRuntimeConfig runtimeConfig = services.RuntimeConfig;
-        QuotaState quota = services.Quota;
-        RosterFile rosterFile = services.RosterFile;
-        CiLaneAttributionStore attribution = services.Attribution;
-        DiagnosticsRingBuffer diagnostics = services.Diagnostics;
-        CiFailoverCoordinator failover = services.Failover;
-        FleetHolderReader holderReader = services.HolderReader;
-        TimeProvider clock = services.Clock;
-        DashboardView dash = await assembler.AssembleAsync(cancellationToken);
-        DateTimeOffset now = clock.GetUtcNow();
-        CiAutomationOptions policy = runtimeConfig.CiAutomation;
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
-        IReadOnlyList<FleetHolder> holders = await holderReader.ReadActiveHoldersAsync(cancellationToken);
+        DashboardView dash = await services.Assembler.AssembleAsync(cancellationToken);
+        DateTimeOffset now = services.Clock.GetUtcNow();
+        CiAutomationOptions policy = services.RuntimeConfig.CiAutomation;
+        Roster roster = await services.RosterFile.ReadAsync(cancellationToken);
+        IReadOnlyList<FleetHolder> holders = await services.HolderReader.ReadActiveHoldersAsync(cancellationToken);
 
         LocalMachine local = new(dash.MachineId ?? "local", dash.MachineLabel ?? "This machine", dash.LocalSide ?? "local");
 
@@ -156,29 +143,15 @@ internal static partial class AutomationEndpoints
             }),
         ];
 
-        List<object> stablePeers =
-        [
-            .. (dash.RemotePeers ?? []).Select(peer => (object)new
-            {
-                machineId = peer.MachineId,
-                label = peer.Label,
-                online = peer.Online,
-                paused = peer.Paused,
-                lastSyncedAt = peer.LastSyncedAt,
-                lastSeenAt = peer.LastSeenAt,
-                versionDrift = peer.VersionDrift,
-            }),
-        ];
-
-        AccountFindings accounts = FindAccountIssues(dash, quota, now, policy);
+        AccountFindings accounts = FindAccountIssues(dash, services.Quota, now, policy);
 
         ConflictPolicy conflictPolicy = CiSpareRules.From(policy).Conflict;
-        AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(
+        AccountEmail? nextCiPick = await services.Failover.SelectNextCiAccountAsync(
             new CiAccountSearch(roster, now) { ActiveHolders = holders, ConflictPolicy = conflictPolicy },
             cancellationToken);
 
-        IReadOnlyList<CiLaneAttributionSummary> laneAttribution = attribution.GetSummary(TimeSpan.FromDays(7), now);
-        IReadOnlyList<DiagnosticEntry> recentDiagErrors = [.. diagnostics.Snapshot(20).Where(static e => e.Level is "error" or "warning").Take(10)];
+        IReadOnlyList<CiLaneAttributionSummary> laneAttribution = services.Attribution.GetSummary(TimeSpan.FromDays(7), now);
+        IReadOnlyList<DiagnosticEntry> recentDiagErrors = [.. services.Diagnostics.Snapshot(20).Where(static e => e.Level is "error" or "warning").Take(10)];
 
         List<string> notices = [.. dash.Warnings.Take(10)];
         var alerts = dash.Alerts.Select(static a => new
@@ -209,7 +182,7 @@ internal static partial class AutomationEndpoints
         var errors = new
         {
             refresh = accounts.RefreshErrors,
-            diagnosticsCount = diagnostics.TotalRecorded,
+            diagnosticsCount = services.Diagnostics.TotalRecorded,
             recent = recentErrors,
         };
         var refresh = new
@@ -217,26 +190,6 @@ internal static partial class AutomationEndpoints
             inProgress = dash.Refresh.InProgress,
             lockedUntil = dash.Refresh.LockedUntil,
         };
-
-        object stableForEtag = new
-        {
-            machineId = local.Id,
-            machineLabel = local.Label,
-            localSide = local.Side,
-            version = dash.Version ?? AppComposition.Version,
-            activeSides,
-            peers = stablePeers,
-            notices,
-            alerts,
-            burnNow = accounts.BurnNow,
-            stale = accounts.StableStale,
-            errors,
-            nextCiPick = nextCiPick?.Value,
-            laneAttribution,
-            refresh,
-        };
-
-        string etag = ComputeStrongEtag(JsonSerializer.Serialize(stableForEtag, JsonSerializerOptions.Web));
 
         object payload = new
         {
@@ -257,7 +210,7 @@ internal static partial class AutomationEndpoints
         };
 
         string json = JsonSerializer.Serialize(payload, JsonSerializerOptions.Web);
-        return (etag, json);
+        return (ComputeStableStatusEtag(json), json);
     }
 
     private static List<object> ActiveSides(DashboardView dash, IReadOnlyList<FleetHolder> holders, LocalMachine local)
@@ -311,7 +264,6 @@ internal static partial class AutomationEndpoints
         BurnPolicy? burnPolicy = CiSpareRules.From(policy).Burn;
         List<object> burnNow = [];
         List<object> stale = [];
-        List<object> stableStale = [];
         List<object> refreshErrors = [];
         double staleSecondsThreshold = policy.StaleThresholdMinutes * 60.0;
 
@@ -323,8 +275,7 @@ internal static partial class AutomationEndpoints
                 continue;
             }
 
-            MergedUsage? merged = quota.MergedFor(parsed.Value);
-            IReadOnlyList<UsageLimit> limits = merged?.Rows.Select(static r => r.Limit).ToList() ?? [];
+            IReadOnlyList<UsageLimit> limits = quota.MergedLimitsFor(parsed.Value);
             if (card.Roster is not { Paused: true } && BurnOrderPlanner.IsBurnNow(limits, now, burnPolicy))
             {
                 burnNow.Add(BurnNowView(card.Email, limits, now));
@@ -342,12 +293,6 @@ internal static partial class AutomationEndpoints
                         stalenessSeconds = (int)Math.Round(ageSeconds),
                         failureReason = card.Refresh.FailureReason,
                     });
-                    stableStale.Add(new
-                    {
-                        email = card.Email,
-                        capturedAt = latest.CapturedAt,
-                        failureReason = card.Refresh.FailureReason,
-                    });
                 }
             }
 
@@ -363,7 +308,7 @@ internal static partial class AutomationEndpoints
             }
         }
 
-        return new AccountFindings(burnNow, stale, stableStale, refreshErrors);
+        return new AccountFindings(burnNow, stale, refreshErrors);
     }
 
     private static object BurnNowView(string email, IReadOnlyList<UsageLimit> limits, DateTimeOffset now)
@@ -383,7 +328,6 @@ internal static partial class AutomationEndpoints
     private sealed record AccountFindings(
         IReadOnlyList<object> BurnNow,
         IReadOnlyList<object> Stale,
-        IReadOnlyList<object> StableStale,
         IReadOnlyList<object> RefreshErrors);
 
     private static async Task<IResult> HandleRecommendationsAsync(
@@ -405,8 +349,7 @@ internal static partial class AutomationEndpoints
         int order = 0;
         foreach (RosterEntry entry in roster.Entries)
         {
-            IReadOnlyList<UsageLimit> limits = quota.MergedFor(entry.Email)?.Rows.Select(static r => r.Limit).ToList() ?? [];
-            candidates.Add(BurnCandidate.From(entry, limits, now, rosterOrder: order++));
+            candidates.Add(BurnCandidate.From(entry, quota.MergedLimitsFor(entry.Email), now, rosterOrder: order++));
         }
 
         IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(candidates, holders, now, spareRules.Burn);
@@ -417,7 +360,7 @@ internal static partial class AutomationEndpoints
 
         CiAccountSearch search = new(roster, now) { ActiveHolders = holders, ConflictPolicy = spareRules.Conflict };
         AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(search with { Excluded = excludeLocal }, cancellationToken)
-            ?? await failover.SelectNextCiAccountAsync(search, cancellationToken)
+            ?? (localPick is null ? null : await failover.SelectNextCiAccountAsync(search, cancellationToken))
             ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excludeLocal, now, spareRules.Burn, spareRules.Conflict)
             ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excluded: null, now, spareRules.Burn, spareRules.Conflict);
 
@@ -453,9 +396,9 @@ internal static partial class AutomationEndpoints
         [AsParameters] DiagnosticsServices services,
         CancellationToken cancellationToken)
     {
-        if (ResolveRemotePeer(machine, services.RuntimeConfig, services.RemotePeers, out RemotePeerConfiguration? peer, out IResult? errorResult))
+        if (RemoteReadRefusal(machine, services.RuntimeConfig, services.RemotePeers, out RemotePeerConfiguration? peer) is IResult refusal)
         {
-            return errorResult!;
+            return refusal;
         }
 
         if (peer is not null)
@@ -484,18 +427,14 @@ internal static partial class AutomationEndpoints
         CancellationToken cancellationToken)
     {
         DiagnosticsRingBuffer diagnostics = services.Diagnostics;
-        HealthCheckService healthChecks = services.HealthChecks;
-        RollingJsonLogProvider? logProvider = services.LogProvider;
-        FleetRuntimeConfig? runtimeConfig = services.RuntimeConfig;
-
-        HealthReport health = await healthChecks.CheckHealthAsync(cancellationToken);
+        HealthReport health = await services.HealthChecks.CheckHealthAsync(cancellationToken);
         int boundedLimit = limit is int requested && requested > 0 ? Math.Min(requested, diagnostics.Capacity) : diagnostics.Capacity;
         IReadOnlyList<DiagnosticEntry> entries = diagnostics.Snapshot(boundedLimit);
-        LogRetentionStats? logs = logProvider?.GetRetentionStats();
+        LogRetentionStats? logs = services.LogProvider?.GetRetentionStats();
         (Uri? webhookEndpoint, string? webhookSource) = services.EventBus.ResolvedWebhookEndpoint is null
             ? (null, null)
             : AppEventBus.ResolveWebhookWithSource(
-                runtimeConfig?.CiAutomation,
+                services.RuntimeConfig.CiAutomation,
                 Environment.GetEnvironmentVariable);
 
         object? logsPayload = logs;
@@ -525,7 +464,7 @@ internal static partial class AutomationEndpoints
 
         return new
         {
-            machineId = runtimeConfig?.Machine.Id.Value ?? "local",
+            machineId = services.RuntimeConfig.Machine.Id.Value,
             health = new
             {
                 status = health.Status.ToString(),
@@ -543,45 +482,49 @@ internal static partial class AutomationEndpoints
         };
     }
 
-    private static bool ResolveRemotePeer(
+    private static IResult? RemoteReadRefusal(
         string? machine,
         FleetRuntimeConfig runtimeConfig,
         RemotePeerRegistry remotePeers,
-        out RemotePeerConfiguration? peer,
-        out IResult? errorResult)
+        out RemotePeerConfiguration? peer)
     {
         peer = null;
-        errorResult = null;
         if (string.IsNullOrWhiteSpace(machine))
         {
-            return false;
+            return null;
         }
 
-        string normalized = machine.Trim();
-        string localId = runtimeConfig.Machine.Id.Value;
-        if (string.Equals(normalized, "local", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(normalized, localId, StringComparison.OrdinalIgnoreCase))
+        if (UnknownMachineRefusal(machine, runtimeConfig, remotePeers, out peer) is IResult unknown)
         {
-            return false;
+            return unknown;
+        }
+
+        return peer is { Paused: true }
+            ? Results.Json(
+                new { error = "sync is paused for peer " + peer.Machine.Value, paused = true },
+                statusCode: StatusCodes.Status409Conflict)
+            : null;
+    }
+
+    private static IResult? UnknownMachineRefusal(
+        string machine,
+        FleetRuntimeConfig runtimeConfig,
+        RemotePeerRegistry remotePeers,
+        out RemotePeerConfiguration? peer)
+    {
+        peer = null;
+        string normalized = machine.Trim();
+        if (string.Equals(normalized, "local", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(normalized, runtimeConfig.Machine.Id.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
         }
 
         peer = remotePeers.All.FirstOrDefault(p =>
             string.Equals(p.Machine.Value, normalized, StringComparison.OrdinalIgnoreCase));
-        if (peer is null)
-        {
-            errorResult = Results.NotFound(new { error = "unknown machine '" + normalized + "'" });
-            return true;
-        }
-
-        if (peer.Paused)
-        {
-            errorResult = Results.Json(
-                new { error = "sync is paused for peer " + peer.Machine.Value, paused = true },
-                statusCode: StatusCodes.Status409Conflict);
-            return true;
-        }
-
-        return false;
+        return peer is null
+            ? Results.NotFound(new { error = "unknown machine '" + normalized + "'" })
+            : null;
     }
 
     private static async Task<(string? SafeJson, IResult? ErrorResult)> FetchValidatedPeerJsonAsync(
@@ -641,27 +584,27 @@ internal static partial class AutomationEndpoints
         }
 
         JsonObject sanitized = [];
-        if (ReadString(parsed, "error") is string err)
+        if (JsonText.ReadString(parsed, "error") is string err)
         {
             sanitized["error"] = PeerPayloadSanitizer.SanitizeErrorMessage(err) ?? "peer error";
         }
 
-        if (ReadString(parsed, "refusal") is string refusal)
+        if (JsonText.ReadString(parsed, "refusal") is string refusal)
         {
             sanitized["refusal"] = refusal;
         }
 
-        if (ReadString(parsed, "message") is string message)
+        if (JsonText.ReadString(parsed, "message") is string message)
         {
             sanitized["message"] = PeerPayloadSanitizer.SanitizeErrorMessage(message) ?? "peer error";
         }
 
-        if (parsed["paused"] is JsonValue pausedVal && pausedVal.TryGetValue(out bool paused))
+        if (JsonText.ReadBool(parsed, "paused") is bool paused)
         {
             sanitized["paused"] = paused;
         }
 
-        if (parsed["syncPaused"] is JsonValue syncPausedVal && syncPausedVal.TryGetValue(out bool syncPaused))
+        if (JsonText.ReadBool(parsed, "syncPaused") is bool syncPaused)
         {
             sanitized["syncPaused"] = syncPaused;
         }
@@ -674,7 +617,7 @@ internal static partial class AutomationEndpoints
         return Results.Json(sanitized, statusCode: statusCode);
     }
 
-    private static string ComputeStablePeerStatusEtag(string json)
+    private static string ComputeStableStatusEtag(string json)
     {
         if (JsonNode.Parse(json) is not JsonObject parsed)
         {
@@ -743,10 +686,4 @@ internal static partial class AutomationEndpoints
             .SelectMany(static raw => raw!.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             .Any(token => token == "*" || string.Equals(token, etag, StringComparison.Ordinal));
     }
-
-    private static string? ReadString(JsonObject obj, string key) =>
-        obj[key] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
-
-    private static int? ReadInt(JsonObject obj, string key) =>
-        obj[key] is JsonValue value && value.TryGetValue(out int number) ? number : null;
 }

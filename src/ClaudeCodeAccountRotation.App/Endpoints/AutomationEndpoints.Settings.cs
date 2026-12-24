@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.Core;
@@ -95,13 +96,13 @@ internal static partial class AutomationEndpoints
 
     private static Result<UiPreferencesOptions, string> ParseUiPatch(UiPreferencesOptions current, JsonObject body)
     {
-        string preset = (ReadString(body, "preset") ?? current.Preset).Trim().ToLowerInvariant();
-        string mode = (ReadString(body, "mode") ?? ReadString(body, "theme") ?? current.Mode).Trim().ToLowerInvariant();
-        int accentHue = ReadInt(body, "accentHue") ?? current.AccentHue;
-        string shell = (ReadString(body, "shell") ?? current.Shell).Trim().ToLowerInvariant();
-        string density = (ReadString(body, "density") ?? current.Density).Trim().ToLowerInvariant();
-        string typography = (ReadString(body, "typography") ?? current.Typography).Trim().ToLowerInvariant();
-        int radiusLg = ReadInt(body, "radiusLg") ?? current.RadiusLg;
+        string preset = (JsonText.ReadString(body, "preset") ?? current.Preset).Trim().ToLowerInvariant();
+        string mode = (JsonText.ReadString(body, "mode") ?? JsonText.ReadString(body, "theme") ?? current.Mode).Trim().ToLowerInvariant();
+        int accentHue = JsonText.ReadInt(body, "accentHue") ?? current.AccentHue;
+        string shell = (JsonText.ReadString(body, "shell") ?? current.Shell).Trim().ToLowerInvariant();
+        string density = (JsonText.ReadString(body, "density") ?? current.Density).Trim().ToLowerInvariant();
+        string typography = (JsonText.ReadString(body, "typography") ?? current.Typography).Trim().ToLowerInvariant();
+        int radiusLg = JsonText.ReadInt(body, "radiusLg") ?? current.RadiusLg;
 
         if (!UiPreferencesOptions.AllowedPresets.Contains(preset, StringComparer.OrdinalIgnoreCase))
         {
@@ -143,18 +144,18 @@ internal static partial class AutomationEndpoints
 
     private static Result<CiAutomationOptions, string> ParseAutomationPatch(CiAutomationOptions current, JsonObject body)
     {
-        bool apiKeyAuto = ReadBool(body, "apiKeyAutoRotationEnabled") ?? current.ApiKeyAutoRotationEnabled;
-        bool oauthAuto = ReadBool(body, "oauthCiAutoRotationEnabled") ?? current.OAuthCiAutoRotationEnabled;
-        int rotateThreshold = ReadInt(body, "rotateThresholdPercent") ?? current.RotateThresholdPercent;
-        bool requeue = ReadBool(body, "requeueLimitFailedRuns") ?? current.RequeueLimitFailedRuns;
-        bool avoidLocal = ReadBool(body, "avoidLocalLiveHolders") ?? current.AvoidLocalLiveHolders;
-        int staleMinutes = ReadInt(body, "staleThresholdMinutes") ?? current.StaleThresholdMinutes;
-        int burnNowHours = ReadInt(body, "burnNowWindowHours") ?? current.BurnNowWindowHours;
-        bool allowMcpSmartRotate = ReadBool(body, "allowMcpSmartRotate") ?? current.AllowMcpSmartRotate;
+        bool apiKeyAuto = JsonText.ReadBool(body, "apiKeyAutoRotationEnabled") ?? current.ApiKeyAutoRotationEnabled;
+        bool oauthAuto = JsonText.ReadBool(body, "oauthCiAutoRotationEnabled") ?? current.OAuthCiAutoRotationEnabled;
+        int rotateThreshold = JsonText.ReadInt(body, "rotateThresholdPercent") ?? current.RotateThresholdPercent;
+        bool requeue = JsonText.ReadBool(body, "requeueLimitFailedRuns") ?? current.RequeueLimitFailedRuns;
+        bool avoidLocal = JsonText.ReadBool(body, "avoidLocalLiveHolders") ?? current.AvoidLocalLiveHolders;
+        int staleMinutes = JsonText.ReadInt(body, "staleThresholdMinutes") ?? current.StaleThresholdMinutes;
+        int burnNowHours = JsonText.ReadInt(body, "burnNowWindowHours") ?? current.BurnNowWindowHours;
+        bool allowMcpSmartRotate = JsonText.ReadBool(body, "allowMcpSmartRotate") ?? current.AllowMcpSmartRotate;
         string? webhookUrl = current.WebhookEndpoint;
         if (body.ContainsKey("webhookUrl"))
         {
-            string? rawWebhook = ReadString(body, "webhookUrl");
+            string? rawWebhook = JsonText.ReadString(body, "webhookUrl");
             webhookUrl = string.IsNullOrWhiteSpace(rawWebhook) ? null : rawWebhook.Trim();
         }
 
@@ -190,7 +191,4 @@ internal static partial class AutomationEndpoints
             webhookUrl,
             allowMcpSmartRotate));
     }
-
-    private static bool? ReadBool(JsonObject obj, string key) =>
-        obj[key] is JsonValue value && value.TryGetValue(out bool parsed) ? parsed : null;
 }

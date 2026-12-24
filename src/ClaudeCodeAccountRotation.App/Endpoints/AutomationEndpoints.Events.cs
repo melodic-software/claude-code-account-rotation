@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text;
-using System.Text.Json;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
@@ -100,7 +100,7 @@ internal static partial class AutomationEndpoints
 
             if (evt.Sequence > lastSentSequence + 1)
             {
-                lastSentSequence = await RecoverSequenceGapAsync(response, eventBus, clock, lastSentSequence, cancellationToken);
+                lastSentSequence = await ResumeAfterAsync(response, eventBus, clock, new LastEvent(eventBus.Epoch, lastSentSequence), cancellationToken);
                 if (evt.Sequence <= lastSentSequence)
                 {
                     continue;
@@ -114,33 +114,28 @@ internal static partial class AutomationEndpoints
         return lastSentSequence;
     }
 
-    private static async Task<long> RecoverSequenceGapAsync(
+    private static async Task<long> ResumeAfterAsync(
         HttpResponse response,
         AppEventBus eventBus,
         TimeProvider clock,
-        long lastSentSequence,
+        LastEvent last,
         CancellationToken cancellationToken)
     {
-        AppEventBus.EventReplayResult replayResult = eventBus.Since(lastSentSequence, eventBus.Epoch);
+        AppEventBus.EventReplayResult replayResult = eventBus.Since(last.Sequence, last.Epoch);
         if (replayResult.ResyncRequired)
         {
-            await WriteResyncRequiredAsync(response, eventBus, clock, lastSentSequence, replayResult, cancellationToken);
+            await WriteResyncRequiredAsync(response, eventBus, clock, last.Sequence, replayResult, cancellationToken);
             return replayResult.LatestSequence;
         }
 
-        long updated = lastSentSequence;
+        long lastSent = last.Sequence;
         foreach (AppEvent missed in replayResult.Events)
         {
-            if (missed.Sequence <= updated)
-            {
-                continue;
-            }
-
             await WriteSseEventAsync(response, eventBus, missed, cancellationToken);
-            updated = missed.Sequence;
+            lastSent = missed.Sequence;
         }
 
-        return updated;
+        return lastSent;
     }
 
     private sealed record LastEvent(string? Epoch, long Sequence);
@@ -160,21 +155,7 @@ internal static partial class AutomationEndpoints
 
             if (lastEvent is not null)
             {
-                AppEventBus.EventReplayResult replayResult = eventBus.Since(lastEvent.Sequence, lastEvent.Epoch);
-                if (replayResult.ResyncRequired)
-                {
-                    await WriteResyncRequiredAsync(response, eventBus, clock, lastEvent.Sequence, replayResult, cancellationToken);
-                    return replayResult.LatestSequence;
-                }
-
-                long lastReplayed = lastEvent.Sequence;
-                foreach (AppEvent past in replayResult.Events)
-                {
-                    await WriteSseEventAsync(response, eventBus, past, cancellationToken);
-                    lastReplayed = Math.Max(lastReplayed, past.Sequence);
-                }
-
-                return lastReplayed;
+                return await ResumeAfterAsync(response, eventBus, clock, lastEvent, cancellationToken);
             }
 
             long lastSent = startSequence;
@@ -210,8 +191,7 @@ internal static partial class AutomationEndpoints
                 ["lastEventId"] = lastEventId,
                 ["latestSequence"] = replayResult.LatestSequence,
                 ["epoch"] = eventBus.Epoch,
-                ["reason"] = replayResult.Reason
-                    ?? (lastEventId > replayResult.LatestSequence ? "sequence_reset" : "event_buffer_overflow"),
+                ["reason"] = replayResult.Reason,
             });
         return WriteSseEventAsync(response, eventBus, resync, cancellationToken);
     }
@@ -224,48 +204,22 @@ internal static partial class AutomationEndpoints
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
-        if (http.Request.ContentLength is long contentLength && contentLength > MaxStopFailureBodyBytes)
-        {
-            return Results.Json(
-                new { error = "stop-failure payload exceeds 16 KB limit" },
-                statusCode: StatusCodes.Status413PayloadTooLarge);
-        }
-
-        (byte[]? rawBytes, bool tooLarge) = await ObservabilityEndpoints.ReadBoundedBodyAsync(
-            http.Request.Body,
+        Result<JsonObject, IResult> read = await ObservabilityEndpoints.ReadBoundedJsonObjectAsync(
+            http.Request,
             MaxStopFailureBodyBytes,
+            tooLargeError: "stop-failure payload exceeds 16 KB limit",
+            invalidError: "request body must be a JSON object",
             cancellationToken);
-        if (tooLarge)
+        if (read.IsFailure)
         {
-            return Results.Json(
-                new { error = "stop-failure payload exceeds 16 KB limit" },
-                statusCode: StatusCodes.Status413PayloadTooLarge);
+            return read.Error;
         }
 
-        if (rawBytes is null || rawBytes.Length == 0)
-        {
-            return Results.BadRequest(new { error = "request body must be a JSON object" });
-        }
-
-        JsonObject? body;
-        try
-        {
-            body = JsonNode.Parse(Encoding.UTF8.GetString(rawBytes)) as JsonObject;
-        }
-        catch (JsonException)
-        {
-            return Results.BadRequest(new { error = "request body must be a JSON object" });
-        }
-
-        if (body is null)
-        {
-            return Results.BadRequest(new { error = "request body must be a JSON object" });
-        }
-
-        string sessionId = ReadString(body, "session_id") ?? ReadString(body, "sessionId") ?? string.Empty;
-        string errorType = ReadString(body, "error_type") ?? ReadString(body, "errorType") ?? "unknown";
-        int interruptedSubagents = ReadInt(body, "interrupted_subagents") ?? ReadInt(body, "interruptedSubagents") ?? 0;
-        string timestamp = ReadString(body, "timestamp") ?? clock.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+        JsonObject body = read.Value;
+        string sessionId = JsonText.ReadString(body, "session_id") ?? JsonText.ReadString(body, "sessionId") ?? string.Empty;
+        string errorType = JsonText.ReadString(body, "error_type") ?? JsonText.ReadString(body, "errorType") ?? "unknown";
+        int interruptedSubagents = JsonText.ReadInt(body, "interrupted_subagents") ?? JsonText.ReadInt(body, "interruptedSubagents") ?? 0;
+        string timestamp = JsonText.ReadString(body, "timestamp") ?? clock.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
 
         telemetry.RecordStopFailure(errorType);
         diagnostics.Record(new DiagnosticEntry(
@@ -309,11 +263,12 @@ internal static partial class AutomationEndpoints
         [AsParameters] MachineRefreshServices services,
         CancellationToken cancellationToken)
     {
-        string normalized = machine.Trim();
-        string localId = services.RuntimeConfig.Machine.Id.Value;
+        if (UnknownMachineRefusal(machine, services.RuntimeConfig, services.RemotePeers, out RemotePeerConfiguration? peer) is IResult unknown)
+        {
+            return unknown;
+        }
 
-        if (string.Equals(normalized, "local", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(normalized, localId, StringComparison.OrdinalIgnoreCase))
+        if (peer is null)
         {
             if (!string.IsNullOrWhiteSpace(email))
             {
@@ -324,13 +279,6 @@ internal static partial class AutomationEndpoints
             }
 
             return await RefreshEndpoints.RefreshAllAsync(http.RequestServices, wait == true, cancellationToken);
-        }
-
-        RemotePeerConfiguration? peer = services.RemotePeers.All.FirstOrDefault(p =>
-            string.Equals(p.Machine.Value, normalized, StringComparison.OrdinalIgnoreCase));
-        if (peer is null)
-        {
-            return Results.NotFound(new { error = "unknown machine '" + normalized + "'" });
         }
 
         JsonObject payload = new() { ["wait"] = wait == true };

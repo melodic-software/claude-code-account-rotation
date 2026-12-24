@@ -1,6 +1,6 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Cli;
 using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Hosting;
@@ -64,7 +64,7 @@ internal sealed class McpStdioServer(
         }
 
         JsonNode? id = request["id"]?.DeepClone();
-        string? method = request["method"] is JsonValue m && m.TryGetValue(out string? text) ? text : null;
+        string? method = JsonText.ReadString(request, "method");
         if (string.IsNullOrWhiteSpace(method))
         {
             return ErrorResponse(id, InvalidRequestCode, "Missing method");
@@ -91,7 +91,7 @@ internal sealed class McpStdioServer(
         JsonObject parameters,
         CancellationToken cancellationToken)
     {
-        string? name = parameters["name"] is JsonValue n && n.TryGetValue(out string? toolName) ? toolName : null;
+        string? name = JsonText.ReadString(parameters, "name");
         if (string.IsNullOrWhiteSpace(name))
         {
             return ErrorResponse(id, InvalidParamsCode, "tools/call requires a tool name");
@@ -130,60 +130,35 @@ internal sealed class McpStdioServer(
     private static Result<CliCommands.CliRequest, string> BuildToolRequest(string toolName, JsonObject args) =>
         toolName switch
         {
-            "get_status" => Result<CliCommands.CliRequest, string>.Success(
-                new CliCommands.CliRequest(
-                    HttpMethod.Get,
-                    CliCommands.BuildStatusPath(ReadString(args, "machine")),
-                    null,
-                    ReadString(args, "ifNoneMatch"))),
-            "get_diagnostics" => Result<CliCommands.CliRequest, string>.Success(
-                new CliCommands.CliRequest(
-                    HttpMethod.Get,
-                    CliCommands.BuildDiagnosticsPath(ReadString(args, "machine"), ReadInt(args, "limit")),
-                    null)),
-            "get_burn_plan" => Result<CliCommands.CliRequest, string>.Success(
-                new CliCommands.CliRequest(HttpMethod.Get, "/api/recommendations", null)),
-            "get_recent_actions" => Result<CliCommands.CliRequest, string>.Success(
-                new CliCommands.CliRequest(
-                    HttpMethod.Get,
-                    BuildQueryPath("/api/actions", ("limit", FormatPositiveInt(ReadInt(args, "limit"))), ("traceId", ReadString(args, "traceId"))),
-                    null)),
-            "get_traces" => Result<CliCommands.CliRequest, string>.Success(
-                new CliCommands.CliRequest(
-                    HttpMethod.Get,
-                    BuildQueryPath("/api/traces", ("limit", FormatPositiveInt(ReadInt(args, "limit"))), ("traceId", ReadString(args, "traceId"))),
-                    null)),
-            "get_recent_logs" => Result<CliCommands.CliRequest, string>.Success(
-                new CliCommands.CliRequest(
-                    HttpMethod.Get,
-                    BuildQueryPath(
-                        "/api/logs/recent",
-                        ("limit", FormatPositiveInt(ReadInt(args, "limit"))),
-                        ("level", ReadString(args, "level")),
-                        ("minLevel", ReadString(args, "minLevel")),
-                        ("traceId", ReadString(args, "traceId")),
-                        ("category", ReadString(args, "category"))),
-                    null)),
-            "get_recent_events" => Result<CliCommands.CliRequest, string>.Success(
-                new CliCommands.CliRequest(
-                    HttpMethod.Get,
-                    BuildQueryPath("/api/events/recent", ("limit", FormatPositiveInt(ReadInt(args, "limit")))),
-                    null)),
-            "get_ui_snapshot" => Result<CliCommands.CliRequest, string>.Success(
-                new CliCommands.CliRequest(HttpMethod.Get, "/api/ui/state", null)),
+            "get_status" => ReadRequest(CliCommands.BuildStatusPath(JsonText.ReadString(args, "machine")), JsonText.ReadString(args, "ifNoneMatch")),
+            "get_diagnostics" => ReadRequest(CliCommands.BuildDiagnosticsPath(JsonText.ReadString(args, "machine"), JsonText.ReadInt(args, "limit"))),
+            "get_burn_plan" => ReadRequest("/api/recommendations"),
+            "get_recent_actions" => ReadRequest(CliCommands.BuildQueryPath("/api/actions", LimitOf(args), ("traceId", JsonText.ReadString(args, "traceId")))),
+            "get_traces" => ReadRequest(CliCommands.BuildQueryPath("/api/traces", LimitOf(args), ("traceId", JsonText.ReadString(args, "traceId")))),
+            "get_recent_logs" => ReadRequest(CliCommands.BuildQueryPath(
+                "/api/logs/recent",
+                LimitOf(args),
+                ("level", JsonText.ReadString(args, "level")),
+                ("minLevel", JsonText.ReadString(args, "minLevel")),
+                ("traceId", JsonText.ReadString(args, "traceId")),
+                ("category", JsonText.ReadString(args, "category")))),
+            "get_recent_events" => ReadRequest(CliCommands.BuildQueryPath("/api/events/recent", LimitOf(args))),
+            "get_ui_snapshot" => ReadRequest("/api/ui/state"),
             "refresh_account" => BuildRefreshToolRequest(args),
             "smart_rotate_ci" => BuildSmartRotateToolRequest(args),
             _ => Result<CliCommands.CliRequest, string>.Failure("Unknown tool: " + toolName),
         };
 
+    private static Result<CliCommands.CliRequest, string> ReadRequest(string path, string? ifNoneMatch = null) =>
+        Result<CliCommands.CliRequest, string>.Success(new CliCommands.CliRequest(HttpMethod.Get, path, null, ifNoneMatch));
+
+    private static (string Key, string? Value) LimitOf(JsonObject args) =>
+        ("limit", CliCommands.FormatPositiveInt(JsonText.ReadInt(args, "limit")));
+
     private static Result<CliCommands.CliRequest, string> BuildSmartRotateToolRequest(JsonObject args)
     {
         JsonObject allowed = [];
-        if (args.TryGetPropertyValue("roles", out JsonNode? roles) && roles is not null)
-        {
-            allowed["roles"] = roles.DeepClone();
-        }
-
+        CopyIfPresent("roles");
         if (args.TryGetPropertyValue("dryRun", out JsonNode? dryRunNode) && dryRunNode is not null)
         {
             if (dryRunNode is not JsonValue dryVal || !dryVal.TryGetValue(out bool parsedDryRun))
@@ -198,20 +173,9 @@ internal sealed class McpStdioServer(
             allowed["dryRun"] = true;
         }
 
-        if (args.TryGetPropertyValue("avoidLiveHolders", out JsonNode? avoidLive) && avoidLive is not null)
-        {
-            allowed["avoidLiveHolders"] = avoidLive.DeepClone();
-        }
-
-        if (args.TryGetPropertyValue("requeueFailedRuns", out JsonNode? requeue) && requeue is not null)
-        {
-            allowed["requeueFailedRuns"] = requeue.DeepClone();
-        }
-
-        if (args.TryGetPropertyValue("force", out JsonNode? force) && force is not null)
-        {
-            allowed["force"] = force.DeepClone();
-        }
+        CopyIfPresent("avoidLiveHolders");
+        CopyIfPresent("requeueFailedRuns");
+        CopyIfPresent("force");
 
         return Result<CliCommands.CliRequest, string>.Success(
             new CliCommands.CliRequest(
@@ -219,13 +183,21 @@ internal sealed class McpStdioServer(
                 "/api/ci/smart-rotate",
                 allowed,
                 ClientSource: AssignEndpoints.McpClientHeaderValue));
+
+        void CopyIfPresent(string key)
+        {
+            if (args[key] is JsonNode node)
+            {
+                allowed[key] = node.DeepClone();
+            }
+        }
     }
 
     private static Result<CliCommands.CliRequest, string> BuildRefreshToolRequest(JsonObject args)
     {
-        string? email = ReadString(args, "email");
-        string? machine = ReadString(args, "machine");
-        bool wait = args["wait"] is JsonValue w && w.TryGetValue(out bool parsedWait) && parsedWait;
+        string? email = JsonText.ReadString(args, "email");
+        string? machine = JsonText.ReadString(args, "machine");
+        bool wait = JsonText.ReadBool(args, "wait") ?? false;
         string path = CliCommands.BuildRefreshPath(machine, email, wait);
         return Result<CliCommands.CliRequest, string>.Success(new CliCommands.CliRequest(HttpMethod.Post, path, null));
     }
@@ -390,23 +362,6 @@ internal sealed class McpStdioServer(
         ["destructiveHint"] = false,
     };
 
-    private static string? FormatPositiveInt(int? value) =>
-        value is int parsed && parsed > 0 ? parsed.ToString(CultureInfo.InvariantCulture) : null;
-
-    private static string BuildQueryPath(string basePath, params (string Key, string? Value)[] parameters)
-    {
-        List<string> parts = [];
-        foreach ((string key, string? value) in parameters)
-        {
-            if (!string.IsNullOrWhiteSpace(value))
-            {
-                parts.Add(key + "=" + Uri.EscapeDataString(value.Trim()));
-            }
-        }
-
-        return parts.Count == 0 ? basePath : basePath + "?" + string.Join('&', parts);
-    }
-
     private static JsonObject ToolDef(string name, string description, JsonObject inputSchema, JsonObject? annotations = null)
     {
         JsonObject def = new()
@@ -450,10 +405,4 @@ internal sealed class McpStdioServer(
             ["message"] = message,
         },
     };
-
-    private static string? ReadString(JsonObject obj, string key) =>
-        obj[key] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
-
-    private static int? ReadInt(JsonObject obj, string key) =>
-        obj[key] is JsonValue value && value.TryGetValue(out int number) ? number : null;
 }

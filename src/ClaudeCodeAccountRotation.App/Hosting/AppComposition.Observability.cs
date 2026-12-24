@@ -22,14 +22,14 @@ namespace ClaudeCodeAccountRotation.App.Hosting;
 
 internal static partial class AppComposition
 {
-    private static async Task<Result<bool, string>?> TryHandleCliSubcommandAsync(
+    private static async Task<bool> TryHandleCliSubcommandAsync(
         StartupArguments arguments,
         ClaudeCodeAccountRotationConfiguration configuration,
         CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(arguments.Subcommand))
         {
-            return null;
+            return false;
         }
 
         if (string.Equals(arguments.Subcommand, "mcp", StringComparison.Ordinal))
@@ -38,14 +38,14 @@ internal static partial class AppComposition
             {
                 await Console.Error.WriteLineAsync($"mcp: unknown argument '{mcpArgs[0]}'".AsMemory(), cancellationToken);
                 Environment.ExitCode = 2;
-                return Result<bool, string>.Success(false);
+                return true;
             }
 
             using HttpClient mcpClient = new() { Timeout = CliCommands.DefaultTimeout };
             McpStdioServer server = new(mcpClient, () => InstanceLock.ReadRunning(configuration.AppDataDirectory));
             await server.RunAsync(Console.In, Console.Out, cancellationToken);
             Environment.ExitCode = 0;
-            return Result<bool, string>.Success(false);
+            return true;
         }
 
         using HttpClient cliClient = new() { Timeout = CliCommands.DefaultTimeout };
@@ -58,7 +58,7 @@ internal static partial class AppComposition
             Console.Error,
             cancellationToken);
         Environment.ExitCode = exitCode;
-        return Result<bool, string>.Success(false);
+        return true;
     }
 
     private static void ComposeObservability(
@@ -75,17 +75,17 @@ internal static partial class AppComposition
         services.AddSingleton(sp => new RollingJsonLogProvider(
             configuration.AppDataDirectory,
             obs,
-            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            sp.GetRequiredService<TimeProvider>(),
             filePrefix: logPrefix,
             environment: environment));
         services.AddSingleton<ILoggerProvider>(sp => sp.GetRequiredService<RollingJsonLogProvider>());
-        services.AddSingleton(sp => new DiagnosticsRingBuffer(obs, sp.GetService<TimeProvider>() ?? TimeProvider.System));
+        services.AddSingleton(sp => new DiagnosticsRingBuffer(obs, sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ILoggerProvider>(sp => new DiagnosticsRingLoggerProvider(sp.GetRequiredService<DiagnosticsRingBuffer>()));
         services.AddSingleton(_ => new LocalSpanRingBuffer());
         services.AddSingleton(_ => new OperatorActionRing());
         services.AddSingleton(sp => new AppTelemetry(obs, sp.GetRequiredService<LocalSpanRingBuffer>()));
         services.AddSingleton(sp => new UiTelemetryStore(
-            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<OperatorActionRing>(),
             sp.GetRequiredService<LocalSpanRingBuffer>()));
         services.AddHealthChecks().AddCheck<DiagnosticsHealthCheck>("diagnostics");

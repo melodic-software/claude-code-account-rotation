@@ -70,8 +70,6 @@ internal sealed class AppTelemetry : IDisposable
 
     public Meter Meter { get; }
 
-    public LocalSpanRingBuffer SpanRingBuffer => _spanRingBuffer;
-
     public Histogram<double> SwitchDurationMs { get; }
 
     public Counter<long> RefreshAttemptsTotal { get; }
@@ -85,8 +83,6 @@ internal sealed class AppTelemetry : IDisposable
     public Counter<long> GhRequeuedRunsTotal { get; }
 
     public Counter<long> StopFailuresTotal { get; }
-
-    public bool HashAccountEmailsInMetrics => _hashAccountEmails;
 
     public string AccountTag(string email) => FormatAccountTag(email, _hashAccountEmails);
 

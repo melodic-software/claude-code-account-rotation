@@ -86,20 +86,8 @@ internal sealed partial class AppEventBus : IDisposable
     private readonly AppEvent[] _history = new AppEvent[HistoryCapacity];
     private readonly ConcurrentDictionary<Guid, Channel<AppEvent>> _subscribers = new();
     private readonly List<Func<AppEvent, CancellationToken, Task>> _handlers = [];
-    private readonly Channel<AppEvent> _handlerChannel = Channel.CreateBounded<AppEvent>(
-        new BoundedChannelOptions(DispatchChannelCapacity)
-        {
-            FullMode = BoundedChannelFullMode.DropOldest,
-            SingleReader = true,
-            SingleWriter = false,
-        });
-    private readonly Channel<(Uri Target, AppEvent Event)> _webhookChannel = Channel.CreateBounded<(Uri Target, AppEvent Event)>(
-        new BoundedChannelOptions(DispatchChannelCapacity)
-        {
-            FullMode = BoundedChannelFullMode.DropOldest,
-            SingleReader = true,
-            SingleWriter = false,
-        });
+    private readonly Channel<AppEvent> _handlerChannel = CreateDropOldestChannel<AppEvent>(DispatchChannelCapacity);
+    private readonly Channel<(Uri Target, AppEvent Event)> _webhookChannel = CreateDropOldestChannel<(Uri Target, AppEvent Event)>(DispatchChannelCapacity);
     private readonly TimeProvider _clock;
     private readonly ILogger<AppEventBus> _logger;
     private readonly Func<Uri?> _webhookUrlResolver;
@@ -229,13 +217,7 @@ internal sealed partial class AppEventBus : IDisposable
     public EventSubscription Subscribe()
     {
         var id = Guid.NewGuid();
-        var channel = Channel.CreateBounded<AppEvent>(
-            new BoundedChannelOptions(SubscriberChannelCapacity)
-            {
-                FullMode = BoundedChannelFullMode.DropOldest,
-                SingleReader = true,
-                SingleWriter = false,
-            });
+        Channel<AppEvent> channel = CreateDropOldestChannel<AppEvent>(SubscriberChannelCapacity);
         long startSequence;
         lock (_historyLock)
         {
@@ -245,6 +227,14 @@ internal sealed partial class AppEventBus : IDisposable
 
         return new EventSubscription(this, id, channel.Reader, startSequence);
     }
+
+    private static Channel<T> CreateDropOldestChannel<T>(int capacity) =>
+        Channel.CreateBounded<T>(new BoundedChannelOptions(capacity)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+            SingleWriter = false,
+        });
 
     public void RegisterHandler(Func<AppEvent, CancellationToken, Task> handler)
     {
