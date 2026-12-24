@@ -160,6 +160,34 @@ test("createStore notifies subscribers and persists view keys while keeping ephe
   assert.equal(seen.length, 2);
 });
 
+test("readViewV2 falls back to the default view when storage refuses reads, so the page still starts", () => {
+  const storage = {
+    getItem: () => {
+      throw new Error("access denied");
+    },
+  };
+
+  assert.deepEqual(readViewV2(storage), DEFAULT_VIEW_V2);
+  assert.equal(createStore(storage).getState().tab, DEFAULT_VIEW_V2.tab);
+});
+
+test("writeViewV2 reports false when storage is full, and the store still applies the change", () => {
+  const storage = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error("quota exceeded");
+    },
+  };
+  const store = createStore(storage);
+  const seen = [];
+  store.subscribe((next) => seen.push(next.tab));
+
+  assert.equal(writeViewV2(storage, DEFAULT_VIEW_V2), false);
+  store.setState({ tab: "fleet" });
+  assert.equal(store.getState().tab, "fleet");
+  assert.deepEqual(seen, ["fleet"]);
+});
+
 test("paginateItems slices pages for 5, 8, 13, and all while clamping out-of-range pages", () => {
   const rows = Array.from({ length: 14 }, (_, idx) => ({ id: idx + 1 }));
   const p1 = paginateItems(rows, 1, 5);
