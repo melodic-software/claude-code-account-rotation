@@ -173,9 +173,9 @@ public sealed class FleetCiDelegationServiceTests
         {
             Responder = (req, _) => req.Operation switch
             {
-                "POST /api/peer/v2/assign" => Result<PeerTransportResponse, string>.Success(
+                "POST /api/peer/assign" => Result<PeerTransportResponse, string>.Success(
                     new PeerTransportResponse(StatusCodes.Status202Accepted, """{"id":"job-42","done":false}"""u8.ToArray())),
-                "GET /api/peer/v2/assign/job-42" => Result<PeerTransportResponse, string>.Success(
+                "GET /api/peer/assign/job-42" => Result<PeerTransportResponse, string>.Success(
                     new PeerTransportResponse(StatusCodes.Status200OK, """{"id":"job-42","done":true,"succeeded":1}"""u8.ToArray())),
                 _ => Result<PeerTransportResponse, string>.Failure("sync skipped"),
             },
@@ -200,7 +200,7 @@ public sealed class FleetCiDelegationServiceTests
         (int pollStatus, string pollBody) = await ExecuteResultAsync(polled, factory.Services);
         pollStatus.ShouldBe(StatusCodes.Status200OK);
         pollBody.ShouldContain("\"done\":true");
-        transport.Calls.ShouldContain(c => c.Target.Machine == _peer1 && c.Operation == "GET /api/peer/v2/assign/job-42");
+        transport.Calls.ShouldContain(c => c.Target.Machine == _peer1 && c.Operation == "GET /api/peer/assign/job-42");
     }
 
     [Fact]
@@ -227,9 +227,9 @@ public sealed class FleetCiDelegationServiceTests
         {
             Responder = (req, _) => req.Operation switch
             {
-                "POST /api/peer/v2/assign" => Result<PeerTransportResponse, string>.Success(
+                "POST /api/peer/assign" => Result<PeerTransportResponse, string>.Success(
                     new PeerTransportResponse(StatusCodes.Status202Accepted, """{"id":"job-leak","done":false}"""u8.ToArray())),
-                "GET /api/peer/v2/assign/job-leak" => Result<PeerTransportResponse, string>.Success(
+                "GET /api/peer/assign/job-leak" => Result<PeerTransportResponse, string>.Success(
                     new PeerTransportResponse(StatusCodes.Status200OK, """{"id":"job-leak","done":true,"accessToken":"leaked"}"""u8.ToArray())),
                 _ => Result<PeerTransportResponse, string>.Failure("sync skipped"),
             },
@@ -279,9 +279,9 @@ public sealed class FleetCiDelegationServiceTests
         {
             Responder = (req, _) => req.Operation switch
             {
-                "POST /api/peer/v2/roles/check" => Result<PeerTransportResponse, string>.Success(
+                "POST /api/peer/roles/check" => Result<PeerTransportResponse, string>.Success(
                     new PeerTransportResponse(StatusCodes.Status200OK, """{"roles":[]}"""u8.ToArray())),
-                "POST /api/peer/v2/kill-switches" => Result<PeerTransportResponse, string>.Success(
+                "POST /api/peer/kill-switches" => Result<PeerTransportResponse, string>.Success(
                     new PeerTransportResponse(StatusCodes.Status200OK, """{"updated":true}"""u8.ToArray())),
                 _ => Result<PeerTransportResponse, string>.Failure("sync skipped"),
             },
@@ -310,8 +310,8 @@ public sealed class FleetCiDelegationServiceTests
         (int killStatus, _) = await ExecuteResultAsync(killSwitch, factory.Services);
         killStatus.ShouldBe(StatusCodes.Status200OK);
 
-        transport.Calls.ShouldContain(c => c.Target.Machine == _peer1 && c.Operation == "POST /api/peer/v2/roles/check");
-        transport.Calls.ShouldContain(c => c.Target.Machine == _peer1 && c.Operation == "POST /api/peer/v2/kill-switches");
+        transport.Calls.ShouldContain(c => c.Target.Machine == _peer1 && c.Operation == "POST /api/peer/roles/check");
+        transport.Calls.ShouldContain(c => c.Target.Machine == _peer1 && c.Operation == "POST /api/peer/kill-switches");
         transport.Calls.ShouldNotContain(c => c.Target.Machine == _readOnlyPeer);
     }
 

@@ -1,6 +1,26 @@
-export const STALE_SECONDS = 30 * 60;
-export const LOGIN_WARN_SECONDS = 7 * 24 * 3600;
-export const WEEK_MS = 7 * 24 * 3600 * 1000;
+export const MS_PER_SECOND = 1000;
+export const SECONDS_PER_MINUTE = 60;
+export const SECONDS_PER_HOUR = 3600;
+export const HOURS_PER_DAY = 24;
+export const DAYS_PER_WEEK = 7;
+export const PERCENT_MAX = 100;
+export const BYTES_PER_KB = 1024;
+
+const STALE_MINUTES = 30;
+const TWO_DAYS_HOURS = 48;
+const SHORT_SIDE_UPPER_MAX = 3;
+const STEM_PREVIEW_END = 3;
+const SHORT_LABEL_UPPER_MAX = 4;
+const SHORT_LABEL_PREVIEW_END = 4;
+const TIER_CRIT_PERCENT = 90;
+const TIER_HIGH_PERCENT = 75;
+const TIER_WARN_PERCENT = 50;
+const ISO_MINUTE_PREFIX_LEN = 16;
+const WEEK_ELAPSED_MAX = 98;
+
+export const STALE_SECONDS = STALE_MINUTES * SECONDS_PER_MINUTE;
+export const LOGIN_WARN_SECONDS = DAYS_PER_WEEK * HOURS_PER_DAY * SECONDS_PER_HOUR;
+export const WEEK_MS = DAYS_PER_WEEK * HOURS_PER_DAY * SECONDS_PER_HOUR * MS_PER_SECOND;
 export const HERE = "This machine";
 
 const OLD_CREDENTIAL_AREAS = {
@@ -54,7 +74,9 @@ export function sideLabel(name) {
   if (!name) {
     return HERE;
   }
-  return name.length <= 3 ? name.toUpperCase() : name.charAt(0).toUpperCase() + name.slice(1);
+  return name.length <= SHORT_SIDE_UPPER_MAX
+    ? name.toUpperCase()
+    : name.charAt(0).toUpperCase() + name.slice(1);
 }
 
 const SHORT_SIDE_LABELS = {
@@ -87,13 +109,13 @@ export function shortSideLabel(name) {
       if (stemKnown) {
         return stemKnown;
       }
-      return stem.charAt(0).toUpperCase() + stem.slice(1, 3).toLowerCase();
+      return stem.charAt(0).toUpperCase() + stem.slice(1, STEM_PREVIEW_END).toLowerCase();
     }
   }
-  if (clean.length <= 4) {
+  if (clean.length <= SHORT_LABEL_UPPER_MAX) {
     return clean.toUpperCase();
   }
-  return clean.charAt(0).toUpperCase() + clean.slice(1, 4);
+  return clean.charAt(0).toUpperCase() + clean.slice(1, SHORT_LABEL_PREVIEW_END);
 }
 
 export function percentText(percent) {
@@ -101,13 +123,13 @@ export function percentText(percent) {
 }
 
 export function tier(percent) {
-  if (percent >= 90) {
+  if (percent >= TIER_CRIT_PERCENT) {
     return "crit";
   }
-  if (percent >= 75) {
+  if (percent >= TIER_HIGH_PERCENT) {
     return "high";
   }
-  if (percent >= 50) {
+  if (percent >= TIER_WARN_PERCENT) {
     return "warn";
   }
   return "ok";
@@ -127,7 +149,23 @@ export function barWidth(limit) {
   if (!limit.known || limit.windowReset || limit.percent === null) {
     return 0;
   }
-  return Math.max(0, Math.min(100, limit.percent));
+  return Math.max(0, Math.min(PERCENT_MAX, limit.percent));
+}
+
+export function elapsedWeekPercent(resetsAt, at) {
+  if (!resetsAt) {
+    return null;
+  }
+  const resetMs = Date.parse(resetsAt);
+  if (Number.isNaN(resetMs)) {
+    return null;
+  }
+  const remainingMs = resetMs - at;
+  if (remainingMs <= 0 || remainingMs > WEEK_MS) {
+    return null;
+  }
+  const elapsed = ((WEEK_MS - remainingMs) / WEEK_MS) * PERCENT_MAX;
+  return Math.max(2, Math.min(WEEK_ELAPSED_MAX, Math.round(elapsed)));
 }
 
 export function reading(limit) {
@@ -144,19 +182,21 @@ export function reading(limit) {
 }
 
 export function secondsUntil(instant, from) {
-  return Math.max(0, Math.round((new Date(instant).getTime() - from) / 1000));
+  return Math.max(0, Math.round((new Date(instant).getTime() - from) / MS_PER_SECOND));
 }
 
 export function span(seconds) {
-  if (seconds < 60) {
+  if (seconds < SECONDS_PER_MINUTE) {
     return `${seconds} s`;
   }
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) {
+  const minutes = Math.round(seconds / SECONDS_PER_MINUTE);
+  if (minutes < SECONDS_PER_MINUTE) {
     return `${minutes} min`;
   }
-  const hours = Math.floor(minutes / 60);
-  return hours < 48 ? `${hours} h ${minutes % 60} min` : `${Math.round(hours / 24)} d`;
+  const hours = Math.floor(minutes / SECONDS_PER_MINUTE);
+  return hours < TWO_DAYS_HOURS
+    ? `${hours} h ${minutes % SECONDS_PER_MINUTE} min`
+    : `${Math.round(hours / HOURS_PER_DAY)} d`;
 }
 
 export function unbroken(text) {
@@ -174,12 +214,12 @@ export function countdown(seconds) {
   if (minutes < 24 * 60) {
     return span(seconds);
   }
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
-  if (days >= 7 || hours % 24 === 0) {
+  const hours = Math.floor(minutes / SECONDS_PER_MINUTE);
+  const days = Math.floor(hours / HOURS_PER_DAY);
+  if (days >= DAYS_PER_WEEK || hours % HOURS_PER_DAY === 0) {
     return `${days} d`;
   }
-  return `${days} d ${hours % 24} h`;
+  return `${days} d ${hours % HOURS_PER_DAY} h`;
 }
 
 export function resetIn(instant, from) {
@@ -225,11 +265,11 @@ export function localStamps(text, locale, zone) {
 }
 
 export function ago(instant, from) {
-  return `${span(Math.max(0, Math.round((from - new Date(instant).getTime()) / 1000)))} ago`;
+  return `${span(Math.max(0, Math.round((from - new Date(instant).getTime()) / MS_PER_SECOND)))} ago`;
 }
 
 export function stale(capturedAt, from) {
-  return (from - new Date(capturedAt).getTime()) / 1000 > STALE_SECONDS;
+  return (from - new Date(capturedAt).getTime()) / MS_PER_SECOND > STALE_SECONDS;
 }
 
 export function asOf(capturedAt, source, from) {
@@ -291,7 +331,7 @@ export function historyLines(entries) {
     .reverse()
     .map((entry) => {
       const { secretName, where, moved } = historyNames(entry);
-      return `${String(entry.at).slice(0, 16).replace("T", " ")} UTC \u00b7 ${secretName} in ${where} ${entry.half}: ${moved} (${entry.via})`;
+      return `${String(entry.at).slice(0, ISO_MINUTE_PREFIX_LEN).replace("T", " ")} UTC \u00b7 ${secretName} in ${where} ${entry.half}: ${moved} (${entry.via})`;
     });
 }
 
@@ -304,7 +344,7 @@ export function historyReadLines(read) {
 }
 
 function oldCredentialSize(bytes) {
-  return bytes < 1024 ? `${bytes} B` : `${Math.round(bytes / 1024)} KB`;
+  return bytes < BYTES_PER_KB ? `${bytes} B` : `${Math.round(bytes / BYTES_PER_KB)} KB`;
 }
 
 function oldCredentialWarning(entry) {
@@ -517,9 +557,9 @@ export function formatStaleAge(ageSeconds) {
   if (mins < 60) {
     return `${mins}m stale`;
   }
-  const hours = Math.floor(mins / 60);
-  if (hours < 48) {
+  const hours = Math.floor(mins / SECONDS_PER_MINUTE);
+  if (hours < TWO_DAYS_HOURS) {
     return `${hours}h stale`;
   }
-  return `${Math.round(hours / 24)}d stale`;
+  return `${Math.round(hours / HOURS_PER_DAY)}d stale`;
 }

@@ -60,25 +60,25 @@ public sealed class PeerV2SecurityRegressionTests
         PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(cryptoA, _laptop, Incoming, RemoteLocalSide, "refresh-b");
 
         Result<PeerTransportResponse, string> imported = await transportA.SendAsync(
-            new PeerTransportRequest(target, "POST /api/peer/v2/import", Serialize(importBody), laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(target, "POST /api/peer/import", Serialize(importBody), laptop.Clock.GetUtcNow()),
             Token);
         imported.IsSuccess.ShouldBeTrue(imported.IsFailure ? imported.Error : null);
         imported.Value.StatusCode.ShouldBe(200);
 
         byte[] commitBytes = Serialize(new PeerV2Protocol.PeerV2CommitBody { Email = Incoming, TargetSide = RemoteLocalSide.Value });
         Result<PeerTransportResponse, string> peerBCommit = await transportB.SendAsync(
-            new PeerTransportRequest(target, "POST /api/peer/v2/import/commit", commitBytes, laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(target, "POST /api/peer/import/commit", commitBytes, laptop.Clock.GetUtcNow()),
             Token);
         peerBCommit.IsSuccess.ShouldBeTrue();
         peerBCommit.Value.StatusCode.ShouldBe(403);
 
         Result<PeerTransportResponse, string> peerBAbort = await transportB.SendAsync(
-            new PeerTransportRequest(target, "POST /api/peer/v2/import/abort", commitBytes, laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(target, "POST /api/peer/import/abort", commitBytes, laptop.Clock.GetUtcNow()),
             Token);
         peerBAbort.IsSuccess.ShouldBeTrue();
         peerBAbort.Value.StatusCode.ShouldBe(403);
 
-        string statusOp = "GET /api/peer/v2/import-status?email=" + Uri.EscapeDataString(Incoming) + "&side=" + Uri.EscapeDataString(RemoteLocalSide.Value);
+        string statusOp = "GET /api/peer/import-status?email=" + Uri.EscapeDataString(Incoming) + "&side=" + Uri.EscapeDataString(RemoteLocalSide.Value);
         Result<PeerTransportResponse, string> peerBStatus = await transportB.SendAsync(
             new PeerTransportRequest(target, statusOp, ReadOnlyMemory<byte>.Empty, laptop.Clock.GetUtcNow()),
             Token);
@@ -92,7 +92,7 @@ public sealed class PeerV2SecurityRegressionTests
         peerAStatus.Value.StatusCode.ShouldBe(200);
 
         Result<PeerTransportResponse, string> peerACommit = await transportA.SendAsync(
-            new PeerTransportRequest(target, "POST /api/peer/v2/import/commit", commitBytes, laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(target, "POST /api/peer/import/commit", commitBytes, laptop.Clock.GetUtcNow()),
             Token);
         peerACommit.IsSuccess.ShouldBeTrue();
         peerACommit.Value.StatusCode.ShouldBe(200);
@@ -125,13 +125,13 @@ public sealed class PeerV2SecurityRegressionTests
 
         PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(cryptoB, _laptop, Incoming, RemoteLocalSide, "refresh-b");
         byte[] commitBytes = Serialize(new PeerV2Protocol.PeerV2CommitBody { Email = Incoming, TargetSide = RemoteLocalSide.Value });
-        string statusOp = "GET /api/peer/v2/import-status?email=" + Uri.EscapeDataString(Incoming) + "&side=" + Uri.EscapeDataString(RemoteLocalSide.Value);
+        string statusOp = "GET /api/peer/import-status?email=" + Uri.EscapeDataString(Incoming) + "&side=" + Uri.EscapeDataString(RemoteLocalSide.Value);
 
-        (await transportB.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/import", Serialize(importBody), laptop.Clock.GetUtcNow()), Token))
+        (await transportB.SendAsync(new PeerTransportRequest(target, "POST /api/peer/import", Serialize(importBody), laptop.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(403);
-        (await transportB.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/import/commit", commitBytes, laptop.Clock.GetUtcNow()), Token))
+        (await transportB.SendAsync(new PeerTransportRequest(target, "POST /api/peer/import/commit", commitBytes, laptop.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(403);
-        (await transportB.SendAsync(new PeerTransportRequest(target, "POST /api/peer/v2/import/abort", commitBytes, laptop.Clock.GetUtcNow()), Token))
+        (await transportB.SendAsync(new PeerTransportRequest(target, "POST /api/peer/import/abort", commitBytes, laptop.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(403);
         (await transportB.SendAsync(new PeerTransportRequest(target, statusOp, ReadOnlyMemory<byte>.Empty, laptop.Clock.GetUtcNow()), Token))
             .Value.StatusCode.ShouldBe(403);
@@ -160,7 +160,7 @@ public sealed class PeerV2SecurityRegressionTests
             (DirectMeshHttpsTransport inner, EcdsaEcdhPeerCrypto crypto) = CreateClient(desktopKeys, laptopKeys, http, laptop.Clock);
             InterceptingTransport tampering = new(inner, intercept: answer =>
             {
-                if (answer.Operation is not ("POST /api/peer/v2/import" or "POST /api/peer/v2/import/commit"))
+                if (answer.Operation is not ("POST /api/peer/import" or "POST /api/peer/import/commit"))
                 {
                     return answer.Response;
                 }
@@ -351,7 +351,7 @@ public sealed class PeerV2SecurityRegressionTests
         PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(cryptoA, _laptop, Incoming, RemoteLocalSide, "refresh-b");
 
         Result<PeerTransportResponse, string> staged = await transportA.SendAsync(
-            new PeerTransportRequest(target, "POST /api/peer/v2/import", Serialize(importBody), laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(target, "POST /api/peer/import", Serialize(importBody), laptop.Clock.GetUtcNow()),
             Token);
         staged.IsSuccess.ShouldBeTrue(staged.IsFailure ? staged.Error : null);
         staged.Value.StatusCode.ShouldBe(200);
@@ -360,7 +360,7 @@ public sealed class PeerV2SecurityRegressionTests
 
         byte[] commitBytes = Serialize(new PeerV2Protocol.PeerV2CommitBody { Email = Incoming, TargetSide = RemoteLocalSide.Value });
         Result<PeerTransportResponse, string> commit = await transportA.SendAsync(
-            new PeerTransportRequest(target, "POST /api/peer/v2/import/commit", commitBytes, laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(target, "POST /api/peer/import/commit", commitBytes, laptop.Clock.GetUtcNow()),
             Token);
         commit.IsSuccess.ShouldBeTrue();
         commit.Value.StatusCode.ShouldBe(409);
@@ -387,7 +387,7 @@ public sealed class PeerV2SecurityRegressionTests
         Result<PeerTransportResponse, string> malformed = await transportA.SendAsync(
             new PeerTransportRequest(
                 target,
-                "GET /api/peer/v2/import-status?email=not-an-email&side=" + Uri.EscapeDataString(RemoteLocalSide.Value),
+                "GET /api/peer/import-status?email=not-an-email&side=" + Uri.EscapeDataString(RemoteLocalSide.Value),
                 ReadOnlyMemory<byte>.Empty,
                 laptop.Clock.GetUtcNow()),
             Token);
@@ -446,7 +446,7 @@ public sealed class PeerV2SecurityRegressionTests
         TargetId target = new(_laptop, RemoteLocalSide);
 
         Result<PeerTransportResponse, string> response = await transportA.SendAsync(
-            new PeerTransportRequest(target, "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(target, "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, laptop.Clock.GetUtcNow()),
             Token);
         response.IsSuccess.ShouldBeTrue(response.IsFailure ? response.Error : null);
         response.Value.StatusCode.ShouldBe(200);
@@ -521,7 +521,7 @@ public sealed class PeerV2SecurityRegressionTests
         TargetId target = new(_laptop, RemoteLocalSide);
 
         string unmatchedFp = CredentialFiles.Pair("refresh-family-1").Fingerprint.Sha256Hex;
-        string statusOp = "GET /api/peer/v2/import-status?email="
+        string statusOp = "GET /api/peer/import-status?email="
             + Uri.EscapeDataString(Incoming)
             + "&side=" + Uri.EscapeDataString(RemoteLocalSide.Value)
             + "&fingerprint=" + Uri.EscapeDataString(unmatchedFp);
@@ -606,7 +606,7 @@ public sealed class PeerV2SecurityRegressionTests
             .OfType<RouteEndpoint>()
             .Where(static endpoint =>
                 endpoint.RoutePattern.RawText is string raw
-                && raw.StartsWith("/api/peer/v2", StringComparison.Ordinal))];
+                && raw.StartsWith("/api/peer/", StringComparison.Ordinal))];
 
         peerRoutes.Count.ShouldBeGreaterThanOrEqualTo(9);
         foreach (RouteEndpoint route in peerRoutes)
@@ -667,7 +667,7 @@ public sealed class PeerV2SecurityRegressionTests
         Result<PeerTransportResponse, string> response = await transportA.SendAsync(
             new PeerTransportRequest(
                 target,
-                "GET /api/peer/v2/import-status?email=" + Uri.EscapeDataString(Incoming) + "&side=" + Uri.EscapeDataString(RemoteLocalSide.Value),
+                "GET /api/peer/import-status?email=" + Uri.EscapeDataString(Incoming) + "&side=" + Uri.EscapeDataString(RemoteLocalSide.Value),
                 ReadOnlyMemory<byte>.Empty,
                 laptop.Clock.GetUtcNow()),
             Token);
@@ -684,7 +684,7 @@ public sealed class PeerV2SecurityRegressionTests
         public async Task<Result<PeerTransportResponse, string>> SendAsync(PeerTransportRequest request, CancellationToken cancellationToken)
         {
             Result<PeerTransportResponse, string> response = await inner.SendAsync(request, cancellationToken);
-            if (!_dropped && request.Operation == "POST /api/peer/v2/import/commit")
+            if (!_dropped && request.Operation == "POST /api/peer/import/commit")
             {
                 _dropped = true;
                 return Result<PeerTransportResponse, string>.Failure("simulated lost commit response");
@@ -708,7 +708,7 @@ public sealed class PeerV2SecurityRegressionTests
                 onAbort();
             }
 
-            if (request.Operation == "POST /api/peer/v2/import")
+            if (request.Operation == "POST /api/peer/import")
             {
                 byte[] body = Serialize(new PeerV2Protocol.PeerV2ImportAnswerView
                 {

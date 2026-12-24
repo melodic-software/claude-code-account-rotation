@@ -43,8 +43,8 @@ guard):
   `config.json`.
 - `POST /api/ci/smart-rotate` — previews (`dryRun`) or executes burn-order CI role failover while
   avoiding active local holders.
-- `POST /api/peer/v2/refresh` — signed peer-to-peer refresh proxy for accounts held on a paired
-  machine.
+- `POST /api/peer/refresh` — signed peer-to-peer refresh proxy (`X-Ccar-Protocol-Version: 2`) for
+  accounts held on a paired machine.
 - `GET /healthz?format=json` — loopback health summary in JSON format.
 
 ## Configuration blocks in `config.json`

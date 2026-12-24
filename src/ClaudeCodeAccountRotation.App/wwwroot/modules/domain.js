@@ -1,29 +1,36 @@
 import {
   ago,
   displayName,
+  elapsedWeekPercent,
   formatDiagnostic,
   isAccountWindow,
   isRawEnumCode,
   joinNames,
   LOGIN_WARN_SECONDS,
+  MS_PER_SECOND,
   meterTone,
   normalizeKey,
+  PERCENT_MAX,
   pluralize,
   relative,
   resetIn,
   resetLine,
+  SECONDS_PER_HOUR,
   STALE_SECONDS,
   secondsUntil,
   sideLabel,
   span,
   toSnakeCode,
   uniqueName,
-  WEEK_MS,
 } from "./format.js";
 
 export * from "./format.js";
 
 export const MAX_SESSION_FAMILIES = 8;
+const KNOWN_ACCOUNTS_DIVISOR = 5;
+const BURN_WINDOW_HOURS = 36;
+const BURN_UNUSED_MIN = 25;
+const BURN_GAP_MIN = 30;
 
 const VIEW_SHOWS = ["all", "usable", "attention", "spent", "paused"];
 const REFRESH_ERRORS = [
@@ -50,7 +57,7 @@ export function headroom(account) {
         isAccountWindow(limit) && limit.known && !limit.windowReset && limit.percent !== null,
     )
     .map((limit) => limit.percent);
-  return used.length ? Math.max(0, Math.round(100 - Math.max(...used))) : null;
+  return used.length ? Math.max(0, Math.round(PERCENT_MAX - Math.max(...used))) : null;
 }
 
 export function usageAge(account, from) {
@@ -65,7 +72,7 @@ export function usageAge(account, from) {
     if (!taken) {
       continue;
     }
-    const age = Math.max(0, Math.round((from - new Date(taken).getTime()) / 1000));
+    const age = Math.max(0, Math.round((from - new Date(taken).getTime()) / MS_PER_SECOND));
     oldest = oldest === null || age > oldest ? age : oldest;
   }
   return oldest;
@@ -122,7 +129,7 @@ export function switchPrompts(accounts, sides, at) {
       return true;
     }
     return account.usage.limits.some(
-      (limit) => isAccountWindow(limit) && limit.percent >= 100 && !limit.windowReset,
+      (limit) => isAccountWindow(limit) && limit.percent >= PERCENT_MAX && !limit.windowReset,
     );
   }
   function prompt(side, from, takes) {
@@ -669,7 +676,7 @@ export function fiveHourSparse(accounts) {
       (limit) => limit.kind === "session" && limit.known && limit.percent !== null,
     ),
   ).length;
-  return known < accounts.length / 5;
+  return known < accounts.length / KNOWN_ACCOUNTS_DIVISOR;
 }
 
 export function modelLabel(accounts) {
@@ -697,7 +704,9 @@ export function fleetSummary(accounts, at, dashboard) {
     if (!weekly?.known || (!weekly.windowReset && weekly.percent === null)) {
       continue;
     }
-    const remaining = weekly.windowReset ? 1 : Math.max(0, 100 - weekly.percent) / 100;
+    const remaining = weekly.windowReset
+      ? 1
+      : Math.max(0, PERCENT_MAX - weekly.percent) / PERCENT_MAX;
     left = (left || 0) + remaining;
   }
   function soonest(list) {
@@ -796,22 +805,6 @@ export function reordered(arriving, rendered) {
   return arriving.some((part, index) => part !== rendered[index]);
 }
 
-export function elapsedWeekPercent(resetsAt, at) {
-  if (!resetsAt) {
-    return null;
-  }
-  const resetMs = Date.parse(resetsAt);
-  if (Number.isNaN(resetMs)) {
-    return null;
-  }
-  const remainingMs = resetMs - at;
-  if (remainingMs <= 0 || remainingMs > WEEK_MS) {
-    return null;
-  }
-  const elapsed = ((WEEK_MS - remainingMs) / WEEK_MS) * 100;
-  return Math.max(2, Math.min(98, Math.round(elapsed)));
-}
-
 export function hasActiveAccountHolder(account, dashboard) {
   const structuredHolders = Array.isArray(account.holders) ? account.holders : [];
   if (structuredHolders.length > 0) {
@@ -834,7 +827,7 @@ export function isLiveOnLocalOrRemoteSide(email, sides, dashboard) {
   return isLiveOnAnySide(email, sides) || isLiveOnOnlineRemotePeer(email, dashboard);
 }
 
-export function isBurnNow(account, at, sides, dashboard, burnWindowHours = 36) {
+export function isBurnNow(account, at, sides, dashboard, burnWindowHours = BURN_WINDOW_HOURS) {
   if (!usableNow(account, at, dashboard)) {
     return false;
   }
@@ -854,10 +847,14 @@ export function isBurnNow(account, at, sides, dashboard, burnWindowHours = 36) {
   if (elapsed === null) {
     return false;
   }
-  const remainingHours = secondsUntil(weekly.resetsAt, at) / 3600;
-  const unused = 100 - weekly.percent;
-  const hoursWindow = Number.isFinite(Number(burnWindowHours)) ? Number(burnWindowHours) : 36;
-  return (remainingHours <= hoursWindow && unused >= 25) || elapsed - weekly.percent >= 30;
+  const remainingHours = secondsUntil(weekly.resetsAt, at) / SECONDS_PER_HOUR;
+  const unused = PERCENT_MAX - weekly.percent;
+  const rawWindow = Number(burnWindowHours);
+  const hoursWindow = Number.isFinite(rawWindow) ? rawWindow : BURN_WINDOW_HOURS;
+  return (
+    (remainingHours <= hoursWindow && unused >= BURN_UNUSED_MIN) ||
+    elapsed - weekly.percent >= BURN_GAP_MIN
+  );
 }
 
 export function paginateItems(items, page, pageSize) {

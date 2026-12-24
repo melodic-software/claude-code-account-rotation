@@ -433,6 +433,10 @@ export function startApp(runtime) {
     },
   });
 
+  const ANNOUNCE_DELAY_MS = 50;
+  const UI_SYNC_DEBOUNCE_MS = 350;
+  const HTTP_NO_CONTENT = 204;
+
   function announce(text) {
     if (!viewStatus) {
       return;
@@ -440,7 +444,7 @@ export function startApp(runtime) {
     viewStatus.textContent = "";
     setTimeout(() => {
       viewStatus.textContent = text;
-    }, 50);
+    }, ANNOUNCE_DELAY_MS);
   }
 
   const UI_SYNC_KEYS = [
@@ -460,7 +464,7 @@ export function startApp(runtime) {
     clearTimeout(uiSyncTimer);
     uiSyncTimer = setTimeout(() => {
       void api.saveUiSettings(uiPreferencesFromState(state)).catch(() => null);
-    }, 350);
+    }, UI_SYNC_DEBOUNCE_MS);
   }
 
   function onStateChange(patch, syncRemoteUi = false) {
@@ -870,7 +874,7 @@ export function startApp(runtime) {
     void api
       .fetchUiSettings()
       .then((res) => {
-        if (uiDirty || !res?.ok || res.status === 204 || !res.data) {
+        if (uiDirty || !res?.ok || res.status === HTTP_NO_CONTENT || !res.data) {
           return;
         }
         const skipUnconfigured = Object.hasOwn(res.data, "configured")

@@ -1,9 +1,20 @@
 import { actionButton, el, restoreFocus } from "./dom.js";
 import {
+  DEFAULT_ACCENT_HUE,
   DEFAULT_AUTOMATION_POLICY,
+  DEFAULT_RADIUS_LG,
   parseAutomationPolicy,
   uiPreferencesFromState,
 } from "./store.js";
+
+const RADIUS_MD_MIN = 4;
+const RADIUS_MD_STEP = 4;
+const RADIUS_SM_MIN = 3;
+const RADIUS_SM_STEP = 6;
+const PRESET_HUE_ANTHROPIC = 38;
+const PRESET_HUE_OBSIDIAN = 245;
+const PRESET_HUE_FOREST = 145;
+const PRESET_HUE_HIGH_CONTRAST = 45;
 
 export function applyUiPreferences(stateOrTheme) {
   const root = document.documentElement;
@@ -33,8 +44,8 @@ export function applyUiPreferences(stateOrTheme) {
   if (Number.isFinite(Number(st.radiusLg)) && root.style?.setProperty) {
     const rad = Number(st.radiusLg);
     root.style.setProperty("--radius-lg", `${rad}px`);
-    root.style.setProperty("--radius-md", `${Math.max(4, rad - 4)}px`);
-    root.style.setProperty("--radius-sm", `${Math.max(3, rad - 6)}px`);
+    root.style.setProperty("--radius-md", `${Math.max(RADIUS_MD_MIN, rad - RADIUS_MD_STEP)}px`);
+    root.style.setProperty("--radius-sm", `${Math.max(RADIUS_SM_MIN, rad - RADIUS_SM_STEP)}px`);
   }
   if (current !== theme) {
     void root.offsetHeight;
@@ -75,10 +86,10 @@ export function syncActionButtons(activeActions) {
 }
 
 const PRESETS = [
-  ["anthropic", "Anthropic warm", 38],
-  ["obsidian", "Obsidian cobalt", 245],
-  ["forest", "Forest terminal", 145],
-  ["high-contrast", "High-contrast ops", 45],
+  ["anthropic", "Anthropic warm", PRESET_HUE_ANTHROPIC],
+  ["obsidian", "Obsidian cobalt", PRESET_HUE_OBSIDIAN],
+  ["forest", "Forest terminal", PRESET_HUE_FOREST],
+  ["high-contrast", "High-contrast ops", PRESET_HUE_HIGH_CONTRAST],
 ];
 
 const POLICY_TOGGLES = [
@@ -455,8 +466,8 @@ export function createStudioDrawer(host, options = {}) {
     controls.shell.sync(state.shell || "sidebar");
     controls.density.sync(state.density || "comfortable");
     controls.typography.sync(state.typography || "serif");
-    controls.accentHue.sync(state.accentHue ?? 38);
-    controls.radiusLg.sync(state.radiusLg ?? 12);
+    controls.accentHue.sync(state.accentHue ?? DEFAULT_ACCENT_HUE);
+    controls.radiusLg.sync(state.radiusLg ?? DEFAULT_RADIUS_LG);
   }
 
   function syncPolicyControls() {

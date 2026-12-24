@@ -134,11 +134,6 @@ internal sealed partial class ParkedFamilyHandoffService
     public static byte[] PullAad(string handoffId, string email, string fingerprint) =>
         Encoding.UTF8.GetBytes("peer-v2-family-pull:" + handoffId + ":" + email + ":" + fingerprint);
 
-    /// <summary>
-    /// Source-peer handler for <c>POST /api/peer/v2/families/pull</c>: verifies an
-    /// idle parked family exists, stages it atomically out of its slot, seals it
-    /// to the requester's pinned encryption SPKI, and returns the handoff envelope.
-    /// </summary>
     public async Task<HandoffEndpointResult> HandlePullRequestAsync(
         AuthenticatedPeerContext caller,
         JsonObject body,
@@ -283,11 +278,6 @@ internal sealed partial class ParkedFamilyHandoffService
         }
     }
 
-    /// <summary>
-    /// Source-peer handler for <c>POST /api/peer/v2/families/pull/ack</c>: permanently
-    /// retires the staged copy on commit (<c>accepted: true</c>), or reclaims it back
-    /// into its original slot on abort (<c>accepted: false</c>).
-    /// </summary>
     public async Task<HandoffEndpointResult> HandlePullAckAsync(
         AuthenticatedPeerContext caller,
         JsonObject body,
@@ -347,12 +337,12 @@ internal sealed partial class ParkedFamilyHandoffService
 
                 return accepted
                     ? new HandoffEndpointResult(200, new JsonObject { ["retired"] = true, ["alreadyRetired"] = true })
-                    : new HandoffEndpointResult(409, new JsonObject { ["error"] = "handoff was already retired", ["retired"] = true });
+                    : new HandoffEndpointResult(409, new JsonObject { ["error"] = "handoff was already retired", ["retired"] = true, ["handoffRefusal"] = true });
             }
 
             if (!File.Exists(metadataPath))
             {
-                return new HandoffEndpointResult(409, new JsonObject { ["error"] = "handoff expired and was reclaimed", ["reclaimed"] = true });
+                return new HandoffEndpointResult(409, new JsonObject { ["error"] = "handoff expired and was reclaimed", ["reclaimed"] = true, ["handoffRefusal"] = true });
             }
 
             JsonObject? meta = await SharedFileReader.TryReadJsonObjectAsync(metadataPath, cancellationToken);
@@ -404,8 +394,16 @@ internal sealed partial class ParkedFamilyHandoffService
         }
     }
 
-    private static HandoffEndpointResult Refused(int statusCode, string error) =>
-        new(statusCode, new JsonObject { ["error"] = error });
+    private static HandoffEndpointResult Refused(int statusCode, string error)
+    {
+        JsonObject body = new() { ["error"] = error };
+        if (statusCode is 400 or 403 or 409)
+        {
+            body["handoffRefusal"] = true;
+        }
+
+        return new HandoffEndpointResult(statusCode, body);
+    }
 
     /// <summary>
     /// Requester entry point: attempts to pull an idle parked session family for
@@ -497,7 +495,7 @@ internal sealed partial class ParkedFamilyHandoffService
 
         byte[] requestPayload = Encoding.UTF8.GetBytes(requestBody.ToJsonString());
         Result<PeerTransportResponse, string> response = await _transport.SendAsync(
-            new PeerTransportRequest(target, "POST /api/peer/v2/families/pull", requestPayload, _clock.GetUtcNow()),
+            new PeerTransportRequest(target, "POST /api/peer/families/pull", requestPayload, _clock.GetUtcNow()),
             cancellationToken);
         if (response.IsFailure || response.Value.StatusCode is < 200 or >= 300)
         {
@@ -627,14 +625,14 @@ internal sealed partial class ParkedFamilyHandoffService
                     return await RejectAsync(expectedFp.Sha256Hex, "could not persist pending handoff ack: " + exception.Message);
                 }
 
-                Result<int, string> ackStatus = await SendAckAsync(
+                Result<PeerTransportResponse, string> ackStatus = await SendAckAsync(
                     peer.Machine,
                     handoffId!,
                     email.Value,
                     expectedFp.Sha256Hex,
                     accepted: true,
                     cancellationToken);
-                if (ackStatus.IsSuccess && ackStatus.Value is >= 200 and < 300)
+                if (ackStatus.IsSuccess && ackStatus.Value.StatusCode is >= 200 and < 300)
                 {
                     await TryMarkPendingAckConfirmedAsync(
                         handoffId!,
@@ -664,15 +662,15 @@ internal sealed partial class ParkedFamilyHandoffService
                 {
                     TryDeleteDirectory(RequesterStagingDirectory(handoffId!));
                     DeletePendingAck(handoffId!);
-                    string reason = ackStatus.Value == 409
+                    string reason = ackStatus.Value.StatusCode == 409
                         ? "handoff expired on source peer before ack; quarantined copy removed to prevent token duplication"
-                        : "source peer rejected handoff ack with HTTP " + ackStatus.Value.ToString(CultureInfo.InvariantCulture) + "; quarantined copy removed";
+                        : "source peer rejected handoff ack with HTTP " + ackStatus.Value.StatusCode.ToString(CultureInfo.InvariantCulture) + "; quarantined copy removed";
                     return Result<ParkedFamilyPullResult, string>.Failure(reason);
                 }
 
                 string detail = ackStatus.IsFailure
                     ? ackStatus.Error
-                    : "HTTP " + ackStatus.Value.ToString(CultureInfo.InvariantCulture);
+                    : "HTTP " + ackStatus.Value.StatusCode.ToString(CultureInfo.InvariantCulture);
                 LogHandoffAckDeferred(email.Value, peer.Machine.Value, handoffId!, detail);
                 return Result<ParkedFamilyPullResult, string>.Failure(
                     "handoff ack could not be confirmed by source peer (" + detail + "); pulled family remains quarantined pending reconciliation");

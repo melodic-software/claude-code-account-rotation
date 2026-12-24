@@ -22,17 +22,12 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-/// <summary>
-/// Signed, scope-enforced <c>/api/peer/v2/*</c> routes for multi-machine
-/// dashboard telemetry, E2E-sealed two-phase credential hand-offs, and
-/// two-phase fleet drain.
-/// </summary>
 internal static class PeerV2Endpoints
 {
     public static void Map(IEndpointRouteBuilder routes)
     {
         ArgumentNullException.ThrowIfNull(routes);
-        RouteGroupBuilder peer = routes.MapGroup("/api/peer/v2");
+        RouteGroupBuilder peer = routes.MapGroup("/api/peer");
         peer.AddEndpointFilter(static async (context, next) =>
         {
             RequiredPeerCapability? required = context.HttpContext.GetEndpoint()?.Metadata.GetMetadata<RequiredPeerCapability>();

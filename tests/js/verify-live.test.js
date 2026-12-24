@@ -239,9 +239,15 @@ test("verifyLiveInstance passes full leader contract and checks auth headers cle
     const auth = options.headers?.Authorization ?? null;
     seenAuth.push({ pathname, auth });
 
-    if (Object.hasOwn(publicRoutes, pathname)) return publicRoutes[pathname]();
-    if (auth !== "Bearer leader-tok") return makeResponse(401, { error: "unauthorized" });
-    if (Object.hasOwn(authRoutes, pathname)) return authRoutes[pathname]();
+    if (Object.hasOwn(publicRoutes, pathname)) {
+      return publicRoutes[pathname]();
+    }
+    if (auth !== "Bearer leader-tok") {
+      return makeResponse(401, { error: "unauthorized" });
+    }
+    if (Object.hasOwn(authRoutes, pathname)) {
+      return authRoutes[pathname]();
+    }
     throw new Error(`Unexpected path: ${pathname}`);
   };
 

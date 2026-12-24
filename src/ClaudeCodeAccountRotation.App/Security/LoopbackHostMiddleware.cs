@@ -6,11 +6,6 @@ using Microsoft.AspNetCore.Http;
 
 namespace ClaudeCodeAccountRotation.App.Security;
 
-/// <summary>
-/// Keeps the dashboard and control routes strictly loopback-only while allowing
-/// signed <c>/api/peer/v2/*</c> traffic on loopback or the configured
-/// <c>machine.meshListenAddress</c> host.
-/// </summary>
 internal sealed class LoopbackHostMiddleware(RequestDelegate next)
 {
     private static readonly string[] _loopbackHosts = ["localhost", "127.0.0.1", "[::1]", "::1"];
@@ -33,7 +28,7 @@ internal sealed class LoopbackHostMiddleware(RequestDelegate next)
     {
         string host = context.Request.Host.Host;
         MeshListenEndpoint? meshEndpoint = ParseMeshEndpoint(configuration);
-        bool isPeerOnMeshHost = context.Request.Path.StartsWithSegments("/api/peer/v2", StringComparison.Ordinal)
+        bool isPeerOnMeshHost = context.Request.Path.StartsWithSegments("/api/peer", StringComparison.Ordinal)
             && meshEndpoint?.MatchesHost(host) == true;
 
         return isPeerOnMeshHost

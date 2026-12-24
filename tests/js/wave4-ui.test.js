@@ -338,8 +338,13 @@ test("all ES modules in wwwroot/modules load cleanly via dynamic import", async 
     "views/fleet-view.js",
     "views/accounts-view.js",
   ];
-  for (const mod of mods) {
-    const loaded = await import(pathToFileURL(path.join(WWWROOT, "modules", mod)).href);
+  const loadedMods = await Promise.all(
+    mods.map(async (mod) => ({
+      mod,
+      loaded: await import(pathToFileURL(path.join(WWWROOT, "modules", mod)).href),
+    })),
+  );
+  for (const { mod, loaded } of loadedMods) {
     assert.ok(Object.keys(loaded).length > 0, `module ${mod} must export symbols`);
   }
 });

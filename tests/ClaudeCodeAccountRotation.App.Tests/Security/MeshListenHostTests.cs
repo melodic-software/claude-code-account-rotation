@@ -109,7 +109,7 @@ public sealed class MeshListenHostTests
         });
 
         using HttpRequestMessage meshPeer = BuildSignedGet(
-            "/api/peer/v2/dashboard",
+            "/api/peer/dashboard",
             "100.64.0.10:48212",
             callerCrypto,
             server.Clock.GetUtcNow().ToUnixTimeSeconds(),
@@ -128,7 +128,7 @@ public sealed class MeshListenHostTests
         meshDashboardResponse.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
         using HttpRequestMessage evilPeer = BuildSignedGet(
-            "/api/peer/v2/dashboard",
+            "/api/peer/dashboard",
             "evil.invalid:48212",
             callerCrypto,
             server.Clock.GetUtcNow().ToUnixTimeSeconds(),
@@ -175,7 +175,7 @@ public sealed class MeshListenHostTests
         peerOnMesh.Connection.LocalIpAddress = IPAddress.Parse("100.64.0.10");
         peerOnMesh.Connection.LocalPort = 48212;
         peerOnMesh.Request.Host = new HostString("100.64.0.10", 48212);
-        peerOnMesh.Request.Path = "/api/peer/v2/dashboard";
+        peerOnMesh.Request.Path = "/api/peer/dashboard";
 
         await middleware.InvokeAsync(peerOnMesh, config);
 
@@ -214,7 +214,12 @@ public sealed class MeshListenHostTests
         builder.WebHost.ConfigureKestrel(kestrel =>
             kestrel.Listen(IPAddress.Loopback, 0, listenOptions => listenOptions.UseHttps(serverCert)));
         await using WebApplication app = builder.Build();
-        app.MapGet("/api/peer/v2/dashboard", () => Results.Json(new { ok = true }));
+        string? capturedProtocolVersion = null;
+        app.MapGet("/api/peer/dashboard", (HttpContext http) =>
+        {
+            capturedProtocolVersion = http.Request.Headers[PeerAuthHeaders.ProtocolVersionHeader].ToString();
+            return Results.Json(new { ok = true });
+        });
         await app.StartAsync(Token);
         try
         {
@@ -240,10 +245,11 @@ public sealed class MeshListenHostTests
             DirectMeshHttpsTransport matchingTransport = new(matchingCrypto, matchingClient, matchingRegistry, TimeProvider.System);
 
             Result<PeerTransportResponse, string> ok = await matchingTransport.SendAsync(
-                new PeerTransportRequest(target, "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, now),
+                new PeerTransportRequest(target, "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, now),
                 Token);
             ok.IsSuccess.ShouldBeTrue(ok.IsFailure ? ok.Error : null);
             ok.Value.StatusCode.ShouldBe(200);
+            capturedProtocolVersion.ShouldBe(ProtocolVersion.Current.Value.ToString(CultureInfo.InvariantCulture));
 
             using SocketsHttpHandler mismatchedHandler = DirectMeshHttpsTransport.CreatePrimaryHandler(
                 Convert.FromBase64String(wrongKeys.PublicBundle.SigningSpkiBase64));
@@ -258,7 +264,7 @@ public sealed class MeshListenHostTests
             DirectMeshHttpsTransport mismatchedTransport = new(mismatchedCrypto, mismatchedClient, mismatchedRegistry, TimeProvider.System);
 
             Result<PeerTransportResponse, string> rejected = await mismatchedTransport.SendAsync(
-                new PeerTransportRequest(target, "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, now),
+                new PeerTransportRequest(target, "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, now),
                 Token);
             rejected.IsFailure.ShouldBeTrue();
         }
@@ -333,6 +339,7 @@ public sealed class MeshListenHostTests
         request.Headers.Add(PeerAuthHeaders.Nonce, nonce);
         request.Headers.Add(PeerAuthHeaders.Target, _serverMachine.Value);
         request.Headers.Add(PeerAuthHeaders.Signature, Convert.ToBase64String(signature.Signature.Span));
+        request.Headers.Add(PeerAuthHeaders.ProtocolVersionHeader, ProtocolVersion.Current.Value.ToString(CultureInfo.InvariantCulture));
         return request;
     }
 }

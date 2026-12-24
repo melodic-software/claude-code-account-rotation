@@ -41,7 +41,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         IPeerTransport laptopTransport = mesh.Laptop.Services.GetRequiredService<IPeerTransport>();
         TargetId desktopTarget = new(InProcessPeerMesh.DesktopId, SideName.Windows);
         Result<PeerTransportResponse, string> pullResp = await laptopTransport.SendAsync(
-            new PeerTransportRequest(desktopTarget, "POST /api/peer/v2/families/pull", Encoding.UTF8.GetBytes(new JsonObject { ["email"] = BetaEmail }.ToJsonString()), mesh.Laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(desktopTarget, "POST /api/peer/families/pull", Encoding.UTF8.GetBytes(new JsonObject { ["email"] = BetaEmail }.ToJsonString()), mesh.Laptop.Clock.GetUtcNow()),
             Token);
         pullResp.IsSuccess.ShouldBeTrue();
         pullResp.Value.StatusCode.ShouldBe(StatusCodes.Status200OK);
@@ -69,7 +69,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         }.ToJsonString());
 
         Result<PeerTransportResponse, string> failedAck = await laptopTransport.SendAsync(
-            new PeerTransportRequest(desktopTarget, "POST /api/peer/v2/families/pull/ack", ackPayload, mesh.Laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(desktopTarget, "POST /api/peer/families/pull/ack", ackPayload, mesh.Laptop.Clock.GetUtcNow()),
             Token);
         failedAck.IsSuccess.ShouldBeTrue();
         failedAck.Value.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
@@ -78,7 +78,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         Directory.Delete(receiptsPath);
 
         Result<PeerTransportResponse, string> okAck = await laptopTransport.SendAsync(
-            new PeerTransportRequest(desktopTarget, "POST /api/peer/v2/families/pull/ack", ackPayload, mesh.Laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(desktopTarget, "POST /api/peer/families/pull/ack", ackPayload, mesh.Laptop.Clock.GetUtcNow()),
             Token);
         okAck.IsSuccess.ShouldBeTrue();
         okAck.Value.StatusCode.ShouldBe(StatusCodes.Status200OK);
@@ -167,7 +167,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         IPeerTransport laptopTransport = mesh.Laptop.Services.GetRequiredService<IPeerTransport>();
         TargetId desktopTarget = new(InProcessPeerMesh.DesktopId, SideName.Windows);
         Result<PeerTransportResponse, string> pullResp = await laptopTransport.SendAsync(
-            new PeerTransportRequest(desktopTarget, "POST /api/peer/v2/families/pull", Encoding.UTF8.GetBytes(new JsonObject { ["email"] = BetaEmail }.ToJsonString()), mesh.Laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(desktopTarget, "POST /api/peer/families/pull", Encoding.UTF8.GetBytes(new JsonObject { ["email"] = BetaEmail }.ToJsonString()), mesh.Laptop.Clock.GetUtcNow()),
             Token);
         pullResp.IsSuccess.ShouldBeTrue();
         pullResp.Value.StatusCode.ShouldBe(StatusCodes.Status200OK);
@@ -181,7 +181,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
 
         byte[] badAckPayload = Encoding.UTF8.GetBytes(payloadTemplate.Replace("PLACEHOLDER", handoffId, StringComparison.Ordinal));
         Result<PeerTransportResponse, string> badAck = await laptopTransport.SendAsync(
-            new PeerTransportRequest(desktopTarget, "POST /api/peer/v2/families/pull/ack", badAckPayload, mesh.Laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(desktopTarget, "POST /api/peer/families/pull/ack", badAckPayload, mesh.Laptop.Clock.GetUtcNow()),
             Token);
         badAck.IsSuccess.ShouldBeTrue();
         badAck.Value.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
@@ -217,7 +217,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
             Token);
 
         mesh.AdvanceClocks(TimeSpan.FromHours(25));
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/families/pull/ack"
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/families/pull/ack"
             ? new PeerTransportResponse(StatusCodes.Status409Conflict, """{"error":"reclaimed","reclaimed":true}"""u8.ToArray())
             : null;
         mesh.SentRequests.Clear();
@@ -225,7 +225,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         (_, int replayed) = await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
         replayed.ShouldBe(1);
 
-        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/v2/families/pull/ack");
+        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/families/pull/ack");
         Directory.Exists(stagedDir).ShouldBeFalse();
         Directory.GetFiles(pendingDir, "*.json").ShouldBeEmpty();
         string laptopBetaFolder = Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail);
@@ -255,7 +255,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         List<IDisposable> laptopGateHold = [];
         mesh.BeforeOperationAsync = async (_, op, ct) =>
         {
-            if (op == "POST /api/peer/v2/families/pull/ack" && laptopGateHold.Count == 0)
+            if (op == "POST /api/peer/families/pull/ack" && laptopGateHold.Count == 0)
             {
                 laptopGateHold.Add(await mesh.Laptop.Services.GetRequiredService<CredentialMutationGate>()
                     .AcquireAsync(TimeSpan.FromSeconds(5), ct));
@@ -317,7 +317,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         IPeerTransport laptopTransport = mesh.Laptop.Services.GetRequiredService<IPeerTransport>();
         TargetId desktopTarget = new(InProcessPeerMesh.DesktopId, SideName.Windows);
         Result<PeerTransportResponse, string> realPull = await laptopTransport.SendAsync(
-            new PeerTransportRequest(desktopTarget, "POST /api/peer/v2/families/pull", Encoding.UTF8.GetBytes(new JsonObject { ["email"] = BetaEmail }.ToJsonString()), mesh.Laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(desktopTarget, "POST /api/peer/families/pull", Encoding.UTF8.GetBytes(new JsonObject { ["email"] = BetaEmail }.ToJsonString()), mesh.Laptop.Clock.GetUtcNow()),
             Token);
         realPull.IsSuccess.ShouldBeTrue();
         JsonObject realBody = JsonNode.Parse(realPull.Value.Payload.Span)!.AsObject();
@@ -325,7 +325,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         byte[] corruptedPullBytes = Encoding.UTF8.GetBytes(realBody.ToJsonString());
 
         mesh.SentRequests.Clear();
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/families/pull"
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/families/pull"
             ? new PeerTransportResponse(StatusCodes.Status200OK, corruptedPullBytes)
             : null;
 
@@ -336,7 +336,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         pulled.Error.ShouldContain("invalid sealed credentials payload");
 
         (MachineId From, MachineId To, string Operation, byte[] Payload) abortReq =
-            mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/v2/families/pull/ack");
+            mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/families/pull/ack");
         JsonNode.Parse(abortReq.Payload)!.AsObject()["accepted"]!.GetValue<bool>().ShouldBeFalse();
 
         File.Exists(Path.Combine(desktopBetaFolder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
@@ -369,7 +369,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         IPeerTransport laptopTransport = mesh.Laptop.Services.GetRequiredService<IPeerTransport>();
         TargetId desktopTarget = new(InProcessPeerMesh.DesktopId, SideName.Windows);
         Result<PeerTransportResponse, string> realPull = await laptopTransport.SendAsync(
-            new PeerTransportRequest(desktopTarget, "POST /api/peer/v2/families/pull", Encoding.UTF8.GetBytes(new JsonObject { ["email"] = BetaEmail }.ToJsonString()), mesh.Laptop.Clock.GetUtcNow()),
+            new PeerTransportRequest(desktopTarget, "POST /api/peer/families/pull", Encoding.UTF8.GetBytes(new JsonObject { ["email"] = BetaEmail }.ToJsonString()), mesh.Laptop.Clock.GetUtcNow()),
             Token);
         realPull.IsSuccess.ShouldBeTrue();
         JsonObject realBody = JsonNode.Parse(realPull.Value.Payload.Span)!.AsObject();
@@ -387,7 +387,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         byte[] corruptedPullBytes = Encoding.UTF8.GetBytes(realBody.ToJsonString());
 
         mesh.SentRequests.Clear();
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/families/pull"
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/families/pull"
             ? new PeerTransportResponse(StatusCodes.Status200OK, corruptedPullBytes)
             : null;
 
@@ -398,7 +398,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         pulled.Error.ShouldContain("not valid JSON");
 
         (MachineId From, MachineId To, string Operation, byte[] Payload) abortReq =
-            mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/v2/families/pull/ack");
+            mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/families/pull/ack");
         JsonNode.Parse(abortReq.Payload)!.AsObject()["accepted"]!.GetValue<bool>().ShouldBeFalse();
 
         File.Exists(Path.Combine(desktopBetaFolder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
@@ -459,7 +459,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
             ["accepted"] = true,
         }.ToJsonString());
         Result<PeerTransportResponse, string> ackWhileUnreadable = await laptopTransport.SendAsync(
-            new PeerTransportRequest(desktopTarget, "POST /api/peer/v2/families/pull/ack", ackPayload, now),
+            new PeerTransportRequest(desktopTarget, "POST /api/peer/families/pull/ack", ackPayload, now),
             Token);
         ackWhileUnreadable.IsSuccess.ShouldBeTrue();
         ackWhileUnreadable.Value.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
@@ -524,7 +524,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
             .TryPullFromFleetAsync(beta, Token);
 
         pulled.IsFailure.ShouldBeTrue();
-        mesh.SentRequests.ShouldNotContain(static r => r.Operation == "POST /api/peer/v2/families/pull/ack");
+        mesh.SentRequests.ShouldNotContain(static r => r.Operation == "POST /api/peer/families/pull/ack");
     }
 
     [Fact]
@@ -597,7 +597,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         Result<PeerTransportResponse, string> pulled = await mesh.Laptop.Services.GetRequiredService<IPeerTransport>().SendAsync(
             new PeerTransportRequest(
                 new TargetId(InProcessPeerMesh.DesktopId, SideName.Windows),
-                "POST /api/peer/v2/families/pull",
+                "POST /api/peer/families/pull",
                 Encoding.UTF8.GetBytes(new JsonObject { ["email"] = BetaEmail }.ToJsonString()),
                 mesh.Laptop.Clock.GetUtcNow()),
             Token);
@@ -608,11 +608,95 @@ public sealed class ParkedFamilyHandoffHardeningTests
     private static void AnswerPullsWith(InProcessPeerMesh mesh, string payload)
     {
         mesh.SentRequests.Clear();
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/v2/families/pull"
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/families/pull"
             ? new PeerTransportResponse(StatusCodes.Status200OK, Encoding.UTF8.GetBytes(payload))
             : null;
     }
 
+    [Theory]
+    [InlineData(StatusCodes.Status400BadRequest, """{"error":"this page answers loopback requests only"}""")]
+    [InlineData(StatusCodes.Status404NotFound, """{"error":"not found"}""")]
+    [InlineData(StatusCodes.Status426UpgradeRequired, """{"error":"missing X-Ccar-Protocol-Version header; expected v2"}""")]
+    public async Task ReplayReceivingHostRoutingOrVersionRefusalPreservesStagedPairUntilPeerUpgrades(
+        int refusalStatus,
+        string refusalBody)
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
+        AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
+
+        await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
+        await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
+        _ = await mesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-mixed-version", Token);
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            r => r.With(new RosterEntry(alpha)).With(new RosterEntry(beta)),
+            Token);
+
+        await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
+        await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
+        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+            .Synced.ShouldBeTrue();
+
+        bool dropFirstAckReply = true;
+        mesh.InterceptOperation = (_, op) =>
+        {
+            if (op != "POST /api/peer/families/pull/ack" || !dropFirstAckReply)
+            {
+                return null;
+            }
+
+            dropFirstAckReply = false;
+            return new PeerTransportResponse(StatusCodes.Status503ServiceUnavailable, """{"error":"transient reply loss"}"""u8.ToArray());
+        };
+
+        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        (await laptopHandoff.TryPullFromFleetAsync(beta, Token)).IsFailure.ShouldBeTrue();
+
+        JsonObject firstAck = SingleAck(mesh);
+        string capturedHandoffId = firstAck["handoffId"]!.GetValue<string>();
+        ParkedFamilyHandoffService desktopHandoff = mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        HandoffEndpointResult retiredOnSource = await desktopHandoff.HandlePullAckAsync(
+            new AuthenticatedPeerContext(
+                mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>().ForMachine(InProcessPeerMesh.LaptopId)!,
+                "laptop-key"),
+            firstAck,
+            Token);
+        retiredOnSource.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        File.Exists(Path.Combine(mesh.Desktop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
+
+        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/families/pull/ack"
+            ? new PeerTransportResponse(refusalStatus, Encoding.UTF8.GetBytes(refusalBody))
+            : null;
+
+        (_, int replayedDuringMismatch) = await laptopHandoff.ReconcileAsync(Token);
+        replayedDuringMismatch.ShouldBe(0);
+
+        string stagedFile = Path.Combine(
+            mesh.Laptop.ProfilesRoot,
+            FileSystemCredentialPairStore.TransitDirectoryName,
+            ParkedFamilyHandoffService.RequesterStagingDirectoryName,
+            capturedHandoffId,
+            FileSystemCredentialPairStore.FileName);
+        File.Exists(stagedFile).ShouldBeTrue();
+        string pendingFile = Path.Combine(
+            mesh.Laptop.AppData,
+            "state",
+            ParkedFamilyHandoffService.PendingAcksDirectoryName,
+            capturedHandoffId + ".json");
+        File.Exists(pendingFile).ShouldBeTrue();
+
+        mesh.InterceptOperation = null;
+        (_, int replayedAfterUpgrade) = await laptopHandoff.ReconcileAsync(Token);
+        replayedAfterUpgrade.ShouldBe(1);
+
+        File.Exists(pendingFile).ShouldBeFalse();
+        File.Exists(stagedFile).ShouldBeFalse();
+        string installedPath = Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName);
+        File.Exists(installedPath).ShouldBeTrue();
+        (await CredentialFiles.FingerprintAsync(Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail), Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-beta-mixed-version").Fingerprint);
+    }
+
     private static JsonObject SingleAck(InProcessPeerMesh mesh) =>
-        JsonNode.Parse(mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/v2/families/pull/ack").Payload)!.AsObject();
+        JsonNode.Parse(mesh.SentRequests.Single(static r => r.Operation == "POST /api/peer/families/pull/ack").Payload)!.AsObject();
 }

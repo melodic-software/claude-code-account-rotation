@@ -1,59 +1,59 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="application-name" content="claude-code-account-rotation">
-  <meta name="ccar-instance-token" content="">
-  <title>Account rotation</title>
-  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/app.css">
-  <link rel="stylesheet" href="/modules/views.css">
-  <link rel="stylesheet" href="/modules/drawer.css">
-  <link rel="stylesheet" href="/modules/overlays.css">
-  <link rel="stylesheet" href="/modules/fleet-peers.css">
-  <link rel="stylesheet" href="/modules/studio.css">
-</head>
-<body>
-  <div id="app-shell" class="app-shell" data-shell="sidebar" hidden>
-    <aside id="primary-nav" class="primary-nav" aria-label="Workspace navigation">
-      <div class="nav-brand">
-        <span class="brand-title">Account rotation</span>
-      </div>
-      <div class="nav-tools">
-        <button type="button" class="btn quiet sm">Add an account</button>
-      </div>
-    </aside>
-    <div class="main-stage">
-      <div id="banner" class="banner" role="status" hidden></div>
-      <p id="view-status" class="visually-hidden" role="status"></p>
-      <main id="view-root" class="view-root">
-        <div class="boot-skeleton" aria-busy="true">
-          <div class="skeleton-head">
-            <div class="skeleton-bar skeleton-title"></div>
-            <div class="skeleton-bar skeleton-sub"></div>
-          </div>
-          <div class="skeleton-rail">
-            <div class="skeleton-card"></div>
-            <div class="skeleton-card"></div>
-            <div class="skeleton-card"></div>
-            <div class="skeleton-card"></div>
-          </div>
-          <div class="skeleton-table">
-            <div class="skeleton-row"></div>
-            <div class="skeleton-row"></div>
-            <div class="skeleton-row"></div>
-            <div class="skeleton-row"></div>
-          </div>
-          <p class="loading muted">Loading accounts...</p>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="application-name" content="claude-code-account-rotation">
+    <meta name="ccar-instance-token" content="">
+    <title>Account rotation</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/app.css">
+    <link rel="stylesheet" href="/modules/views.css">
+    <link rel="stylesheet" href="/modules/drawer.css">
+    <link rel="stylesheet" href="/modules/overlays.css">
+    <link rel="stylesheet" href="/modules/fleet-peers.css">
+    <link rel="stylesheet" href="/modules/studio.css">
+  </head>
+  <body>
+    <div id="app-shell" class="app-shell" data-shell="sidebar" hidden>
+      <aside id="primary-nav" class="primary-nav" aria-label="Workspace navigation">
+        <div class="nav-brand">
+          <span class="brand-title">Account rotation</span>
         </div>
-      </main>
+        <div class="nav-tools">
+          <button type="button" class="btn quiet sm">Add an account</button>
+        </div>
+      </aside>
+      <div class="main-stage">
+        <div id="banner" class="banner" role="status" hidden></div>
+        <p id="view-status" class="visually-hidden" role="status"></p>
+        <main id="view-root" class="view-root">
+          <div class="boot-skeleton" aria-busy="true">
+            <div class="skeleton-head">
+              <div class="skeleton-bar skeleton-title"></div>
+              <div class="skeleton-bar skeleton-sub"></div>
+            </div>
+            <div class="skeleton-rail">
+              <div class="skeleton-card"></div>
+              <div class="skeleton-card"></div>
+              <div class="skeleton-card"></div>
+              <div class="skeleton-card"></div>
+            </div>
+            <div class="skeleton-table">
+              <div class="skeleton-row"></div>
+              <div class="skeleton-row"></div>
+              <div class="skeleton-row"></div>
+              <div class="skeleton-row"></div>
+            </div>
+            <p class="loading muted">Loading accounts...</p>
+          </div>
+        </main>
+      </div>
+      <nav id="bottom-tabs" class="bottom-tabs" aria-label="Mobile navigation"></nav>
     </div>
-    <nav id="bottom-tabs" class="bottom-tabs" aria-label="Mobile navigation"></nav>
-  </div>
-  <div id="inspector-host" class="inspector-host" hidden></div>
-  <div id="studio-host" class="studio-host"></div>
-  <div id="toast" class="toast-stack" aria-live="polite" hidden></div>
-  <script src="/app.js"></script>
-</body>
+    <div id="inspector-host" class="inspector-host" hidden></div>
+    <div id="studio-host" class="studio-host"></div>
+    <div id="toast" class="toast-stack" aria-live="polite" hidden></div>
+    <script src="/app.js"></script>
+  </body>
 </html>

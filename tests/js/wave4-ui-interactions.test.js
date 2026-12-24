@@ -14,6 +14,13 @@ const {
 } = require("./wave4-test-harness.js");
 const { DEFAULT_VIEW_V2 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
+function flushTicks(count = 6) {
+  return Array.from({ length: count }).reduce(
+    (chain) => chain.then(() => new Promise((resolve) => setImmediate(resolve))),
+    Promise.resolve(),
+  );
+}
+
 test("search input focus, selection, and filtered group counts survive input-triggered renders", async () => {
   const { fakeDocument } = createFakeDom();
   const prevDoc = globalThis.document;
@@ -170,9 +177,7 @@ test("app.js unhides app-shell after 401 reauthentication and schedules retry on
       fakeSetTimeout,
       () => {},
     );
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(6);
     const fetchesBeforeReauth = dashboardFetches;
     assert.equal(shell.hidden, false);
     assert.match(viewRoot.collectText(), new RegExp(`Pass ${fetchesBeforeReauth}`));
@@ -180,9 +185,7 @@ test("app.js unhides app-shell after 401 reauthentication and schedules retry on
 
     authMode = "401";
     pollCallbacks[0]();
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(6);
     const tokenForm = fakeDocument.getElementById("instance-token");
     assert.ok(tokenForm);
     assert.equal(shell.hidden, true);
@@ -192,9 +195,7 @@ test("app.js unhides app-shell after 401 reauthentication and schedules retry on
     const tokenInput = tokenForm.findAll((n) => n.tagName === "INPUT")[0];
     tokenInput.value = "tok-2";
     tokenForm.dispatch("submit", { preventDefault: () => {} });
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(6);
     assert.equal(shell.hidden, false);
     assert.equal(tokenForm.hidden, true);
     assert.equal(dashboardFetches, fetchesBeforeReauth + 1);
@@ -216,9 +217,7 @@ test("app.js unhides app-shell after 401 reauthentication and schedules retry on
       fakeSetTimeout,
       () => {},
     );
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(6);
     assert.equal(retryDom.shell.hidden, false);
     assert.match(retryDom.toast.textContent, /Dashboard unavailable/);
     assert.equal(scheduledRetries.length >= 1, true);
@@ -275,9 +274,7 @@ test("inspector resets subpanel across account switches and quick-assign toasts 
     });
     const form = panel.findAll((n) => n.tagName === "FORM")[0];
     form.dispatch("submit", { preventDefault: () => {} });
-    for (let i = 0; i < 4; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(4);
     assert.equal(api.toasts.length, 1);
     assert.match(api.toasts[0].text, /Applied 1 role change/);
     assert.equal(api.toasts[0].kind, "ok");
@@ -328,9 +325,7 @@ test("non-forced dashboard polls and forced theme rerenders preserve an active G
     roleBox.checked = true;
     const genForm = subpanel.findAll((n) => n.tagName === "FORM")[0];
     genForm.dispatch("submit", { preventDefault: () => {} });
-    for (let i = 0; i < 4; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(4);
 
     const signInLink = inspectorHost.findAll((n) => n.tagName === "A")[0];
     assert.ok(signInLink);
@@ -449,31 +444,23 @@ test("toggling a kill switch updates cached lastRoleCheck state across subsequen
       () => 1,
       () => {},
     );
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(6);
 
     const assignTab = primaryNav.findAll((n) => n.dataset?.tab === "assign")[0];
     assignTab.dispatch("click");
     const checkCard = viewRoot.findAll((n) => n.className.includes("role-check-card"))[0];
     const checkForm = checkCard.findAll((n) => n.tagName === "FORM")[0];
     checkForm.dispatch("submit", { preventDefault: () => {} });
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(6);
 
     const stopBtn = viewRoot.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Stop")[0];
     assert.ok(stopBtn);
     stopBtn.dispatch("click");
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(6);
     assert.match(viewRoot.collectText(), /stopped \(false\)/);
 
     pollCallbacks[0]();
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(6);
     const textAfterPoll = viewRoot.collectText();
     assert.match(textAfterPoll, /stopped \(false\)/);
     assert.ok(viewRoot.findAll((n) => n.tagName === "BUTTON" && n.textContent === "Start")[0]);
@@ -633,9 +620,7 @@ test("skipped non-forced drawer refresh still updates cached context for subpane
     )[0];
     assert.ok(loadBtn);
     loadBtn.dispatch("click");
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(6);
 
     const updatedText = inspectorHost.collectText();
     assert.match(updatedText, /Alpha Fresh/);
@@ -799,16 +784,12 @@ test("app.js retries boot.js import after an initial dynamic import failure with
       () => {},
       loadBoot,
     );
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(6);
     assert.equal(importState.attempts, 1);
     assert.equal(retryFns.length, 1);
 
     retryFns[0]();
-    for (let i = 0; i < 6; i += 1) {
-      await new Promise((resolve) => setImmediate(resolve));
-    }
+    await flushTicks(6);
     assert.equal(importState.attempts, 2);
     assert.equal(shell.hidden, false);
     assert.match(viewRoot.collectText(), /Recovered/);

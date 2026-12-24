@@ -134,17 +134,17 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
     }
 
     internal static bool IsSyncOrProbePath(string pathAndQuery) =>
-        pathAndQuery.StartsWith("/api/peer/v2/sync", StringComparison.Ordinal)
-        || pathAndQuery.StartsWith("/api/peer/v2/telemetry", StringComparison.Ordinal)
-        || pathAndQuery.StartsWith("/api/peer/v2/dashboard", StringComparison.Ordinal);
+        pathAndQuery.StartsWith("/api/peer/sync", StringComparison.Ordinal)
+        || pathAndQuery.StartsWith("/api/peer/telemetry", StringComparison.Ordinal)
+        || pathAndQuery.StartsWith("/api/peer/dashboard", StringComparison.Ordinal);
 
     internal static bool IsLongMutationPath(string pathAndQuery) =>
-        pathAndQuery.StartsWith("/api/peer/v2/remote-switch", StringComparison.Ordinal)
-        || pathAndQuery.StartsWith("/api/peer/v2/remote-release", StringComparison.Ordinal)
-        || pathAndQuery.StartsWith("/api/peer/v2/assign", StringComparison.Ordinal)
-        || pathAndQuery.StartsWith("/api/peer/v2/refresh", StringComparison.Ordinal)
-        || pathAndQuery.StartsWith("/api/peer/v2/import", StringComparison.Ordinal)
-        || (pathAndQuery.StartsWith("/api/peer/v2/accounts/", StringComparison.Ordinal)
+        pathAndQuery.StartsWith("/api/peer/remote-switch", StringComparison.Ordinal)
+        || pathAndQuery.StartsWith("/api/peer/remote-release", StringComparison.Ordinal)
+        || pathAndQuery.StartsWith("/api/peer/assign", StringComparison.Ordinal)
+        || pathAndQuery.StartsWith("/api/peer/refresh", StringComparison.Ordinal)
+        || pathAndQuery.StartsWith("/api/peer/import", StringComparison.Ordinal)
+        || (pathAndQuery.StartsWith("/api/peer/accounts/", StringComparison.Ordinal)
             && (pathAndQuery.EndsWith("/assign", StringComparison.Ordinal)
                 || pathAndQuery.EndsWith("/refresh", StringComparison.Ordinal)));
 
@@ -212,6 +212,7 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
         message.Headers.Add(PeerAuthHeaders.Nonce, nonce);
         message.Headers.Add(PeerAuthHeaders.Target, peer.Machine.Value);
         message.Headers.Add(PeerAuthHeaders.Signature, Convert.ToBase64String(signed.Value.Signature.Span));
+        message.Headers.Add(PeerAuthHeaders.ProtocolVersionHeader, ProtocolVersion.Current.Value.ToString(CultureInfo.InvariantCulture));
         AppTelemetry.InjectTraceParent(message);
         if (request.Payload.Length > 0 || method == HttpMethod.Post)
         {
@@ -259,7 +260,7 @@ internal sealed class DirectMeshHttpsTransport : IPeerTransport
     public async Task<Result<Unit, string>> ProbeAsync(TargetId target, CancellationToken cancellationToken)
     {
         Result<PeerTransportResponse, string> response = await SendAsync(
-            new PeerTransportRequest(target, "GET /api/peer/v2/dashboard", ReadOnlyMemory<byte>.Empty, _clock.GetUtcNow()),
+            new PeerTransportRequest(target, "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, _clock.GetUtcNow()),
             cancellationToken);
         if (response.IsFailure)
         {

@@ -11,7 +11,15 @@
   const FAST_POLL_MS = 2000;
   const READ_TIMEOUT_MS = 15000;
   const MUTATION_TIMEOUT_MS = 90000;
-  const ASSIGN_JOB_MAX_MS = 5 * 60 * 1000;
+  const MS_PER_SECOND = 1000;
+  const SECONDS_PER_MINUTE = 60;
+  const ASSIGN_JOB_MAX_MINUTES = 5;
+  const ASSIGN_JOB_MAX_MS = ASSIGN_JOB_MAX_MINUTES * SECONDS_PER_MINUTE * MS_PER_SECOND;
+  const ASSIGN_JOB_POLL_MS = 1000;
+  const HUE_MAX = 360;
+  const ERROR_PREVIEW_CHARS = 200;
+  const HTTP_UNAUTHORIZED = 401;
+  const HTTP_NOT_FOUND = 404;
   const RESTART =
     "Start it again with claude-code-account-rotation --open, or on Windows from the Start-menu shortcut.";
 
@@ -43,7 +51,7 @@
       root.setAttribute("data-preset", p.preset);
     }
     if (Number.isFinite(Number(p.accentHue)) && root.style?.setProperty) {
-      const hue = Math.max(0, Math.min(360, Math.round(Number(p.accentHue))));
+      const hue = Math.max(0, Math.min(HUE_MAX, Math.round(Number(p.accentHue))));
       root.style.setProperty("--hue", String(hue));
     }
   }
@@ -68,10 +76,11 @@
   }
 
   function takeTokenFromHash(loc, hist) {
-    if (loc.hash.indexOf("#t=") !== 0) {
+    const prefix = "#t=";
+    if (loc.hash.indexOf(prefix) !== 0) {
       return "";
     }
-    const raw = loc.hash.slice(3);
+    const raw = loc.hash.slice(prefix.length);
     hist.replaceState(null, "", loc.pathname + loc.search);
     try {
       return decodeURIComponent(raw).trim();
@@ -245,7 +254,7 @@
     try {
       return JSON.parse(raw);
     } catch {
-      return { error: raw.slice(0, 200) || `HTTP ${response.status}` };
+      return { error: raw.slice(0, ERROR_PREVIEW_CHARS) || `HTTP ${response.status}` };
     }
   }
 
@@ -260,7 +269,7 @@
       return await fetch(path, { ...options, signal: controller.signal });
     } catch (error) {
       if (error?.name === "AbortError") {
-        throw new Error(`Request timed out after ${Math.round(ms / 1000)} s`);
+        throw new Error(`Request timed out after ${Math.round(ms / MS_PER_SECOND)} s`);
       }
       throw error;
     } finally {
@@ -288,7 +297,7 @@
       options,
       timeoutMs || (isRead ? READ_TIMEOUT_MS : MUTATION_TIMEOUT_MS),
     );
-    if (response.status === 401) {
+    if (response.status === HTTP_UNAUTHORIZED) {
       loseToken(tokenAttempted);
     }
     return { ok: response.ok, status: response.status, body: await readResponsePayload(response) };
@@ -666,7 +675,7 @@
             (res) => (res.ok ? step(res.body) : lost(refused(res.body))),
             lost,
           );
-        }, 1000);
+        }, ASSIGN_JOB_POLL_MS);
       };
       step(job);
     }).then((done) => {
@@ -681,9 +690,9 @@
       { headers: withBearer({ Accept: "application/json" }) },
       timeoutMs || READ_TIMEOUT_MS,
     );
-    if (response.status === 401) {
+    if (response.status === HTTP_UNAUTHORIZED) {
       loseToken(tokenAttempted);
-      return { ok: false, unauthorized: true, status: 401 };
+      return { ok: false, unauthorized: true, status: HTTP_UNAUTHORIZED };
     }
     return response.ok
       ? {
@@ -899,7 +908,9 @@
       ["browser profiles", profilesRes, false],
       ["remote control", rcRes, true],
     ]
-      .filter(([, r, allow404]) => !r.ok && !r.unauthorized && (!allow404 || r.status !== 404))
+      .filter(
+        ([, r, allow404]) => !r.ok && !r.unauthorized && (!allow404 || r.status !== HTTP_NOT_FOUND),
+      )
       .map(([name, r]) => `${name} (${r.error || `HTTP ${r.status || "error"}`})`);
     return {
       dashboard: dashRes.data,
