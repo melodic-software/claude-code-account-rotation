@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Observability;
@@ -161,16 +162,18 @@ public sealed class ObservabilityTests
         string tempRoot = Path.Combine(Path.GetTempPath(), "ccar-otlp-metrics", Guid.NewGuid().ToString("N"));
         try
         {
+            DateTimeOffset firstMeasuredAt = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+            var clock = new TestClock(firstMeasuredAt);
             List<(Uri Uri, string Body)> posted = [];
             using var handler = new StubOtlpHandler((uri, body) => posted.Add((uri, body)));
             using var exporter = new OtlpJsonExporter(
                 new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"),
                 NullLogger<OtlpJsonExporter>.Instance,
                 environment: static _ => null,
-                clientFactory: () => new HttpClient(handler, disposeHandler: false));
+                clientFactory: () => new HttpClient(handler, disposeHandler: false),
+                clock: clock);
             exporter.StartListeners();
 
-            var clock = new TestClock(new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero));
             var quota = new QuotaState();
             AccountEmail email = AccountEmail.Parse("otlp@example.com").Value;
             quota.RecordSnapshot(new UsageSnapshot(
@@ -185,8 +188,10 @@ public sealed class ObservabilityTests
             telemetry.RegisterGauges(quota, clock, attribution);
 
             telemetry.RecordCiRotation("smart_rotate", "REVIEWS", 1);
-            telemetry.RecordCiRotation("smart_rotate", "REVIEWS", 2);
             telemetry.RecordSwitch("local", succeeded: true, elapsedMs: 12.5);
+            clock.Advance(TimeSpan.FromSeconds(30));
+            DateTimeOffset lastMeasuredAt = clock.GetUtcNow();
+            telemetry.RecordCiRotation("smart_rotate", "REVIEWS", 2);
             telemetry.RecordSwitch("local", succeeded: true, elapsedMs: 80.0);
 
             await exporter.FlushOnceAsync(TestContext.Current.CancellationToken);
@@ -202,6 +207,8 @@ public sealed class ObservabilityTests
             sumObj["aggregationTemporality"]!.GetValue<int>().ShouldBe(2);
             JsonObject sumPoint = sumObj["dataPoints"]![0]!.AsObject();
             sumPoint["asInt"]!.GetValue<string>().ShouldBe("3");
+            sumPoint["startTimeUnixNano"]!.GetValue<string>().ShouldBe(UnixNanoseconds(firstMeasuredAt));
+            sumPoint["timeUnixNano"]!.GetValue<string>().ShouldBe(UnixNanoseconds(lastMeasuredAt));
 
             JsonObject histMetric = metrics.Select(static n => n!.AsObject())
                 .Single(static m => m["name"]!.GetValue<string>() == "switch_duration_ms");
@@ -210,6 +217,8 @@ public sealed class ObservabilityTests
             histObj["aggregationTemporality"]!.GetValue<int>().ShouldBe(2);
             JsonObject histPoint = histObj["dataPoints"]![0]!.AsObject();
             histPoint["count"]!.GetValue<string>().ShouldBe("2");
+            histPoint["startTimeUnixNano"]!.GetValue<string>().ShouldBe(UnixNanoseconds(firstMeasuredAt));
+            histPoint["timeUnixNano"]!.GetValue<string>().ShouldBe(UnixNanoseconds(lastMeasuredAt));
             histPoint["sum"]!.GetValue<double>().ShouldBe(92.5);
             histPoint["min"]!.GetValue<double>().ShouldBe(12.5);
             histPoint["max"]!.GetValue<double>().ShouldBe(80.0);
@@ -230,6 +239,7 @@ public sealed class ObservabilityTests
                     .Any(attr => attr!["key"]!.GetValue<string>() == "account"
                         && attr["value"]!["stringValue"]!.GetValue<string>() == expectedAccountTag));
             gaugePoint["asDouble"]!.GetValue<double>().ShouldBe(62.5);
+            gaugePoint["timeUnixNano"]!.GetValue<string>().ShouldBe(UnixNanoseconds(lastMeasuredAt));
         }
         finally
         {
@@ -364,6 +374,9 @@ public sealed class ObservabilityTests
         listener.Start();
         listener.RecordObservableInstruments();
     }
+
+    private static string UnixNanoseconds(DateTimeOffset instant) =>
+        (instant.ToUnixTimeMilliseconds() * 1_000_000).ToString(CultureInfo.InvariantCulture);
 
     private static UsageLimit Weekly(double percent, DateTimeOffset resetsAt) =>
         new("seven_day", LimitKind.WeeklyAll, null, percent, null, resetsAt, null, IsActive: true);

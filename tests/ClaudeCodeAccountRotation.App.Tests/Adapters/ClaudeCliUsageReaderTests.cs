@@ -112,7 +112,7 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
     [Fact]
     public async Task AFreshAnswerComesBackInTheEndpointsShapeFromACleanChild()
     {
-        DateTimeOffset asOf = DateTimeOffset.UtcNow;
+        DateTimeOffset asOf = TimeProvider.System.GetUtcNow();
         Environment.SetEnvironmentVariable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
         Environment.SetEnvironmentVariable("CLAUDE_CODE_OAUTH_TOKEN", "not-the-live-login");
         try
@@ -148,7 +148,7 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
     [Fact]
     public async Task AStaleSnapshotIsRefusedRatherThanShownAsCurrent()
     {
-        Result<LiveUsageAnswer, string> read = await Reader("answer", Usage(DateTimeOffset.UtcNow - TimeSpan.FromMinutes(10))).ReadAsync(Token);
+        Result<LiveUsageAnswer, string> read = await Reader("answer", Usage(TimeProvider.System.GetUtcNow() - TimeSpan.FromMinutes(10))).ReadAsync(Token);
 
         read.IsFailure.ShouldBeTrue();
         read.Error.ShouldContain("snapshot captured at");

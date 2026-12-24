@@ -14,8 +14,8 @@ internal static class CredentialFiles
             {
                 ["accessToken"] = "access-" + refreshToken,
                 ["refreshToken"] = refreshToken,
-                ["expiresAt"] = (accessTokenExpiresAt ?? DateTimeOffset.UtcNow.AddHours(8)).ToUnixTimeMilliseconds(),
-                ["refreshTokenExpiresAt"] = (loginExpiresAt ?? DateTimeOffset.UtcNow.AddDays(28)).ToUnixTimeMilliseconds(),
+                ["expiresAt"] = (accessTokenExpiresAt ?? TimeProvider.System.GetUtcNow().AddHours(8)).ToUnixTimeMilliseconds(),
+                ["refreshTokenExpiresAt"] = (loginExpiresAt ?? TimeProvider.System.GetUtcNow().AddDays(28)).ToUnixTimeMilliseconds(),
                 ["scopes"] = new JsonArray("user:inference", "user:profile"),
                 ["subscriptionType"] = "max",
             },

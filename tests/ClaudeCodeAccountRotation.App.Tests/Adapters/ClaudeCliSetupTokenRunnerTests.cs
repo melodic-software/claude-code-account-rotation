@@ -276,7 +276,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     public async Task AnExpiredSessionKillsItsChild()
     {
         _script.OnCode = static (_, _) => { };
-        TestClock clock = new(DateTimeOffset.UtcNow);
+        TestClock clock = new(TimeProvider.System.GetUtcNow());
         using ClaudeCliSetupTokenRunner runner = Runner(clock);
 
         LoginSession started = await StartAsync(runner);

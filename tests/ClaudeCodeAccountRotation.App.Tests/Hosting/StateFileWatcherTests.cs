@@ -85,7 +85,7 @@ public sealed class StateFileWatcherTests
         {
             ["fingerprint"] = live.Sha256Hex,
             ["email"] = "b@example.com",
-            ["at"] = DateTimeOffset.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            ["at"] = TimeProvider.System.GetUtcNow().ToString("O", System.Globalization.CultureInfo.InvariantCulture),
             ["account"] = FollowerRoots.AccountJson("b@example.com"),
         };
         await File.WriteAllTextAsync(Path.Combine(roots.AppData, "state", "live-owner.json"), record.ToJsonString(), TestContext.Current.CancellationToken);

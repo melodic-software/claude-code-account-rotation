@@ -45,6 +45,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
     private readonly string? _endpointSource;
     private readonly ILogger<OtlpJsonExporter> _logger;
     private readonly Func<HttpClient> _clientFactory;
+    private readonly TimeProvider _clock;
     private readonly SocketsHttpHandler _defaultHandler = new() { AllowAutoRedirect = false };
     private readonly ConcurrentQueue<JsonObject> _spans = new();
     private readonly Lock _metricLock = new();
@@ -58,12 +59,14 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         ObservabilityOptions? options,
         ILogger<OtlpJsonExporter> logger,
         Func<string, string?>? environment = null,
-        Func<HttpClient>? clientFactory = null)
+        Func<HttpClient>? clientFactory = null,
+        TimeProvider? clock = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
         (_baseEndpoint, _endpointSource) = ResolveEndpointWithSource(options, environment ?? Environment.GetEnvironmentVariable);
         _clientFactory = clientFactory ?? CreateDefaultClient;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public Uri? Endpoint => _baseEndpoint;
@@ -292,7 +295,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         KeyValuePair<string, object?>[] scrubbed = CopyScrubbedTags(tags);
         string tagSignature = BuildTagSignature(scrubbed);
         SeriesKey key = new(instrument.Name, instrument.Unit ?? string.Empty, instrument.Description ?? string.Empty, tagSignature);
-        long nowUnixNano = ToUnixTimeNanoseconds(DateTimeOffset.UtcNow);
+        long nowUnixNano = ToUnixTimeNanoseconds(_clock.GetUtcNow());
 
         lock (_metricLock)
         {
