@@ -32,23 +32,14 @@ public sealed class PeerV2ImportRecoveryTests
     [Fact]
     public async Task PreSwapPendingPatchMarkerIsDiscardedWithoutOverwritingStateFileOrReportingImported()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
+        using (PeerV2HandlerFixture fixture = new())
         {
-            string live = Path.Combine(root, "live");
-            string profiles = Path.Combine(root, "profiles");
-            string appData = Path.Combine(root, "appdata");
-            string statePath = Path.Combine(root, ".claude.json");
-            Directory.CreateDirectory(live);
-            Directory.CreateDirectory(profiles);
-            Directory.CreateDirectory(appData);
-            await CredentialFiles.WriteAsync(live, "refresh-a", Token);
-            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
+            await fixture.WriteLiveAsync(Outgoing, "refresh-a", Token);
 
-            string leftoverStaging = Path.Combine(live, StagedImportCredentialPairStore.StagingFileName);
+            string leftoverStaging = Path.Combine(fixture.Live, StagedImportCredentialPairStore.StagingFileName);
             await File.WriteAllTextAsync(leftoverStaging, CredentialFiles.Shape("refresh-b").ToJsonString(), Token);
 
-            PeerV2PendingPatchStore store = new(appData);
+            PeerV2PendingPatchStore store = new(fixture.AppData);
             await store.WriteAsync(
                 new PeerV2PendingPatch(
                     new AccountEmail(Incoming),
@@ -63,20 +54,9 @@ public sealed class PeerV2ImportRecoveryTests
                 },
                 Token);
 
-            using var desktopKeys = PeerKeyMaterial.Generate();
-            using var laptopKeys = PeerKeyMaterial.Generate();
-            EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
-            using CredentialMutationGate gate = new();
             TestClock clock = new(new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.Zero));
-            SwitchOptions options = new(live, statePath, profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
-            ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(root, appData, live);
-            using PeerRegistry localPeers = new([]);
 
-            await using PeerV2ImportHandler handler = new(
-                laptopCrypto,
-                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
-                config,
-                clock);
+            await using PeerV2ImportHandler handler = fixture.CreateHandler(clock);
 
             Result<PeerV2Protocol.PeerV2ImportStatusView, string> status =
                 await handler.StatusAsync(_desktopMachine, new AccountEmail(Incoming), RemoteLocalSide, Token);
@@ -85,76 +65,48 @@ public sealed class PeerV2ImportRecoveryTests
             handler.HasPendingWork.ShouldBeFalse();
             store.Exists.ShouldBeFalse();
             File.Exists(leftoverStaging).ShouldBeFalse();
-            (await new ClaudeStateFile(statePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
+            (await new ClaudeStateFile(fixture.StatePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
 
             Result<PeerV2Protocol.PeerV2CommitResultView, string> commit = await handler.CommitAsync(
                 _desktopMachine,
                 new PeerV2Protocol.PeerV2CommitBody { Email = Incoming, TargetSide = RemoteLocalSide.Value },
                 Token);
             commit.IsFailure.ShouldBeTrue();
-            (await new ClaudeStateFile(statePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
+            (await new ClaudeStateFile(fixture.StatePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
         }
     }
 
     [Fact]
     public async Task AbandonedPeerImportActivelyUnwindsAndReleasesLocksAtCommitBudget()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
+        using (PeerV2HandlerFixture fixture = new())
         {
-            string live = Path.Combine(root, "live");
-            string profiles = Path.Combine(root, "profiles");
-            string appData = Path.Combine(root, "appdata");
-            string statePath = Path.Combine(root, ".claude.json");
-            Directory.CreateDirectory(live);
-            Directory.CreateDirectory(profiles);
-            Directory.CreateDirectory(appData);
-            await CredentialFiles.WriteAsync(live, "refresh-a", Token);
-            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
+            await fixture.WriteLiveAsync(Outgoing, "refresh-a", Token);
 
-            using var desktopKeys = PeerKeyMaterial.Generate();
-            using var laptopKeys = PeerKeyMaterial.Generate();
-            EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-            EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
-            using CredentialMutationGate gate = new();
             PeerDrainTests.TimerDrivenClock clock = new(new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.Zero));
-            SwitchOptions options = new(live, statePath, profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
-            ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(root, appData, live);
-            using PeerRegistry localPeers = new([]);
 
-            await using PeerV2ImportHandler handler = new(
-                laptopCrypto,
-                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
-                config,
-                clock);
+            await using PeerV2ImportHandler handler = fixture.CreateHandler(clock);
 
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(fixture.DesktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> imported = await handler.ImportAsync(_desktopMachine, importBody, Token);
             imported.IsSuccess.ShouldBeTrue(imported.IsFailure ? imported.Error : null);
             handler.HasPendingWork.ShouldBeTrue();
-            string stagingPath = Path.Combine(live, StagedImportCredentialPairStore.StagingFileName);
+            string stagingPath = Path.Combine(fixture.Live, StagedImportCredentialPairStore.StagingFileName);
             File.Exists(stagingPath).ShouldBeTrue();
-            Directory.Exists(Path.Combine(live, OAuthRefreshLock.DirectoryName)).ShouldBeTrue();
-            await Should.ThrowAsync<TimeoutException>(() => gate.AcquireAsync(TimeSpan.Zero, Token));
+            Directory.Exists(Path.Combine(fixture.Live, OAuthRefreshLock.DirectoryName)).ShouldBeTrue();
+            await Should.ThrowAsync<TimeoutException>(() => fixture.Gate.AcquireAsync(TimeSpan.Zero, Token));
 
             clock.Advance(handler.CommitBudget);
 
             handler.HasPendingWork.ShouldBeFalse();
             File.Exists(stagingPath).ShouldBeFalse();
-            Directory.Exists(Path.Combine(live, OAuthRefreshLock.DirectoryName)).ShouldBeFalse();
+            Directory.Exists(Path.Combine(fixture.Live, OAuthRefreshLock.DirectoryName)).ShouldBeFalse();
 
-            using IDisposable gatePermit = await gate.AcquireAsync(TimeSpan.Zero, Token);
+            using IDisposable gatePermit = await fixture.Gate.AcquireAsync(TimeSpan.Zero, Token);
             gatePermit.ShouldNotBeNull();
 
-            OAuthRefreshLock probeRefreshLock = new(live, clock);
+            OAuthRefreshLock probeRefreshLock = new(fixture.Live, clock);
             Result<IAsyncDisposable, string> lockReacquired = await probeRefreshLock.AcquireAsync(TimeSpan.Zero, Token);
             lockReacquired.IsSuccess.ShouldBeTrue(lockReacquired.IsFailure ? lockReacquired.Error : null);
             await lockReacquired.Value.DisposeAsync();
@@ -165,43 +117,20 @@ public sealed class PeerV2ImportRecoveryTests
                 Token);
             lateCommit.IsFailure.ShouldBeTrue();
         }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
     }
 
     [Fact]
     public async Task AFailureBeforeTheSwapKeepsTheLiveAccountAndReleasesTheLocks()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        string live = Path.Combine(root, "live");
-        string appData = Path.Combine(root, "appdata");
-        string journals = Path.Combine(appData, "state");
-        string statePath = Path.Combine(root, ".claude.json");
+        using PeerV2HandlerFixture fixture = new();
+        string journals = Path.Combine(fixture.AppData, "state");
         try
         {
-            Directory.CreateDirectory(live);
-            await CredentialFiles.WriteAsync(live, "refresh-a", Token);
-            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
-            using var desktopKeys = PeerKeyMaterial.Generate();
-            using var laptopKeys = PeerKeyMaterial.Generate();
-            EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-            EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
-            using CredentialMutationGate gate = new();
-            SwitchOptions options = new(live, statePath, Path.Combine(root, "profiles"), appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
-            using PeerRegistry localPeers = new([]);
-            await using PeerV2ImportHandler handler = new(
-                laptopCrypto,
-                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
-                ConfigurationDefaults.ForUser(root, appData, live),
-                new FailsOncePendingClock(new PeerV2PendingPatchStore(appData), journals));
+            await fixture.WriteLiveAsync(Outgoing, "refresh-a", Token);
+            await using PeerV2ImportHandler handler = fixture.CreateHandler(new FailsOncePendingClock(new PeerV2PendingPatchStore(fixture.AppData), journals));
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> imported = await handler.ImportAsync(
                 _desktopMachine,
-                SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b"),
+                SealedImports.Body(fixture.DesktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b"),
                 Token);
             imported.IsSuccess.ShouldBeTrue(imported.IsFailure ? imported.Error : null);
 
@@ -210,28 +139,24 @@ public sealed class PeerV2ImportRecoveryTests
                 new PeerV2Protocol.PeerV2CommitBody { Email = Incoming, TargetSide = RemoteLocalSide.Value },
                 Token));
 
-            (await StagedImportCredentialPairStore.ReadFreshAsync(Path.Combine(live, FileSystemCredentialPairStore.FileName), Token))!
+            (await StagedImportCredentialPairStore.ReadFreshAsync(Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token))!
                 .Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-            (await gate.AcquireAsync(TimeSpan.Zero, Token)).Dispose();
-            Directory.Exists(Path.Combine(live, OAuthRefreshLock.DirectoryName)).ShouldBeFalse();
+            (await fixture.Gate.AcquireAsync(TimeSpan.Zero, Token)).Dispose();
+            Directory.Exists(Path.Combine(fixture.Live, OAuthRefreshLock.DirectoryName)).ShouldBeFalse();
 
             if (!OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(journals, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             }
 
-            await CredentialFiles.WriteAsync(live, "refresh-a-rotated-by-cli", Token);
-            await using PeerV2ImportHandler restarted = new(
-                laptopCrypto,
-                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
-                ConfigurationDefaults.ForUser(root, appData, live),
-                new TestClock(new DateTimeOffset(2026, 12, 20, 5, 0, 0, TimeSpan.Zero)));
+            await CredentialFiles.WriteAsync(fixture.Live, "refresh-a-rotated-by-cli", Token);
+            await using PeerV2ImportHandler restarted = fixture.CreateHandler(new TestClock(new DateTimeOffset(2026, 12, 20, 5, 0, 0, TimeSpan.Zero)));
 
             (await restarted.RecoverPendingPatchAsync(Token)).IsSuccess.ShouldBeTrue();
 
-            (await new ClaudeStateFile(statePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
+            (await new ClaudeStateFile(fixture.StatePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
             restarted.HasPendingWork.ShouldBeFalse();
-            File.Exists(Path.Combine(live, StagedImportCredentialPairStore.StagingFileName)).ShouldBeFalse();
+            File.Exists(Path.Combine(fixture.Live, StagedImportCredentialPairStore.StagingFileName)).ShouldBeFalse();
         }
         finally
         {
@@ -239,8 +164,6 @@ public sealed class PeerV2ImportRecoveryTests
             {
                 File.SetUnixFileMode(journals, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             }
-
-            Directory.Delete(root, recursive: true);
         }
     }
 
@@ -311,37 +234,16 @@ public sealed class PeerV2ImportRecoveryTests
     [Fact]
     public async Task ReturnHandOffWithSameFingerprintAfterAccountLeftIsNotShortCircuitedByLastCompleted()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
+        using (PeerV2HandlerFixture fixture = new())
         {
-            string live = Path.Combine(root, "live");
-            string profiles = Path.Combine(root, "profiles");
-            string appData = Path.Combine(root, "appdata");
-            string statePath = Path.Combine(root, ".claude.json");
-            Directory.CreateDirectory(live);
-            Directory.CreateDirectory(profiles);
-            Directory.CreateDirectory(appData);
-            await CredentialFiles.WriteAsync(live, "refresh-a", Token);
-            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
+            await fixture.WriteLiveAsync(Outgoing, "refresh-a", Token);
 
-            using var desktopKeys = PeerKeyMaterial.Generate();
-            using var laptopKeys = PeerKeyMaterial.Generate();
-            EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-            EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
-            using CredentialMutationGate gate = new();
             TestClock clock = new(new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.Zero));
-            SwitchOptions options = new(live, statePath, profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
-            ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(root, appData, live);
-            using PeerRegistry localPeers = new([]);
 
-            await using PeerV2ImportHandler handler = new(
-                laptopCrypto,
-                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
-                config,
-                clock);
+            await using PeerV2ImportHandler handler = fixture.CreateHandler(clock);
 
             RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(fixture.DesktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
             PeerV2Protocol.PeerV2CommitBody commitBody = new() { Email = Incoming, TargetSide = RemoteLocalSide.Value };
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> firstImport = await handler.ImportAsync(_desktopMachine, importBody, Token);
@@ -351,9 +253,8 @@ public sealed class PeerV2ImportRecoveryTests
             Result<PeerV2Protocol.PeerV2CommitResultView, string> firstCommit = await handler.CommitAsync(_desktopMachine, commitBody, Token);
             firstCommit.IsSuccess.ShouldBeTrue(firstCommit.IsFailure ? firstCommit.Error : null);
 
-            await CredentialFiles.WriteAsync(live, "refresh-a", Token);
-            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
-            await new LiveOwnerRecord(appData, clock, NullLogger.Instance).WriteAsync(
+            await fixture.WriteLiveAsync(Outgoing, "refresh-a", Token);
+            await new LiveOwnerRecord(fixture.AppData, clock, NullLogger.Instance).WriteAsync(
                 CredentialFiles.Pair("refresh-a").Fingerprint,
                 new AccountEmail(Outgoing),
                 OAuthAccountBlock.FromJson(AppFactory.AccountJson(Outgoing)),
@@ -373,61 +274,32 @@ public sealed class PeerV2ImportRecoveryTests
             returnCommit.Value.AlreadyImported.ShouldBeFalse();
 
             CredentialPair? liveNow = await StagedImportCredentialPairStore.ReadFreshAsync(
-                Path.Combine(live, FileSystemCredentialPairStore.FileName), Token);
+                Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token);
             liveNow.ShouldNotBeNull();
             liveNow.Fingerprint.ShouldBe(incomingFp);
-            (await new ClaudeStateFile(statePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Incoming);
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
+            (await new ClaudeStateFile(fixture.StatePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Incoming);
         }
     }
 
     [Fact]
     public async Task CommitAndPostSwapRecoveryBothUpdateLiveOwnerRecordToIncomingAccount()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
+        using (PeerV2HandlerFixture fixture = new())
         {
-            string live = Path.Combine(root, "live");
-            string profiles = Path.Combine(root, "profiles");
-            string appData = Path.Combine(root, "appdata");
-            string statePath = Path.Combine(root, ".claude.json");
-            Directory.CreateDirectory(live);
-            Directory.CreateDirectory(profiles);
-            Directory.CreateDirectory(appData);
-            await CredentialFiles.WriteAsync(live, "refresh-a", Token);
-            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
+            await fixture.WriteLiveAsync(Outgoing, "refresh-a", Token);
 
             TestClock clock = new(new DateTimeOffset(2026, 12, 20, 5, 0, 0, TimeSpan.Zero));
-            LiveOwnerRecord liveOwner = new(appData, clock, NullLogger.Instance);
+            LiveOwnerRecord liveOwner = new(fixture.AppData, clock, NullLogger.Instance);
             await liveOwner.WriteAsync(
                 CredentialFiles.Pair("refresh-a").Fingerprint,
                 new AccountEmail(Outgoing),
                 OAuthAccountBlock.FromJson(AppFactory.AccountJson(Outgoing)),
                 Token);
 
-            using var desktopKeys = PeerKeyMaterial.Generate();
-            using var laptopKeys = PeerKeyMaterial.Generate();
-            EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-            EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
-            using CredentialMutationGate gate = new();
-            SwitchOptions options = new(live, statePath, profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
-            ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(root, appData, live);
-            using PeerRegistry localPeers = new([]);
-
-            await using PeerV2ImportHandler handler = new(
-                laptopCrypto,
-                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
-                config,
-                clock);
+            await using PeerV2ImportHandler handler = fixture.CreateHandler(clock);
 
             RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(fixture.DesktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
             (await handler.ImportAsync(_desktopMachine, importBody, Token)).IsSuccess.ShouldBeTrue();
             (await handler.CommitAsync(_desktopMachine, new PeerV2Protocol.PeerV2CommitBody { Email = Incoming, TargetSide = RemoteLocalSide.Value }, Token)).IsSuccess.ShouldBeTrue();
@@ -438,14 +310,13 @@ public sealed class PeerV2ImportRecoveryTests
             afterCommit.FingerprintMatched.ShouldBeTrue();
 
             RefreshTokenFingerprint recoveredFp = CredentialFiles.Pair("refresh-c").Fingerprint;
-            await CredentialFiles.WriteAsync(live, "refresh-c", Token);
-            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
+            await fixture.WriteLiveAsync(Outgoing, "refresh-c", Token);
             await liveOwner.WriteAsync(
                 CredentialFiles.Pair("refresh-a").Fingerprint,
                 new AccountEmail(Outgoing),
                 OAuthAccountBlock.FromJson(AppFactory.AccountJson(Outgoing)),
                 Token);
-            PeerV2PendingPatchStore pendingStore = new(appData);
+            PeerV2PendingPatchStore pendingStore = new(fixture.AppData);
             await pendingStore.WriteAsync(
                 new PeerV2PendingPatch(
                     new AccountEmail("c@example.com"),
@@ -458,11 +329,7 @@ public sealed class PeerV2ImportRecoveryTests
                 },
                 Token);
 
-            await using PeerV2ImportHandler restarted = new(
-                laptopCrypto,
-                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
-                config,
-                clock);
+            await using PeerV2ImportHandler restarted = fixture.CreateHandler(clock);
 
             Result<PeerV2Protocol.PeerV2ImportStatusView, string> recovered =
                 await restarted.StatusAsync(_desktopMachine, new AccountEmail("c@example.com"), RemoteLocalSide, Token);
@@ -474,108 +341,52 @@ public sealed class PeerV2ImportRecoveryTests
             afterRecovery.Email.Value.ShouldBe("c@example.com");
             afterRecovery.FingerprintMatched.ShouldBeTrue();
         }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
-        }
     }
 
     [Fact]
     public async Task UnknownTargetSideIsRejectedWithoutModifyingLocalCredentials()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
+        using (PeerV2HandlerFixture fixture = new())
         {
-            string live = Path.Combine(root, "live");
-            string profiles = Path.Combine(root, "profiles");
-            string appData = Path.Combine(root, "appdata");
-            string statePath = Path.Combine(root, ".claude.json");
-            Directory.CreateDirectory(live);
-            Directory.CreateDirectory(profiles);
-            Directory.CreateDirectory(appData);
-            await CredentialFiles.WriteAsync(live, "refresh-a", Token);
-            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
+            await fixture.WriteLiveAsync(Outgoing, "refresh-a", Token);
 
-            using var desktopKeys = PeerKeyMaterial.Generate();
-            using var laptopKeys = PeerKeyMaterial.Generate();
-            EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-            EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
-            using CredentialMutationGate gate = new();
             TestClock clock = new(new DateTimeOffset(2026, 12, 20, 5, 30, 0, TimeSpan.Zero));
-            SwitchOptions options = new(live, statePath, profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
-            ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(root, appData, live);
-            using PeerRegistry localPeers = new([]);
 
-            await using PeerV2ImportHandler handler = new(
-                laptopCrypto,
-                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
-                config,
-                clock);
+            await using PeerV2ImportHandler handler = fixture.CreateHandler(clock);
 
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, SideName.Wsl, "refresh-b");
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(fixture.DesktopCrypto, _laptopMachine, Incoming, SideName.Wsl, "refresh-b");
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> rejected = await handler.ImportAsync(_desktopMachine, importBody, Token);
             rejected.IsFailure.ShouldBeTrue();
             rejected.Error.ShouldContain("unknown target side");
             handler.HasPendingWork.ShouldBeFalse();
-            File.Exists(Path.Combine(live, StagedImportCredentialPairStore.StagingFileName)).ShouldBeFalse();
+            File.Exists(Path.Combine(fixture.Live, StagedImportCredentialPairStore.StagingFileName)).ShouldBeFalse();
 
             CredentialPair? liveStill = await StagedImportCredentialPairStore.ReadFreshAsync(
-                Path.Combine(live, FileSystemCredentialPairStore.FileName), Token);
+                Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token);
             liveStill.ShouldNotBeNull();
             liveStill.Fingerprint.ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
-            (await new ClaudeStateFile(statePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
+            (await new ClaudeStateFile(fixture.StatePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
 
             Result<PeerV2Protocol.PeerV2ImportStatusView, string> statusRejected =
                 await handler.StatusAsync(_desktopMachine, new AccountEmail(Incoming), SideName.Wsl, Token);
             statusRejected.IsFailure.ShouldBeTrue();
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
         }
     }
 
     [Fact]
     public async Task DelayedAbortForEarlierImportDoesNotCancelUnrelatedActiveImport()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
+        using (PeerV2HandlerFixture fixture = new())
         {
-            string live = Path.Combine(root, "live");
-            string profiles = Path.Combine(root, "profiles");
-            string appData = Path.Combine(root, "appdata");
-            string statePath = Path.Combine(root, ".claude.json");
-            Directory.CreateDirectory(live);
-            Directory.CreateDirectory(profiles);
-            Directory.CreateDirectory(appData);
-            await CredentialFiles.WriteAsync(live, "refresh-a", Token);
-            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
+            await fixture.WriteLiveAsync(Outgoing, "refresh-a", Token);
 
-            using var desktopKeys = PeerKeyMaterial.Generate();
-            using var laptopKeys = PeerKeyMaterial.Generate();
-            EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-            EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
-            using CredentialMutationGate gate = new();
             TestClock clock = new(new DateTimeOffset(2026, 12, 20, 5, 30, 0, TimeSpan.Zero));
-            SwitchOptions options = new(live, statePath, profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
-            ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(root, appData, live);
-            using PeerRegistry localPeers = new([]);
 
-            await using PeerV2ImportHandler handler = new(
-                laptopCrypto,
-                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
-                config,
-                clock);
+            await using PeerV2ImportHandler handler = fixture.CreateHandler(clock);
 
             RefreshTokenFingerprint incomingFp = CredentialFiles.Pair("refresh-b").Fingerprint;
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(fixture.DesktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> started = await handler.ImportAsync(_desktopMachine, importBody, Token);
             started.IsSuccess.ShouldBeTrue(started.IsFailure ? started.Error : null);
@@ -602,16 +413,9 @@ public sealed class PeerV2ImportRecoveryTests
             committed.IsSuccess.ShouldBeTrue(committed.IsFailure ? committed.Error : null);
 
             CredentialPair? liveNow = await StagedImportCredentialPairStore.ReadFreshAsync(
-                Path.Combine(live, FileSystemCredentialPairStore.FileName), Token);
+                Path.Combine(fixture.Live, FileSystemCredentialPairStore.FileName), Token);
             liveNow.ShouldNotBeNull();
             liveNow.Fingerprint.ShouldBe(incomingFp);
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
         }
     }
 
@@ -620,31 +424,21 @@ public sealed class PeerV2ImportRecoveryTests
     [InlineData(false)]
     public async Task PostSwapRecoveryPatchesForwardOnlyWhenSwappedOrLiveMatchesIncoming(bool markerSwapped)
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
+        using (PeerV2HandlerFixture fixture = new())
         {
-            string live = Path.Combine(root, "live");
-            string profiles = Path.Combine(root, "profiles");
-            string appData = Path.Combine(root, "appdata");
-            string statePath = Path.Combine(root, ".claude.json");
-            Directory.CreateDirectory(live);
-            Directory.CreateDirectory(profiles);
-            Directory.CreateDirectory(appData);
-
-            await CredentialFiles.WriteAsync(live, "refresh-rotated-by-cli", Token);
-            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
-            string stagingPath = Path.Combine(live, StagedImportCredentialPairStore.StagingFileName);
+            await fixture.WriteLiveAsync(Outgoing, "refresh-rotated-by-cli", Token);
+            string stagingPath = Path.Combine(fixture.Live, StagedImportCredentialPairStore.StagingFileName);
             await File.WriteAllTextAsync(stagingPath, CredentialFiles.Shape("refresh-b").ToJsonString(), Token);
 
             TestClock clock = new(new DateTimeOffset(2026, 12, 20, 5, 50, 0, TimeSpan.Zero));
-            LiveOwnerRecord liveOwner = new(appData, clock, NullLogger.Instance);
+            LiveOwnerRecord liveOwner = new(fixture.AppData, clock, NullLogger.Instance);
             await liveOwner.WriteAsync(
                 CredentialFiles.Pair("refresh-a").Fingerprint,
                 new AccountEmail(Outgoing),
                 OAuthAccountBlock.FromJson(AppFactory.AccountJson(Outgoing)),
                 Token);
 
-            PeerV2PendingPatchStore store = new(appData);
+            PeerV2PendingPatchStore store = new(fixture.AppData);
             await store.WriteAsync(
                 new PeerV2PendingPatch(
                     new AccountEmail(Incoming),
@@ -660,19 +454,7 @@ public sealed class PeerV2ImportRecoveryTests
                 },
                 Token);
 
-            using var desktopKeys = PeerKeyMaterial.Generate();
-            using var laptopKeys = PeerKeyMaterial.Generate();
-            EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
-            using CredentialMutationGate gate = new();
-            SwitchOptions options = new(live, statePath, profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
-            ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(root, appData, live);
-            using PeerRegistry localPeers = new([]);
-
-            await using PeerV2ImportHandler handler = new(
-                laptopCrypto,
-                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
-                config,
-                clock);
+            await using PeerV2ImportHandler handler = fixture.CreateHandler(clock);
 
             Result<PeerV2Protocol.PeerV2ImportStatusView, string> status =
                 await handler.StatusAsync(_desktopMachine, new AccountEmail(Incoming), RemoteLocalSide, Token);
@@ -681,7 +463,7 @@ public sealed class PeerV2ImportRecoveryTests
             if (markerSwapped)
             {
                 status.Value.Imported.ShouldBeTrue();
-                (await new ClaudeStateFile(statePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Incoming);
+                (await new ClaudeStateFile(fixture.StatePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Incoming);
                 RefreshTokenFingerprint rotatedFp = CredentialFiles.Pair("refresh-rotated-by-cli").Fingerprint;
                 LiveOwner? owner = await liveOwner.ResolveAsync(rotatedFp, OAuthAccountBlock.FromJson(AppFactory.AccountJson(Incoming)), Token);
                 owner.ShouldNotBeNull();
@@ -692,14 +474,7 @@ public sealed class PeerV2ImportRecoveryTests
             {
                 status.Value.Imported.ShouldBeFalse();
                 File.Exists(stagingPath).ShouldBeFalse();
-                (await new ClaudeStateFile(statePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
-            }
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
+                (await new ClaudeStateFile(fixture.StatePath).ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(Outgoing);
             }
         }
     }
@@ -776,86 +551,47 @@ public sealed class PeerV2ImportRecoveryTests
     [Fact]
     public async Task PeerImportRefusesWhileLocalSwitchJournalIsOpen()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
+        using (PeerV2HandlerFixture fixture = new())
         {
-            string live = Path.Combine(root, "live");
-            string profiles = Path.Combine(root, "profiles");
-            string appData = Path.Combine(root, "appdata");
-            string statePath = Path.Combine(root, ".claude.json");
-            Directory.CreateDirectory(live);
-            Directory.CreateDirectory(profiles);
-            Directory.CreateDirectory(appData);
-            await CredentialFiles.WriteAsync(live, "refresh-a", Token);
-            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
+            await fixture.WriteLiveAsync(Outgoing, "refresh-a", Token);
 
             TestClock clock = new(new DateTimeOffset(2026, 12, 20, 6, 20, 0, TimeSpan.Zero));
-            SwitchJournal localJournal = new(appData);
+            SwitchJournal localJournal = new(fixture.AppData);
             await localJournal.WriteAsync(
                 new SwitchJournalEntry(
                     new AccountEmail(Outgoing),
                     CredentialFiles.Pair("refresh-a").Fingerprint,
-                    Path.Combine(profiles, Outgoing),
+                    Path.Combine(fixture.Root, "profiles", Outgoing),
                     new AccountEmail(Incoming),
                     CredentialFiles.Pair("refresh-b").Fingerprint,
-                    Path.Combine(profiles, Incoming),
+                    Path.Combine(fixture.Root, "profiles", Incoming),
                     SwitchStep.Planned,
                     clock.GetUtcNow()),
                 Token);
 
-            using var desktopKeys = PeerKeyMaterial.Generate();
-            using var laptopKeys = PeerKeyMaterial.Generate();
-            EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-            EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
-            using CredentialMutationGate gate = new();
-            SwitchOptions options = new(live, statePath, profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
-            ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(root, appData, live);
-            using PeerRegistry localPeers = new([]);
+            await using PeerV2ImportHandler handler = fixture.CreateHandler(clock);
 
-            await using PeerV2ImportHandler handler = new(
-                laptopCrypto,
-                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
-                config,
-                clock);
-
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(fixture.DesktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> refused = await handler.ImportAsync(_desktopMachine, importBody, Token);
 
             refused.IsFailure.ShouldBeTrue();
             refused.Error.ShouldContain("switch journal");
             handler.HasPendingWork.ShouldBeFalse();
-            File.Exists(Path.Combine(live, StagedImportCredentialPairStore.StagingFileName)).ShouldBeFalse();
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
+            File.Exists(Path.Combine(fixture.Live, StagedImportCredentialPairStore.StagingFileName)).ShouldBeFalse();
         }
     }
 
     [Fact]
     public async Task PeerImportUsesRecordedLiveOwnerRatherThanStaleStateFileBlockForOutgoingExport()
     {
-        string root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
-        try
+        using (PeerV2HandlerFixture fixture = new())
         {
-            string live = Path.Combine(root, "live");
-            string profiles = Path.Combine(root, "profiles");
-            string appData = Path.Combine(root, "appdata");
-            string statePath = Path.Combine(root, ".claude.json");
-            Directory.CreateDirectory(live);
-            Directory.CreateDirectory(profiles);
-            Directory.CreateDirectory(appData);
-
             const string realLiveEmail = "real@example.com";
-            await CredentialFiles.WriteAsync(live, "refresh-real", Token);
-            await File.WriteAllTextAsync(statePath, JsonSerializer.Serialize(new { oauthAccount = AppFactory.AccountJson(Outgoing) }), Token);
+            await fixture.WriteLiveAsync(Outgoing, "refresh-real", Token);
 
             TestClock clock = new(new DateTimeOffset(2026, 12, 20, 6, 20, 0, TimeSpan.Zero));
-            LiveOwnerRecord liveOwner = new(appData, clock, NullLogger.Instance);
+            LiveOwnerRecord liveOwner = new(fixture.AppData, clock, NullLogger.Instance);
             System.Text.Json.Nodes.JsonObject realBlock = AppFactory.AccountJson(realLiveEmail);
             await liveOwner.WriteAsync(
                 CredentialFiles.Pair("refresh-real").Fingerprint,
@@ -863,22 +599,9 @@ public sealed class PeerV2ImportRecoveryTests
                 OAuthAccountBlock.FromJson(realBlock),
                 Token);
 
-            using var desktopKeys = PeerKeyMaterial.Generate();
-            using var laptopKeys = PeerKeyMaterial.Generate();
-            EcdsaEcdhPeerCrypto desktopCrypto = new(desktopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_laptopMachine] = laptopKeys.PublicBundle });
-            EcdsaEcdhPeerCrypto laptopCrypto = new(laptopKeys, new Dictionary<MachineId, PeerPublicKeyBundle> { [_desktopMachine] = desktopKeys.PublicBundle });
-            using CredentialMutationGate gate = new();
-            SwitchOptions options = new(live, statePath, profiles, appData, TimeSpan.FromMilliseconds(200), TimeSpan.FromSeconds(2));
-            ClaudeCodeAccountRotationConfiguration config = ConfigurationDefaults.ForUser(root, appData, live);
-            using PeerRegistry localPeers = new([]);
+            await using PeerV2ImportHandler handler = fixture.CreateHandler(clock);
 
-            await using PeerV2ImportHandler handler = new(
-                laptopCrypto,
-                new PeerV2ImportStorage(options, new ClaudeStateFile(statePath), gate, localPeers),
-                config,
-                clock);
-
-            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(desktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
+            PeerV2Protocol.PeerV2ImportRequestBody importBody = SealedImports.Body(fixture.DesktopCrypto, _laptopMachine, Incoming, RemoteLocalSide, "refresh-b");
 
             Result<PeerV2Protocol.PeerV2ImportAnswerView, string> answer = await handler.ImportAsync(_desktopMachine, importBody, Token);
 
@@ -890,18 +613,11 @@ public sealed class PeerV2ImportRecoveryTests
                 realLiveEmail,
                 RemoteLocalSide.Value,
                 CredentialFiles.Pair("refresh-real").Fingerprint.Sha256Hex);
-            Result<ReadOnlyMemory<byte>, string> unsealed = desktopCrypto.Unseal(
+            Result<ReadOnlyMemory<byte>, string> unsealed = fixture.DesktopCrypto.Unseal(
                 PeerV2Protocol.FromWire(answer.Value.SealedExport).Value,
                 _laptopMachine,
                 expectedExportAad);
             unsealed.IsSuccess.ShouldBeTrue(unsealed.IsFailure ? unsealed.Error : null);
-        }
-        finally
-        {
-            if (Directory.Exists(root))
-            {
-                Directory.Delete(root, recursive: true);
-            }
         }
     }
 
