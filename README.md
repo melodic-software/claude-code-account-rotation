@@ -64,14 +64,19 @@ Code session open on that side follows the switch on its next request. The [glos
   account is read on a timer. It reads GitHub only through `gh api`, with gh's
   own User-Agent and sign-in, and only when you click Load lane catalog, Check roles, Generate CI
   token, Assign to role (or an alert's Move button), Assign roles' Apply, Push API key, or a
-  kill switch's Stop or Start, or when the opt-in `apiKeyAutoRotation` described above runs a check.
+  kill switch's Stop or Start, when the opt-in `apiKeyAutoRotation` described above runs a check,
+  or when a CI smart rotation runs: from Smart rotate CI, an account's Rotate CI roles, `rotate-ci`,
+  `POST /api/ci/smart-rotate`, the MCP `smart_rotate_ci` tool, or the opt-in failover above.
   Those read the lane catalog, secret names, dates and visibility, never a secret's value, and
   the kill switches' values; an `apiKeyAutoRotation` check also lists `key-credit-stop-*` artifacts.
+  After a smart rotation moves a role, `requeueLimitFailedRuns` (on by default; `--no-requeue`
+  skips it once) reads the recent failed Actions runs in `laneRepositories`, with their artifacts,
+  jobs and annotations, and asks GitHub to re-run the failed jobs of those that hit a limit.
   Stop or Start reads the variable's visibility first and reads the switch back
   after the write. The limit-stop check before a role moves makes no GitHub call. The first
   rate-limit answer stops what was clicked, and nothing retries it; it also ends an
-  `apiKeyAutoRotation` check, and the next check starts afresh. Writes go one at a time, at least a second
-  apart. It changes a lane kill switch's value only when you confirm its toggle, except that
+  `apiKeyAutoRotation` check or an opt-in failover, and the next check or requested read starts
+  afresh. Writes go one at a time, at least a second apart. It changes a lane kill switch's value only when you confirm its toggle, except that
   `apiKeyAutoRotation` may set `METERED_API_KEYS_ENABLED`, the only switch it changes. It never
   creates one.
 - The parked-pair refresh presents Claude Code's public OAuth `client_id`. It does not extend the
@@ -195,7 +200,7 @@ its terms at any time.
 | OAuth `client_id` for parked refreshes | Claude Code's public one | [Posture](#posture); [`AnthropicEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicEndpoints.cs) |
 | CI tokens | Only on a click: the unmodified `claude setup-token` makes the token, you sign in on Anthropic's page and paste the code, and the token goes from the CLI's output to the OS store and `gh secret set`, never to a file, a log, or the page | [Assigning accounts to CI roles](#assigning-accounts-to-ci-roles); [`ClaudeCliSetupTokenRunner.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliSetupTokenRunner.cs) |
 | Console API keys | Kept only in the OS store, per machine; read only to hand to `gh secret set` on its standard input | [Posture](#posture); [`ApiKeyEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Endpoints/ApiKeyEndpoints.cs) |
-| GitHub reads | On a click, or on the timer of the opt-in `apiKeyAutoRotation` (off by default), through `gh api`: the lane catalog, secret names, dates and visibility, never a secret's value, the kill switches' values, and, for `apiKeyAutoRotation`, `key-credit-stop-*` artifacts; on a kill switch's Stop or Start, its visibility first and the switch read back after; the limit-stop check reads nothing from GitHub | [Posture](#posture); [`GhApiReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/GhApiReader.cs) |
+| GitHub reads | On a click, on a CI smart rotation, or on the timer of the opt-in `apiKeyAutoRotation` (off by default), through `gh api`: the lane catalog, secret names, dates and visibility, never a secret's value, the kill switches' values, for `apiKeyAutoRotation`, `key-credit-stop-*` artifacts, and, after a smart rotation, recent failed Actions runs with their artifacts, jobs and annotations; on a kill switch's Stop or Start, its visibility first and the switch read back after; the limit-stop check reads nothing from GitHub | [Posture](#posture); [`GhApiReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/GhApiReader.cs) |
 
 Three points are gray:
 
