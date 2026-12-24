@@ -18,10 +18,20 @@ public sealed class StateFileWatcherTests
         return node?["oauthAccount"]?["emailAddress"]?.GetValue<string>();
     }
 
-    [Fact]
-    public async Task AStaleBlockWrittenBackAfterASwitchIsRepairedWithoutAnyRequest()
+    private static async Task<string?> RepairedEmailAsync(string stateFilePath)
     {
-        using AppFactory factory = new(stateFileWatcher: true);
+        string? email = null;
+        for (int attempt = 0; attempt < 40 && email != "b@example.com"; attempt++)
+        {
+            await Task.Delay(250, TestContext.Current.CancellationToken);
+            email = await StateFileEmailAsync(stateFilePath, TestContext.Current.CancellationToken);
+        }
+
+        return email;
+    }
+
+    private static async Task SwitchToBAsync(AppFactory factory)
+    {
         await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
         await factory.ParkedProfileAsync("b@example.com", "refresh-b", TestContext.Current.CancellationToken);
@@ -29,31 +39,25 @@ public sealed class StateFileWatcherTests
         using HttpClient client = factory.CreateMutatingClient();
         using HttpResponseMessage response = await client.PostAsync(new Uri("/api/accounts/b%40example.com/switch", UriKind.Relative), content: null, TestContext.Current.CancellationToken);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task AStaleBlockWrittenBackAfterASwitchIsRepairedWithoutAnyRequest()
+    {
+        using AppFactory factory = new(stateFileWatcher: true);
+        await SwitchToBAsync(factory);
         (await StateFileEmailAsync(factory.StateFilePath, TestContext.Current.CancellationToken)).ShouldBe("b@example.com");
 
         await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
 
-        string? email = null;
-        for (int attempt = 0; attempt < 40 && email != "b@example.com"; attempt++)
-        {
-            await Task.Delay(250, TestContext.Current.CancellationToken);
-            email = await StateFileEmailAsync(factory.StateFilePath, TestContext.Current.CancellationToken);
-        }
-
-        email.ShouldBe("b@example.com", "the watcher repairs the block within seconds of the write-back");
+        (await RepairedEmailAsync(factory.StateFilePath)).ShouldBe("b@example.com", "the watcher repairs the block within seconds of the write-back");
     }
 
     [Fact]
     public async Task AStateFileReadWhileItIsBeingRewrittenLeavesTheWatcherRunning()
     {
         using AppFactory factory = new(stateFileWatcher: true);
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
-        await factory.ParkedProfileAsync("b@example.com", "refresh-b", TestContext.Current.CancellationToken);
-        factory.Cli.Email = "b@example.com";
-        using HttpClient client = factory.CreateMutatingClient();
-        using HttpResponseMessage response = await client.PostAsync(new Uri("/api/accounts/b%40example.com/switch", UriKind.Relative), content: null, TestContext.Current.CancellationToken);
-        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        await SwitchToBAsync(factory);
 
         await File.WriteAllBytesAsync(factory.StateFilePath, [], TestContext.Current.CancellationToken);
         for (int attempt = 0; attempt < 40 && !factory.Logs.Lines.Any(Warned); attempt++)
@@ -64,14 +68,7 @@ public sealed class StateFileWatcherTests
         factory.Logs.Lines.Any(Warned).ShouldBeTrue("the torn read is logged rather than taken as a reason to stop");
 
         await factory.WriteStateFileAsync("a@example.com", TestContext.Current.CancellationToken);
-        string? email = null;
-        for (int attempt = 0; attempt < 40 && email != "b@example.com"; attempt++)
-        {
-            await Task.Delay(250, TestContext.Current.CancellationToken);
-            email = await StateFileEmailAsync(factory.StateFilePath, TestContext.Current.CancellationToken);
-        }
-
-        email.ShouldBe("b@example.com", "the watcher survived the torn read and repaired the next write-back");
+        (await RepairedEmailAsync(factory.StateFilePath)).ShouldBe("b@example.com", "the watcher survived the torn read and repaired the next write-back");
     }
 
     [Fact]
@@ -91,14 +88,7 @@ public sealed class StateFileWatcherTests
         await File.WriteAllTextAsync(Path.Combine(roots.AppData, "state", "live-owner.json"), record.ToJsonString(), TestContext.Current.CancellationToken);
 
         _ = factory.Services;
-        string? email = null;
-        for (int attempt = 0; attempt < 40 && email != "b@example.com"; attempt++)
-        {
-            await Task.Delay(250, TestContext.Current.CancellationToken);
-            email = await StateFileEmailAsync(roots.StateFilePath, TestContext.Current.CancellationToken);
-        }
-
-        email.ShouldBe("b@example.com", "the follower's own watcher repairs the block at start");
+        (await RepairedEmailAsync(roots.StateFilePath)).ShouldBe("b@example.com", "the follower's own watcher repairs the block at start");
     }
 
     [Fact]

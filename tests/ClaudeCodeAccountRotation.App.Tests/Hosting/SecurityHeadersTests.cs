@@ -1,6 +1,6 @@
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
-public sealed class SecurityHeadersTests
+public sealed class SecurityHeadersTests(SecurityHeadersHost host) : IClassFixture<SecurityHeadersHost>
 {
     [Theory]
     [InlineData("/")]
@@ -18,8 +18,7 @@ public sealed class SecurityHeadersTests
     [InlineData("/fonts/poppins-400.woff2")]
     public async Task ThePageAndItsAssetsCarryTheContentSecurityPolicyAndNosniff(string path)
     {
-        await using AppFactory factory = new();
-        using HttpClient client = factory.CreateClient();
+        using HttpClient client = host.CreateClient();
 
         using HttpResponseMessage response = await client.GetAsync(new Uri(path, UriKind.Relative), TestContext.Current.CancellationToken);
 
@@ -39,4 +38,13 @@ public sealed class SecurityHeadersTests
             ? content.Single()
             : throw new InvalidOperationException("missing header " + name);
     }
+}
+
+public sealed class SecurityHeadersHost : IAsyncDisposable
+{
+    private readonly AppFactory _factory = new();
+
+    public HttpClient CreateClient() => _factory.CreateClient();
+
+    public ValueTask DisposeAsync() => _factory.DisposeAsync();
 }

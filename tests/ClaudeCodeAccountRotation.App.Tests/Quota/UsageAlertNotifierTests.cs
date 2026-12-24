@@ -30,12 +30,15 @@ public sealed class UsageAlertNotifierTests : IDisposable
     private UsageAlertNotifier Notifier(RecordingDesktopNotifier desktop) =>
         new(_appData, desktop, NullLogger<UsageAlertNotifier>.Instance);
 
+    private Task NotifyAsync(RecordingDesktopNotifier desktop, DateTimeOffset? now = null) =>
+        Notifier(desktop).NotifyAsync(Alerts(), Roster(), Limits, now ?? _now, TestContext.Current.CancellationToken);
+
     [Fact]
     public async Task ANotificationNamesTheRoleTheAccountAndTheBestSpare()
     {
         RecordingDesktopNotifier desktop = new();
 
-        await Notifier(desktop).NotifyAsync(Alerts(), Roster(), Limits, _now, TestContext.Current.CancellationToken);
+        await NotifyAsync(desktop);
 
         (string title, string body) = desktop.Shown.Single();
         title.ShouldBe("work: 7-day usage at 72%");
@@ -91,9 +94,9 @@ public sealed class UsageAlertNotifierTests : IDisposable
     public async Task TheSameThresholdIsNotNotifiedAgainEvenAfterARestart()
     {
         RecordingDesktopNotifier desktop = new();
-        await Notifier(desktop).NotifyAsync(Alerts(), Roster(), Limits, _now, TestContext.Current.CancellationToken);
+        await NotifyAsync(desktop);
 
-        await Notifier(desktop).NotifyAsync(Alerts(), Roster(), Limits, _now.AddMinutes(15), TestContext.Current.CancellationToken);
+        await NotifyAsync(desktop, _now.AddMinutes(15));
 
         desktop.Shown.Count.ShouldBe(1);
     }
@@ -103,7 +106,7 @@ public sealed class UsageAlertNotifierTests : IDisposable
     {
         RecordingDesktopNotifier desktop = new() { Failure = "no desktop" };
 
-        await Notifier(desktop).NotifyAsync(Alerts(), Roster(), Limits, _now, TestContext.Current.CancellationToken);
+        await NotifyAsync(desktop);
 
         desktop.Shown.Count.ShouldBe(1);
     }
@@ -121,7 +124,7 @@ public sealed class UsageAlertNotifierTests : IDisposable
         File.SetUnixFileMode(_appData, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         RecordingDesktopNotifier desktop = new();
 
-        await Notifier(desktop).NotifyAsync(Alerts(), Roster(), Limits, _now, TestContext.Current.CancellationToken);
+        await NotifyAsync(desktop);
 
         desktop.Shown.Count.ShouldBe(1);
     }

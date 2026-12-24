@@ -29,7 +29,7 @@ internal sealed class RefreshHarness : IDisposable
         SwitchOptions options = new(LiveDirectory, StateFilePath, ProfilesRoot, AppData, TimeSpan.FromSeconds(2), MutationGateTimeout: TimeSpan.Zero);
         Store = new FaultyPairStore(new FileSystemCredentialPairStore(LiveDirectory, ProfilesRoot, TimeProvider.System));
         Profiles = new ProfileFolderStore(ProfilesRoot, NullLogger<ProfileFolderStore>.Instance);
-        _roster = new RosterFile(AppData);
+        Roster = new RosterFile(AppData);
         ClaudeStateFile stateFile = new(StateFilePath);
         Recovery = new RecoveryFiles(options, Store, Profiles, State, RecoveryLog, Clock);
         Slots = new SharedStoreSlots(ProfilesRoot, sharedStore, Gate, Logins, NullLogger<SharedStoreSlots>.Instance);
@@ -54,7 +54,7 @@ internal sealed class RefreshHarness : IDisposable
             Store,
             files,
             new RefreshCalls(() => Usage, () => Tokens, Waits.RecordAsync, Clock, LiveUsage),
-            new RefreshRecords(_roster, State, Cache, Budget, holders),
+            new RefreshRecords(Roster, State, Cache, Budget, holders),
             new RefreshGate(Gate, Logins, Executor, Wait: GateWait),
             new RefreshPeers(_peers),
             RefreshLog);
@@ -88,7 +88,7 @@ internal sealed class RefreshHarness : IDisposable
 
     public CredentialMutationGate Gate { get; } = new();
 
-    public RosterFile Roster => _roster;
+    public RosterFile Roster { get; }
 
     public QuotaState State { get; } = new();
 
@@ -141,10 +141,10 @@ internal sealed class RefreshHarness : IDisposable
     }
 
     public Task PauseAsync(string email, CancellationToken cancellationToken) =>
-        _roster.UpdateAsync(roster => roster.With(new RosterEntry(Email(email), null, null, null, Paused: true, null)), cancellationToken);
+        Roster.UpdateAsync(roster => roster.With(new RosterEntry(Email(email), null, null, null, Paused: true, null)), cancellationToken);
 
     public Task AddToRosterAsync(string email, CancellationToken cancellationToken) =>
-        _roster.UpdateAsync(roster => roster.With(new RosterEntry(Email(email), null, null, null, Paused: false, null)), cancellationToken);
+        Roster.UpdateAsync(roster => roster.With(new RosterEntry(Email(email), null, null, null, Paused: false, null)), cancellationToken);
 
     public Task WriteLiveIdentityAsync(string email, CancellationToken cancellationToken) =>
         File.WriteAllTextAsync(
@@ -171,7 +171,7 @@ internal sealed class RefreshHarness : IDisposable
     public void Dispose()
     {
         _peers?.Dispose();
-        _roster.Dispose();
+        Roster.Dispose();
         Gate.Dispose();
         Cache.Dispose();
         if (Directory.Exists(Root))
@@ -182,6 +182,4 @@ internal sealed class RefreshHarness : IDisposable
         Usage.Unscripted.ShouldBeFalse("the pass made a usage read this test did not script");
         Tokens.Unscripted.ShouldBeFalse("the pass made a token refresh this test did not script");
     }
-
-    private readonly RosterFile _roster;
 }

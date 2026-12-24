@@ -14,6 +14,9 @@ public sealed class DeadWslLoginTests : IDisposable
     private const string Dead = "a@example.com";
     private const string Target = "b@example.com";
 
+    private static readonly MachineId _localMachine = MachineId.Parse("desktop-01").Value;
+    private static readonly MachineId _remoteMachine = MachineId.Parse("laptop-01").Value;
+
     private readonly FollowerRoots _roots = new();
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -21,8 +24,18 @@ public sealed class DeadWslLoginTests : IDisposable
     public void Dispose() => _roots.Dispose();
 
     public static TheoryData<string> DeadFiles() => new(
-        new JsonObject { ["claudeAiOauth"] = new JsonObject { ["accessToken"] = string.Empty, ["refreshToken"] = string.Empty, ["expiresAt"] = 0 } }.ToJsonString(),
+        new JsonObject { ["claudeAiOauth"] = DeadOAuth(string.Empty) }.ToJsonString(),
         new JsonObject { ["mcpOAuth"] = new JsonObject() }.ToJsonString());
+
+    private static JsonObject DeadOAuth(JsonNode refreshToken) =>
+        new() { ["accessToken"] = string.Empty, ["refreshToken"] = refreshToken, ["expiresAt"] = 0 };
+
+    private static async Task<HolderRecord> HoldDeadAsync(WslSwitchHarness harness, string refreshToken, MachineId machine)
+    {
+        HolderRecord holder = new(SideName.Wsl, CredentialFiles.Pair(refreshToken).Fingerprint, harness.Clock.GetUtcNow(), machine);
+        await HolderRecordFile.WriteAsync(harness.FolderFor(Dead), holder, Token);
+        return holder;
+    }
 
     private async Task WriteDeadLiveAsync(string file)
     {
@@ -103,7 +116,7 @@ public sealed class DeadWslLoginTests : IDisposable
         JsonObject mcp = new() { ["server|abc"] = new JsonObject { ["accessToken"] = "mcp-access", ["refreshToken"] = "mcp-refresh" } };
         await WriteDeadLiveAsync(new JsonObject
         {
-            ["claudeAiOauth"] = new JsonObject { ["accessToken"] = string.Empty, ["refreshToken"] = string.Empty, ["expiresAt"] = 0 },
+            ["claudeAiOauth"] = DeadOAuth(string.Empty),
             ["mcpOAuth"] = mcp.DeepClone(),
         }.ToJsonString());
         using FollowerImport follower = _roots.Follower();
@@ -149,7 +162,7 @@ public sealed class DeadWslLoginTests : IDisposable
     [Fact]
     public async Task ARefreshTokenWithNoAccessTokenIsNotADeadLoginAndIsNeverRemoved()
     {
-        string file = new JsonObject { ["claudeAiOauth"] = new JsonObject { ["accessToken"] = string.Empty, ["refreshToken"] = "refresh-a", ["expiresAt"] = 0 } }.ToJsonString();
+        string file = new JsonObject { ["claudeAiOauth"] = DeadOAuth("refresh-a") }.ToJsonString();
         await File.WriteAllTextAsync(_roots.LivePath, file, Token);
         await _roots.WriteStateFileAsync(Dead, Token);
         using FollowerImport follower = _roots.Follower();
@@ -162,7 +175,7 @@ public sealed class DeadWslLoginTests : IDisposable
     [Fact]
     public async Task AReleaseOfAFileThatIsNeitherAPairNorALogoutUnwindsInsteadOfWedging()
     {
-        string file = new JsonObject { ["claudeAiOauth"] = new JsonObject { ["accessToken"] = string.Empty, ["refreshToken"] = 42, ["expiresAt"] = 0 } }.ToJsonString();
+        string file = new JsonObject { ["claudeAiOauth"] = DeadOAuth(42) }.ToJsonString();
         await File.WriteAllTextAsync(_roots.LivePath, file, Token);
         await _roots.WriteStateFileAsync(Dead, Token);
         using FollowerImport follower = _roots.Follower();
@@ -335,17 +348,10 @@ public sealed class DeadWslLoginTests : IDisposable
     [Fact]
     public async Task AReleaseFromADeadLocalWslLoginPreservesARemoteWslHolderRecord()
     {
-        MachineId localMachine = MachineId.Parse("desktop-01").Value;
-        MachineId remoteMachine = MachineId.Parse("laptop-01").Value;
         using WslSwitchHarness harness = new();
         await SetUpLeaderAsync(harness);
-        HolderRecord remoteHolder = new(
-            SideName.Wsl,
-            CredentialFiles.Pair("refresh-remote").Fingerprint,
-            harness.Clock.GetUtcNow(),
-            remoteMachine);
-        await HolderRecordFile.WriteAsync(harness.FolderFor(Dead), remoteHolder, Token);
-        using WslSwitch coordinator = harness.Coordinator(localMachine: localMachine);
+        HolderRecord remoteHolder = await HoldDeadAsync(harness, "refresh-remote", _remoteMachine);
+        using WslSwitch coordinator = harness.Coordinator(localMachine: _localMachine);
 
         Result<WslSwitchOutcome, SwitchRefusal> result =
             await coordinator.ReleaseAsync(SideName.Wsl, quarantineForeignFamily: false, Token);
@@ -359,17 +365,10 @@ public sealed class DeadWslLoginTests : IDisposable
     [Fact]
     public async Task ASwitchFromADeadLocalWslLoginPreservesARemoteWslHolderRecord()
     {
-        MachineId localMachine = MachineId.Parse("desktop-01").Value;
-        MachineId remoteMachine = MachineId.Parse("laptop-01").Value;
         using WslSwitchHarness harness = new();
         await SetUpLeaderAsync(harness);
-        HolderRecord remoteHolder = new(
-            SideName.Wsl,
-            CredentialFiles.Pair("refresh-remote").Fingerprint,
-            harness.Clock.GetUtcNow(),
-            remoteMachine);
-        await HolderRecordFile.WriteAsync(harness.FolderFor(Dead), remoteHolder, Token);
-        using WslSwitch coordinator = harness.Coordinator(localMachine: localMachine);
+        HolderRecord remoteHolder = await HoldDeadAsync(harness, "refresh-remote", _remoteMachine);
+        using WslSwitch coordinator = harness.Coordinator(localMachine: _localMachine);
 
         Result<WslSwitchOutcome, SwitchRefusal> result =
             await coordinator.SwitchToAsync(SideName.Wsl, WslSwitchHarness.Email(Target), quarantineForeignFamily: false, Token);
@@ -385,16 +384,10 @@ public sealed class DeadWslLoginTests : IDisposable
     [Fact]
     public async Task AReleaseFromADeadLocalWslLoginDropsALocalMachineWslHolderRecord()
     {
-        MachineId localMachine = MachineId.Parse("desktop-01").Value;
         using WslSwitchHarness harness = new();
         await SetUpLeaderAsync(harness);
-        HolderRecord localHolder = new(
-            SideName.Wsl,
-            CredentialFiles.Pair("refresh-a").Fingerprint,
-            harness.Clock.GetUtcNow(),
-            localMachine);
-        await HolderRecordFile.WriteAsync(harness.FolderFor(Dead), localHolder, Token);
-        using WslSwitch coordinator = harness.Coordinator(localMachine: localMachine);
+        await HoldDeadAsync(harness, "refresh-a", _localMachine);
+        using WslSwitch coordinator = harness.Coordinator(localMachine: _localMachine);
 
         Result<WslSwitchOutcome, SwitchRefusal> result =
             await coordinator.ReleaseAsync(SideName.Wsl, quarantineForeignFamily: false, Token);

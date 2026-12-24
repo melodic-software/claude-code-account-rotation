@@ -9,11 +9,11 @@ public sealed class LiveUsageReadTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private static async Task<RefreshHarness> LiveAsync()
+    private static async Task<RefreshHarness> LiveAsync(bool expired = false)
     {
         RefreshHarness harness = new();
         await harness.WriteLiveIdentityAsync("live@example.com", Token);
-        await harness.WriteLivePairAsync("refresh-live", harness.Valid, Token);
+        await harness.WriteLivePairAsync("refresh-live", expired ? harness.Expired : harness.Valid, Token);
         return harness;
     }
 
@@ -110,9 +110,7 @@ public sealed class LiveUsageReadTests
     [Fact]
     public async Task AnExpiredLiveTokenUsesCliWithoutEndpointFallback()
     {
-        using RefreshHarness harness = new();
-        await harness.WriteLiveIdentityAsync("live@example.com", Token);
-        await harness.WriteLivePairAsync("refresh-live", harness.Expired, Token);
+        using RefreshHarness harness = await LiveAsync(expired: true);
         DateTimeOffset captured = harness.Clock.GetUtcNow() - TimeSpan.FromSeconds(5);
         harness.LiveUsage.Answers.Enqueue(ScriptedLiveUsage.Ok(captured, percent: 54));
 
@@ -130,9 +128,7 @@ public sealed class LiveUsageReadTests
     [Fact]
     public async Task AnExpiredLiveTokenReturnsSessionWillRefreshWithoutHittingHttpEndpointWhenCliDeclines()
     {
-        using RefreshHarness harness = new();
-        await harness.WriteLiveIdentityAsync("live@example.com", Token);
-        await harness.WriteLivePairAsync("refresh-live", harness.Expired, Token);
+        using RefreshHarness harness = await LiveAsync(expired: true);
 
         await harness.Engine.RunAsync(RefreshRequest.All, Token);
 
