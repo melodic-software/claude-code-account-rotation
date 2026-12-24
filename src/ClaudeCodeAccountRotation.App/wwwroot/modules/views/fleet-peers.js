@@ -7,13 +7,17 @@ import {
   labeled,
   restoreFocus,
 } from "../dom.js";
-import { headroom, uniqueName } from "../domain.js";
+import { compactResetSpan, headroom, secondsUntil, uniqueName } from "../domain.js";
 import {
   deleteRemotePeer,
   pairRemotePeer,
   parsePairingBundleText,
   patchFleetMachine,
   patchRemotePeer,
+  peerDeleteActionKey,
+  peerPatchActionKey,
+  peerSwitchActionKey,
+  peerTestActionKey,
   switchRemotePeerSide,
   syncAllPeers,
   testRemotePeer,
@@ -22,6 +26,7 @@ import {
   bestRemoteCandidate,
   canReleaseRemoteLane,
   compactAgo,
+  findRemoteTargetForSide,
   isActiveOnAnyLane,
   isLoggedInOnPeer,
   localMachineLabel,
@@ -514,9 +519,55 @@ function rankRemoteCandidates(candidates, preferredEmail, peer, dashboard, sides
     .map((entry) => entry.account);
 }
 
+function candidateResetAt(account) {
+  if (account?.nextResetAt) {
+    return account.nextResetAt;
+  }
+  const weekly = (account?.usage?.limits || []).find((limit) => limit.kind === "weekly_all");
+  return weekly?.resetsAt && !weekly.windowReset ? weekly.resetsAt : null;
+}
+
+function isRemoteHandoffCandidate(candidate, peer, side) {
+  const peerId = peerMachineId(peer);
+  const target = findRemoteTargetForSide(candidate, peerId, side.side);
+  if (target) {
+    return target.state === "handoff";
+  }
+  return (
+    !isLoggedInOnPeer(candidate, peerId, peer.label) &&
+    Boolean(candidate.hasCredentials && Number(candidate.parkedSessionCount || 0) > 0)
+  );
+}
+
+function formatRemoteCandidateOption(candidate, accounts, peer, side, at) {
+  const name = uniqueName(candidate, accounts);
+  const prefix = isRemoteHandoffCandidate(candidate, peer, side) ? "\u2199 " : "";
+  const parts = [`${prefix}${name}`];
+  const room = headroom(candidate);
+  if (room !== null) {
+    parts.push(`${room}% left`);
+  }
+  const resetAt = candidateResetAt(candidate);
+  if (resetAt && Date.parse(resetAt) > at) {
+    parts.push(compactResetSpan(secondsUntil(resetAt, at)));
+  }
+  return parts.join(" \u00b7 ");
+}
+
 function appendRemoteSwitchControls(ctrl, options) {
-  const { peer, side, rawCandidates, accounts, dashboard, sides, at, api, onConfigChanged } =
-    options;
+  const {
+    peer,
+    side,
+    rawCandidates,
+    accounts,
+    dashboard,
+    sides,
+    policy,
+    at,
+    api,
+    selectedRemoteTargets,
+    onConfigChanged,
+  } = options;
   const preferred = bestRemoteCandidate({
     peer,
     side,
@@ -524,6 +575,7 @@ function appendRemoteSwitchControls(ctrl, options) {
     dashboard,
     sides,
     at,
+    staleThresholdMinutes: policy?.staleThresholdMinutes,
   });
   const ranked = rankRemoteCandidates(
     rawCandidates,
@@ -535,9 +587,19 @@ function appendRemoteSwitchControls(ctrl, options) {
   const select = el("select", "remote-side-select");
   select.setAttribute("aria-label", `Switch target for ${peer.label} ${shortSideLabel(side.side)}`);
   for (const candidate of ranked) {
-    addOption(select, candidate.email, uniqueName(candidate, accounts));
+    addOption(
+      select,
+      candidate.email,
+      formatRemoteCandidateOption(candidate, accounts, peer, side, at),
+    );
   }
-  select.value = preferred?.email || ranked[0].email;
+  const targetKey = `${peer.machine}:${side.side}`;
+  const saved = selectedRemoteTargets?.get(targetKey);
+  const validSaved = saved && ranked.find((candidate) => sameEmail(candidate.email, saved))?.email;
+  if (saved && !validSaved) {
+    selectedRemoteTargets?.delete(targetKey);
+  }
+  select.value = validSaved || preferred?.email || ranked[0].email;
   const swBtn = actionButton("Switch", "btn secondary sm", () => {
     const targetEmail = select.value;
     const okText = `Switched ${peer.label} \u00b7 ${shortSideLabel(side.side)} to ${targetEmail}.`;
@@ -549,7 +611,16 @@ function appendRemoteSwitchControls(ctrl, options) {
       reportChange(api, okText, onConfigChanged),
     );
   });
-  swBtn.disabled = api.isBusy();
+  const syncSwitchKey = () => {
+    const key = peerSwitchActionKey(peer.machine, side.side, select.value);
+    swBtn.dataset.actionKey = key;
+    swBtn.disabled = Boolean(api.isActionInFlight?.(key) || api.isBusy());
+  };
+  select.addEventListener("change", () => {
+    selectedRemoteTargets?.set(targetKey, select.value);
+    syncSwitchKey();
+  });
+  syncSwitchKey();
   ctrl.appendChild(select);
   ctrl.appendChild(swBtn);
 }
@@ -557,6 +628,7 @@ function appendRemoteSwitchControls(ctrl, options) {
 function buildRemoteReleaseButton(peer, side, accounts, api, onConfigChanged) {
   const acct = (accounts || []).find((candidate) => sameEmail(candidate.email, side.liveAccount));
   const holdingName = acct ? uniqueName(acct, accounts) : side.liveAccount;
+  const relActionKey = `release:${peer.machine}:${side.side}`;
   const relBtn = actionButton("Release", "btn quiet sm", () => {
     void confirmAndReleaseRemoteSide({
       machineId: peer.machine,
@@ -571,13 +643,26 @@ function buildRemoteReleaseButton(peer, side, accounts, api, onConfigChanged) {
       },
     });
   });
-  relBtn.disabled = api.isBusy();
+  relBtn.dataset.actionKey = relActionKey;
+  relBtn.disabled = Boolean(api.isActionInFlight?.(relActionKey) || api.isBusy());
   relBtn.setAttribute("aria-label", `Release ${peer.label} ${shortSideLabel(side.side)}`);
   return relBtn;
 }
 
 function buildRemoteSideControls(options) {
-  const { peer, side, accounts, dashboard, sides, syncPaused, at, api, onConfigChanged } = options;
+  const {
+    peer,
+    side,
+    accounts,
+    dashboard,
+    sides,
+    policy,
+    syncPaused,
+    at,
+    api,
+    selectedRemoteTargets,
+    onConfigChanged,
+  } = options;
   const row = el("div", "remote-side-line");
   const info = el("div", "remote-side-info");
   const sideOnline = Boolean(peer.online && !peer.paused && side.online);
@@ -600,7 +685,7 @@ function buildRemoteSideControls(options) {
     return row;
   }
 
-  const ctrl = el("div", "remote-side-switch");
+  const ctrl = el("div", canRelease ? "remote-side-switch" : "remote-side-switch no-release");
   if (rawCandidates.length) {
     appendRemoteSwitchControls(ctrl, {
       peer,
@@ -609,8 +694,10 @@ function buildRemoteSideControls(options) {
       accounts,
       dashboard,
       sides,
+      policy,
       at,
       api,
+      selectedRemoteTargets,
       onConfigChanged,
     });
   }
@@ -644,22 +731,7 @@ function buildScopeSelector(peer, api, onConfigChanged) {
   return select;
 }
 
-function buildPairedPeerRow(options) {
-  const {
-    peer,
-    accounts,
-    dashboard,
-    sides,
-    syncPaused,
-    at,
-    api,
-    testOutcome,
-    onTestResult,
-    onConfigChanged,
-  } = options;
-  const li = el("li", "remote-peer-row");
-  const head = el("div", "remote-peer-head");
-
+function buildPeerIdentityBox(peer, at, testOutcome) {
   const idBox = el("div", "remote-peer-id");
   const titleLine = el("div", "peer-title-line");
   const dotCls = peer.paused ? "paused" : peer.online ? "ok" : "warn";
@@ -682,32 +754,44 @@ function buildPairedPeerRow(options) {
   if (testOutcome) {
     idBox.appendChild(el("p", `say ${testOutcome.kind}`, testOutcome.text));
   }
-  head.appendChild(idBox);
+  return idBox;
+}
 
-  const controls = el("div", "remote-peer-controls");
-  controls.appendChild(buildScopeSelector(peer, api, onConfigChanged));
+function formatPeerTestOutcome(data) {
+  if (data.reachable) {
+    const ver = data.appVersion ? ` \u00b7 ${shortVersion(data.appVersion)}` : "";
+    return { kind: "ok", text: `Reachable (${data.latencyMs} ms${ver})` };
+  }
+  const reason = data.error || `HTTP ${data.statusCode || "error"}`;
+  return { kind: "crit", text: `Unreachable: ${reason}` };
+}
 
+function buildPeerTestButton(peer, api, onTestResult) {
+  const testKey = peerTestActionKey(peer.machine);
   const testBtn = actionButton("Test", "btn secondary sm", async () => {
     testBtn.disabled = true;
     const res = await testRemotePeer(api, peer.machine);
     testBtn.disabled = false;
+    if (!res || res.skipped || res.failed) {
+      return;
+    }
     if (!res.ok) {
       const msg = refused(res.body);
       onTestResult?.(peer.machine, { kind: "crit", text: msg });
       api.showToast?.(msg, "error");
       return;
     }
-    const data = res.body;
-    const text = data.reachable
-      ? `Reachable (${data.latencyMs} ms${data.appVersion ? ` \u00b7 ${shortVersion(data.appVersion)}` : ""})`
-      : `Unreachable: ${data.error || `HTTP ${data.statusCode || "error"}`}`;
-    const kind = data.reachable ? "ok" : "crit";
-    onTestResult?.(peer.machine, { kind, text });
-    api.showToast?.(`${peer.label}: ${text}`, data.reachable ? "ok" : "error");
+    const outcome = formatPeerTestOutcome(res.body);
+    onTestResult?.(peer.machine, outcome);
+    api.showToast?.(`${peer.label}: ${outcome.text}`, outcome.kind === "ok" ? "ok" : "error");
   });
-  testBtn.disabled = api.isBusy();
-  controls.appendChild(testBtn);
+  testBtn.dataset.actionKey = testKey;
+  testBtn.disabled = Boolean(api.isActionInFlight?.(testKey) || api.isBusy());
+  return testBtn;
+}
 
+function buildPeerPauseButton(peer, api, onConfigChanged) {
+  const patchKey = peerPatchActionKey(peer.machine);
   const pauseBtn = actionButton(peer.paused ? "Resume" : "Pause", "btn secondary sm", () => {
     const okText = `${peer.paused ? "Resumed" : "Paused"} sync with ${peer.label}.`;
     void patchRemotePeer(
@@ -717,29 +801,46 @@ function buildPairedPeerRow(options) {
       reportChange(api, okText, onConfigChanged),
     );
   });
-  pauseBtn.disabled = api.isBusy();
-  controls.appendChild(pauseBtn);
+  pauseBtn.dataset.actionKey = patchKey;
+  pauseBtn.disabled = Boolean(api.isActionInFlight?.(patchKey) || api.isBusy());
+  return pauseBtn;
+}
 
+function buildPeerRemoveButton(peer, api, onConfigChanged) {
+  const deleteKey = peerDeleteActionKey(peer.machine);
+  const peerName = peer.label || peer.machine;
   const removeBtn = actionButton("Remove", "btn danger sm", async () => {
     const ask = api.confirm || confirmAction;
     const ok = await ask({
-      title: `Remove ${peer.label || peer.machine}?`,
-      body: `Unpair ${peer.label || peer.machine} (${peer.machine}) from this machine. Accounts and local credentials on both machines stay untouched.`,
+      title: `Remove ${peerName}?`,
+      body: `Unpair ${peerName} (${peer.machine}) from this machine. Accounts and local credentials on both machines stay untouched.`,
       confirmLabel: "Remove machine",
       tone: "danger",
     });
-    if (!ok) {
-      return;
+    if (ok) {
+      void deleteRemotePeer(
+        api,
+        peer.machine,
+        reportChange(api, `Removed ${peerName}.`, onConfigChanged),
+      );
     }
-    void deleteRemotePeer(
-      api,
-      peer.machine,
-      reportChange(api, `Removed ${peer.label || peer.machine}.`, onConfigChanged),
-    );
   });
-  removeBtn.disabled = api.isBusy();
-  controls.appendChild(removeBtn);
+  removeBtn.dataset.actionKey = deleteKey;
+  removeBtn.disabled = Boolean(api.isActionInFlight?.(deleteKey) || api.isBusy());
+  return removeBtn;
+}
 
+function buildPairedPeerRow(options) {
+  const { peer, at, api, testOutcome, onTestResult, onConfigChanged } = options;
+  const li = el("li", "remote-peer-row");
+  const head = el("div", "remote-peer-head");
+  head.appendChild(buildPeerIdentityBox(peer, at, testOutcome));
+
+  const controls = el("div", "remote-peer-controls");
+  controls.appendChild(buildScopeSelector(peer, api, onConfigChanged));
+  controls.appendChild(buildPeerTestButton(peer, api, onTestResult));
+  controls.appendChild(buildPeerPauseButton(peer, api, onConfigChanged));
+  controls.appendChild(buildPeerRemoveButton(peer, api, onConfigChanged));
   head.appendChild(controls);
   li.appendChild(head);
 
@@ -747,19 +848,7 @@ function buildPairedPeerRow(options) {
   if (liveSides.length) {
     const sidesList = el("div", "remote-sides-list");
     for (const side of liveSides) {
-      sidesList.appendChild(
-        buildRemoteSideControls({
-          peer,
-          side,
-          accounts,
-          dashboard,
-          sides,
-          syncPaused,
-          at,
-          api,
-          onConfigChanged,
-        }),
-      );
+      sidesList.appendChild(buildRemoteSideControls({ ...options, side }));
     }
     li.appendChild(sidesList);
   }
@@ -815,7 +904,18 @@ function normalizePeersFromSources(config, dashboard) {
 }
 
 export function buildPairedMachinesCard(options) {
-  const { config, dashboard, sides, api, at, testResults, onTestResult, onConfigChanged } = options;
+  const {
+    config,
+    dashboard,
+    sides,
+    policy,
+    api,
+    at,
+    testResults,
+    selectedRemoteTargets,
+    onTestResult,
+    onConfigChanged,
+  } = options;
   const syncPaused = Boolean(config ? config.syncPaused : dashboard?.syncPaused);
   const peers = normalizePeersFromSources(config, dashboard);
 
@@ -835,6 +935,7 @@ export function buildPairedMachinesCard(options) {
       onConfigChanged?.();
     });
   });
+  syncBtn.dataset.actionKey = "fleet:sync-all";
   syncBtn.disabled = api.isBusy() || syncPaused || peers.length === 0;
   actions.appendChild(syncBtn);
 
@@ -858,6 +959,7 @@ export function buildPairedMachinesCard(options) {
   }
 
   const list = el("ul", "paired-peer-list");
+  list.dataset.scrollKey = "fleet-paired-peers";
   for (const peer of peers) {
     list.appendChild(
       buildPairedPeerRow({
@@ -865,10 +967,12 @@ export function buildPairedMachinesCard(options) {
         accounts: dashboard?.accounts || [],
         dashboard,
         sides: sides || [],
+        policy,
         syncPaused,
         at,
         api,
         testOutcome: testResults?.[peer.machine] || null,
+        selectedRemoteTargets,
         onTestResult,
         onConfigChanged,
       }),

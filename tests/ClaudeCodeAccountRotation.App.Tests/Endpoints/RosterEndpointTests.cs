@@ -678,16 +678,18 @@ public sealed class RosterEndpointTests
 
         string html = await client.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
         string script = await client.GetStringAsync(new Uri("/app.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string eventStream = await client.GetStringAsync(new Uri("/modules/event-stream.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string combined = script + "\n" + eventStream;
         string drawer = await client.GetStringAsync(new Uri("/modules/inspector-drawer.js", UriKind.Relative), TestContext.Current.CancellationToken);
         string secrets = await client.GetStringAsync(new Uri("/modules/drawer-secrets.js", UriKind.Relative), TestContext.Current.CancellationToken);
 
         html.ShouldContain("Add an account");
-        script.ShouldContain("/api/accounts");
-        script.ShouldContain("adopt-live");
-        script.ShouldContain("\"PATCH\"");
-        script.ShouldContain("\"DELETE\"");
-        script.ShouldContain("\"/login\"");
-        script.ShouldContain("startLogin");
+        combined.ShouldContain("/api/accounts");
+        combined.ShouldContain("adopt-live");
+        combined.ShouldContain("\"PATCH\"");
+        combined.ShouldContain("\"DELETE\"");
+        combined.ShouldContain("\"/login\"");
+        combined.ShouldContain("startLogin");
         secrets.ShouldContain("signInUrl");
         secrets.ShouldContain("/api/login-sessions/");
         secrets.ShouldContain("paste the code here");
@@ -702,7 +704,7 @@ public sealed class RosterEndpointTests
         using HttpClient client = factory.CreateClient();
 
         string format = await client.GetStringAsync(new Uri("/modules/format.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string dom = await client.GetStringAsync(new Uri("/modules/dom.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string forms = await client.GetStringAsync(new Uri("/modules/drawer-forms.js", UriKind.Relative), TestContext.Current.CancellationToken);
         string drawer = await client.GetStringAsync(new Uri("/modules/inspector-drawer.js", UriKind.Relative), TestContext.Current.CancellationToken);
 
         format.ShouldContain("function localPart");
@@ -714,7 +716,7 @@ public sealed class RosterEndpointTests
         drawer.ShouldContain("{ alias }");
         drawer.ShouldContain("labeled(form, \"Notes\", notes)");
         drawer.ShouldContain("body.notes = notes.value.trim() || null");
-        dom.ShouldContain("labeled(container, \"Display name\", alias)");
+        forms.ShouldContain("labeled(container, \"Display name\", alias)");
         drawer.ShouldContain("ciToken.type = \"date\"");
         drawer.ShouldContain("changedCiTokenDate(account.roster, ciToken.value)");
         drawer.ShouldContain("badge ci ");

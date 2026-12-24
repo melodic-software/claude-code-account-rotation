@@ -1,5 +1,4 @@
 import {
-  accountFields,
   actionButton,
   appendFact,
   confirmAction,
@@ -10,7 +9,7 @@ import {
   wrappableEmail,
 } from "./dom.js";
 import {
-  asOf,
+  asOfParts,
   browserLine,
   capitalizeBrowser,
   creditsValue,
@@ -29,6 +28,7 @@ import {
   uniqueName,
 } from "./domain.js";
 import {
+  buildAccountRosterFields,
   buildAcrossFleetSection,
   buildAddAccountBody,
   buildCiSecretsSection,
@@ -59,6 +59,7 @@ import {
   repairSecrets,
   toastResult,
 } from "./roles.js";
+import { buildSharedProfileExplainer } from "./ui/explainer.js";
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
@@ -105,13 +106,44 @@ function trapDrawerTab(event, panelNode) {
   }
 }
 
+function buildCiRolesCheckboxes(form, ciRoles) {
+  const ciKeep = [];
+  if (!ciRoles.length) {
+    return ciKeep;
+  }
+  const places = [...new Set(ciRoles.map(roleWhere))];
+  const roleBox = form.appendChild(el("div", "fields role-list"));
+  roleBox.appendChild(
+    el(
+      "span",
+      "group-label",
+      places.length === 1 ? `Backs these roles in ${places[0]}` : "Backs these roles",
+    ),
+  );
+  for (const role of ciRoles) {
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = true;
+    const roleName = role.prefix ? role.name.toLowerCase() : role.name;
+    labeled(roleBox, places.length === 1 ? roleName : `${roleName} in ${roleWhere(role)}`, box);
+    ciKeep.push(box);
+  }
+  return ciKeep;
+}
+
 function buildEditForm(account, dashboard, api, onSaved, onDirty) {
   const form = el("form", "roster-form edit-form");
   const markDirty = () => onDirty?.(true);
   form.addEventListener("input", markDirty);
   form.addEventListener("change", markDirty);
 
-  const fields = accountFields(form, account.roster, api.getProfiles());
+  const fields = buildAccountRosterFields({
+    container: form,
+    entry: account.roster,
+    currentEmail: account.email,
+    accounts: dashboard?.accounts || [],
+    api,
+  });
 
   const NOTES_TEXTAREA_ROWS = 3;
   const notes = el("textarea");
@@ -149,28 +181,10 @@ function buildEditForm(account, dashboard, api, onSaved, onDirty) {
   });
 
   const ciRoles = account.roster?.ciRoles || [];
-  const places = [...new Set(ciRoles.map(roleWhere))];
-  const ciKeep = [];
-  if (ciRoles.length) {
-    const roleBox = form.appendChild(el("div", "fields role-list"));
-    roleBox.appendChild(
-      el(
-        "span",
-        "group-label",
-        places.length === 1 ? `Backs these roles in ${places[0]}` : "Backs these roles",
-      ),
-    );
-    for (const role of ciRoles) {
-      const box = el("input");
-      box.type = "checkbox";
-      box.checked = true;
-      const roleName = role.prefix ? role.name.toLowerCase() : role.name;
-      labeled(roleBox, places.length === 1 ? roleName : `${roleName} in ${roleWhere(role)}`, box);
-      ciKeep.push(box);
-    }
-  }
+  const ciKeep = buildCiRolesCheckboxes(form, ciRoles);
 
   const repair = el("details", "repair");
+  repair.dataset.disclosureKey = "drawer-repair-role";
   repair.appendChild(el("summary", null, "Repair a role record"));
   repair.appendChild(
     el(
@@ -295,14 +309,21 @@ function appendUsageLimitRows(list, limits, at) {
   }
 }
 
-function appendAccountMetaRows(list, account, dashboard, at, profiles) {
+function appendAccountMetaRows({ list, account, dashboard, at, profiles, policy }) {
   if (account.usage.credits) {
     appendFact(list, "Extra usage", creditsValue(account.usage.credits));
   }
   if (account.usage.source) {
-    const fresh = asOf(account.usage.capturedAt, account.usage.source, at);
-    const tone = stale(account.usage.capturedAt, at) ? "stale" : "";
-    appendFact(list, "Usage read", unbroken(fresh), tone);
+    const staleMinutes = policy?.staleThresholdMinutes;
+    const parts = asOfParts(account.usage.capturedAt, account.usage.source, at, staleMinutes);
+    const fresh = `${parts.prefix}${parts.ageText}${parts.suffix}`;
+    const tone = stale(account.usage.capturedAt, at, staleMinutes) ? "stale" : "";
+    const dd = appendFact(list, "Usage read", unbroken(fresh), tone);
+    if (account.usage.capturedAt) {
+      dd.dataset.liveAgo = account.usage.capturedAt;
+      dd.dataset.liveAgoPrefix = parts.prefix;
+      dd.dataset.liveAgoSuffix = parts.suffix;
+    }
   }
   const login = loginLine(account, at);
   if (login) {
@@ -349,11 +370,11 @@ function appendTelemetryBadges(sec, account, dashboard, at) {
   }
 }
 
-function buildTelemetrySection(account, dashboard, at, profiles) {
+function buildTelemetrySection(account, dashboard, at, profiles, policy) {
   const sec = el("section", "drawer-section");
   sec.appendChild(el("h3", "section-label", "Usage and status"));
 
-  const say = sentence(account, at, dashboard);
+  const say = sentence(account, at, dashboard, policy?.staleThresholdMinutes);
   sec.appendChild(el("p", `say ${say.kind}`, unbroken(say.text)));
   if (account.cliLoggedOut) {
     sec.appendChild(el("p", "cli-logout", account.cliLoggedOut));
@@ -361,11 +382,14 @@ function buildTelemetrySection(account, dashboard, at, profiles) {
 
   const list = el("dl", "kv-list");
   appendUsageLimitRows(list, account.usage.limits, at);
-  appendAccountMetaRows(list, account, dashboard, at, profiles);
+  appendAccountMetaRows({ list, account, dashboard, at, profiles, policy });
   sec.appendChild(list);
 
   if (account.browserProfileWarning) {
-    sec.appendChild(el("p", "say warn", account.browserProfileWarning));
+    const warnRow = el("div", "say-with-explainer");
+    warnRow.appendChild(el("p", "say warn", account.browserProfileWarning));
+    warnRow.appendChild(buildSharedProfileExplainer());
+    sec.appendChild(warnRow);
   }
   const creditNotice = apiCreditNotice(account.roster);
   if (creditNotice) {
@@ -698,7 +722,7 @@ export function createInspectorDrawer(host) {
     if (sessionsSec) {
       body.appendChild(sessionsSec);
     }
-    body.appendChild(buildTelemetrySection(account, dashboard, at, api.getProfiles()));
+    body.appendChild(buildTelemetrySection(account, dashboard, at, api.getProfiles(), ctx.policy));
 
     if (account.roster) {
       body.appendChild(
@@ -708,6 +732,7 @@ export function createInspectorDrawer(host) {
         }),
       );
       const editDetails = el("details", "drawer-accordion");
+      editDetails.dataset.disclosureKey = "drawer-edit-roster";
       editDetails.appendChild(el("summary", null, "Edit roster settings and notes"));
       editDetails.appendChild(
         buildEditForm(account, dashboard, api, rerenderCurrent, (dirty) => {
@@ -774,9 +799,14 @@ export function createInspectorDrawer(host) {
     if (mode === "add") {
       return {
         head: buildAddDrawerHeader(requestClose),
-        body: buildAddAccountBody(api, closeNow, (dirty) => {
-          editDirty = dirty;
-        }),
+        body: buildAddAccountBody(
+          api,
+          closeNow,
+          (dirty) => {
+            editDirty = dirty;
+          },
+          dashboard,
+        ),
       };
     }
     const account = (dashboard?.accounts || []).find((candidate) => candidate.email === email);
@@ -834,6 +864,9 @@ export function createInspectorDrawer(host) {
       return;
     }
     if (event.key === "Escape") {
+      if (document.querySelector?.(".explainer-popover:popover-open")) {
+        return;
+      }
       requestClose();
       return;
     }

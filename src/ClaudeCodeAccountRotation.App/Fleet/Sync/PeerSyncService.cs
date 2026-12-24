@@ -142,6 +142,7 @@ internal sealed partial class PeerSyncService : IDisposable
                 new JsonObject { ["error"] = "local sync response failed sanitization check" });
         }
 
+        PublishPeerSynced(caller.Peer, pages: 1, direction: "inbound");
         return new IncomingSyncResult(200, responseObj);
     }
 
@@ -226,7 +227,12 @@ internal sealed partial class PeerSyncService : IDisposable
                 return new PeerSyncOutcome(peer.Machine, peer.Label, Synced: false, Skipped: true, PagesExchanged: 0, DurationMs: stopwatch.ElapsedMilliseconds);
             }
 
-            return await ExchangePagesAsync(peer, stopwatch, cancellationToken);
+            PeerSyncOutcome outcome = await ExchangePagesAsync(peer, stopwatch, cancellationToken);
+            if (outcome.Synced)
+            {
+                PublishPeerSynced(peer, outcome.PagesExchanged, direction: "outbound");
+            }
+            return outcome;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -405,6 +411,8 @@ internal sealed partial class PeerSyncService : IDisposable
                     {
                         await ReconcileRemoteHoldersAsync(parsed, bound, cancellationToken);
                     }
+
+                    PublishPeerOnlineIfTransitioned(peer, existing, parsed);
                 }
             }
         }
@@ -434,6 +442,11 @@ internal sealed partial class PeerSyncService : IDisposable
         CancellationToken cancellationToken)
     {
         PeerProbeOutcome probe = await ProbePeerAsync(peer.Machine, cancellationToken);
+        if (probe.Reachable)
+        {
+            PublishPeerSynced(peer, pages: 1, direction: "telemetry");
+        }
+
         return new PeerSyncOutcome(
             peer.Machine,
             peer.Label,
@@ -571,11 +584,14 @@ internal sealed partial class PeerSyncService : IDisposable
         if (payload["telemetry"] is JsonObject telemetryObj
             && PeerSyncJson.TelemetryFromJson(telemetryObj, peer.Machine, peer.Label, now, syncedAt: now) is PeerTelemetrySnapshot snapshot)
         {
+            PeerTelemetrySnapshot? existing = _telemetryCache.TryGet(peer.Machine);
             _ = await _telemetryCache.UpsertAsync(snapshot, cancellationToken);
             if (observedNotBefore is DateTimeOffset bound)
             {
                 await ReconcileRemoteHoldersAsync(snapshot, bound, cancellationToken);
             }
+
+            PublishPeerOnlineIfTransitioned(peer, existing, snapshot);
         }
     }
 
@@ -639,6 +655,39 @@ internal sealed partial class PeerSyncService : IDisposable
                 ["error"] = sanitizedError,
             });
         }
+    }
+
+    private void PublishPeerOnlineIfTransitioned(
+        RemotePeerConfiguration peer,
+        PeerTelemetrySnapshot? previous,
+        PeerTelemetrySnapshot current)
+    {
+        if (!current.Online || previous is { Online: true } || _eventBus is null)
+        {
+            return;
+        }
+
+        _ = _eventBus.Publish(AppEventTypes.PeerOnline, new JsonObject
+        {
+            ["machineId"] = peer.Machine.Value,
+            ["label"] = peer.Label,
+        });
+    }
+
+    private void PublishPeerSynced(RemotePeerConfiguration peer, int pages, string direction)
+    {
+        if (_eventBus is null)
+        {
+            return;
+        }
+
+        _ = _eventBus.Publish(AppEventTypes.PeerSynced, new JsonObject
+        {
+            ["machineId"] = peer.Machine.Value,
+            ["label"] = peer.Label,
+            ["pages"] = pages,
+            ["direction"] = direction,
+        });
     }
 
     private static PeerSideTelemetry MarkSideOffline(PeerSideTelemetry side) => side with

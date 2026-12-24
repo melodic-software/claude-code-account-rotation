@@ -148,13 +148,29 @@ export function pairRemotePeer(api, bundleInput, options, onDone) {
   );
 }
 
+export function peerSwitchActionKey(machine, side, email) {
+  return `switch:${machine}:${side}:${email}`;
+}
+
+export function peerPatchActionKey(machine) {
+  return `fleet:peer-patch:${machine}`;
+}
+
+export function peerDeleteActionKey(machine) {
+  return `fleet:peer-delete:${machine}`;
+}
+
+export function peerTestActionKey(machine) {
+  return `fleet:peer-test:${machine}`;
+}
+
 export function patchRemotePeer(api, machine, patch, onDone) {
   return api.mutate(
     `/api/fleet/peers/${encodeURIComponent(machine)}`,
     "PATCH",
     patch,
     onDone,
-    `fleet:peer-patch:${machine}`,
+    peerPatchActionKey(machine),
   );
 }
 
@@ -164,7 +180,7 @@ export function deleteRemotePeer(api, machine, onDone) {
     "DELETE",
     null,
     onDone,
-    `fleet:peer-delete:${machine}`,
+    peerDeleteActionKey(machine),
   );
 }
 
@@ -173,12 +189,15 @@ export function syncAllPeers(api, onDone) {
 }
 
 export function testRemotePeer(api, machine) {
-  return api.send(`/api/fleet/peers/${encodeURIComponent(machine)}/test`, "POST", null);
+  const actionKey = peerTestActionKey(machine);
+  const run = () =>
+    api.send(`/api/fleet/peers/${encodeURIComponent(machine)}/test`, "POST", null, { actionKey });
+  return typeof api?.runAction === "function" ? api.runAction(actionKey, run) : run();
 }
 
 export function switchRemotePeerSide(api, machine, side, email, onDone) {
   const path = `/api/machines/${encodeURIComponent(machine)}/sides/${encodeURIComponent(side)}/switch`;
-  return api.mutate(path, "POST", { email }, onDone, `switch:${machine}:${side}:${email}`);
+  return api.mutate(path, "POST", { email }, onDone, peerSwitchActionKey(machine, side, email));
 }
 
 export function releaseRemotePeerSide(api, machine, side, onDone) {

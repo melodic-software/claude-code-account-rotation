@@ -131,13 +131,12 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
 
             _inProgress = true;
             _run = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _ = Volatile.Read(ref _eventBus)?.Publish(AppEventTypes.RefreshState, new JsonObject
+            {
+                ["inProgress"] = true,
+            });
+            return true;
         }
-
-        _ = Volatile.Read(ref _eventBus)?.Publish(AppEventTypes.RefreshState, new JsonObject
-        {
-            ["inProgress"] = true,
-        });
-        return true;
     }
 
     public void EndRun()
@@ -147,13 +146,13 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
         {
             _inProgress = false;
             finished = _run;
+            _ = Volatile.Read(ref _eventBus)?.Publish(AppEventTypes.RefreshState, new JsonObject
+            {
+                ["inProgress"] = false,
+            });
         }
 
         finished?.TrySetResult();
-        _ = Volatile.Read(ref _eventBus)?.Publish(AppEventTypes.RefreshState, new JsonObject
-        {
-            ["inProgress"] = false,
-        });
     }
 
     public UsageSnapshot? LatestFor(AccountEmail account)

@@ -258,6 +258,62 @@ public sealed class RequestTelemetryAndOtlpReviewTests
         ambientRecord["spanId"]!.GetValue<string>().ShouldBe(activeSpanId);
     }
 
+    [Fact]
+    public async Task RequestTelemetryMiddlewareScrubsControlCharsAndCapsLengthOnActionHeaderAndFallbackPath()
+    {
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 24, 13, 20, 0, TimeSpan.Zero));
+        var spanRing = new LocalSpanRingBuffer(TestSpanRingCapacity);
+        using var telemetry = new AppTelemetry(spanRingBuffer: spanRing);
+        var actionRing = new OperatorActionRing();
+        var logs = new RecordingLogger<RequestTelemetryMiddleware>();
+
+        RequestTelemetryMiddleware middleware = new(
+            ctx =>
+            {
+                ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+                return Task.CompletedTask;
+            },
+            logs,
+            telemetry,
+            actionRing,
+            clock);
+
+        var actionCtx = new DefaultHttpContext();
+        actionCtx.Request.Method = HttpMethods.Post;
+        actionCtx.Request.Path = "/api/unknown/" + new string('p', 120);
+        actionCtx.Request.Headers[RequestTelemetryMiddleware.ActionHeaderName] =
+            "switch%0Ainjected%0Dline%1B[31mred-" + new string('a', 120);
+        await middleware.InvokeAsync(actionCtx);
+
+        string actionTraceId = actionCtx.Response.Headers[RequestTelemetryMiddleware.TraceIdHeaderName].ToString();
+        OperatorActionEntry actionEntry = actionRing.Snapshot(limit: 5, traceId: actionTraceId).ShouldHaveSingleItem();
+        LocalSpanRecord actionSpan = spanRing.Snapshot(limit: 50, traceId: actionTraceId).ShouldHaveSingleItem();
+
+        actionEntry.Action.Length.ShouldBeLessThanOrEqualTo(80);
+        actionEntry.Action.Any(char.IsControl).ShouldBeFalse();
+        actionEntry.Action.ShouldContain("switch injected line");
+        actionEntry.Path.Length.ShouldBeLessThanOrEqualTo(80);
+        actionEntry.Path.Any(char.IsControl).ShouldBeFalse();
+
+        actionSpan.Attributes["ccar.action"].Length.ShouldBeLessThanOrEqualTo(80);
+        actionSpan.Attributes["ccar.action"].Any(char.IsControl).ShouldBeFalse();
+        actionSpan.Attributes["url.path"].Length.ShouldBeLessThanOrEqualTo(80);
+        actionSpan.Attributes["url.path"].Any(char.IsControl).ShouldBeFalse();
+        logs.Entries.ShouldAllBe(static e => !e.Message.Any(char.IsControl));
+
+        var pathCtx = new DefaultHttpContext();
+        pathCtx.Request.Method = HttpMethods.Post;
+        pathCtx.Request.Path = "/api/missing%0A%0D%1B/" + new string('z', 120);
+        await middleware.InvokeAsync(pathCtx);
+
+        string pathTraceId = pathCtx.Response.Headers[RequestTelemetryMiddleware.TraceIdHeaderName].ToString();
+        OperatorActionEntry pathEntry = actionRing.Snapshot(limit: 5, traceId: pathTraceId).ShouldHaveSingleItem();
+        pathEntry.Path.Length.ShouldBeLessThanOrEqualTo(80);
+        pathEntry.Path.Any(char.IsControl).ShouldBeFalse();
+        pathEntry.Action.Length.ShouldBeLessThanOrEqualTo(80);
+        pathEntry.Action.Any(char.IsControl).ShouldBeFalse();
+    }
+
     private sealed class StubHttpHandler(Action<Uri, string> onPost) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

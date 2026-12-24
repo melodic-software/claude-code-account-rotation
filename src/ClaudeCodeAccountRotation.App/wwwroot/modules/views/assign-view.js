@@ -3,7 +3,6 @@ import {
   addOption,
   appendFilterChips,
   checkLimitStops,
-  confirmAction,
   costQuestions,
   el,
   iconTextButton,
@@ -31,6 +30,8 @@ import {
   seedValue,
   smartFillAssignments,
 } from "../roles.js";
+import { buildAssignGuardExplainer } from "../ui/explainer.js";
+import { previewAndSmartRotateCi } from "../ui/usage-alerts.js";
 import { buildKillSwitchesCard, buildRoleCheckCard } from "./assign-checks.js";
 
 const FILTER_CHIPS = [
@@ -172,6 +173,7 @@ function buildAssignHeader(options) {
   header.appendChild(titles);
 
   const headerActions = el("div", "header-actions");
+  const guardWrap = el("div", "guard-toggle-wrap");
   const guardLabel = el("label", "guard-toggle");
   const guardBox = el("input");
   guardBox.type = "checkbox";
@@ -179,7 +181,9 @@ function buildAssignHeader(options) {
   guardBox.addEventListener("change", () => onStateChange({ assignGuard: guardBox.checked }));
   guardLabel.appendChild(guardBox);
   guardLabel.appendChild(el("span", null, "Avoid live holders"));
-  headerActions.appendChild(guardLabel);
+  guardWrap.appendChild(guardLabel);
+  guardWrap.appendChild(buildAssignGuardExplainer());
+  headerActions.appendChild(guardWrap);
 
   if (typeof api?.smartRotateCi === "function") {
     const rotateKey = "ci:smart-rotate";
@@ -189,6 +193,7 @@ function buildAssignHeader(options) {
     const rotateBtn = el("button", "btn primary sm");
     rotateBtn.type = "button";
     rotateBtn.dataset.actionKey = rotateKey;
+    rotateBtn.dataset.testid = "smart-rotate-btn";
     rotateBtn.disabled = rotateBusy;
     if (rotateBusy) {
       rotateBtn.setAttribute("aria-busy", "true");
@@ -258,9 +263,10 @@ function buildCiAttributionCard(dashboard, roles) {
     return null;
   }
   const card = el("section", "surface-card ci-attribution-card");
+  card.dataset.testid = "ci-attribution-card";
   const head = el("div", "card-head-row");
   head.appendChild(el("h2", "card-title", "7-day quota share by CI lane"));
-  head.appendChild(el("span", "muted mono", "ci_lane_usage_delta_percent"));
+  head.appendChild(el("span", "muted", "Weekly CI usage share"));
   card.appendChild(head);
 
   if (!entries.length) {
@@ -275,6 +281,7 @@ function buildCiAttributionCard(dashboard, roles) {
   }
 
   const list = el("div", "ci-attribution-list");
+  list.dataset.scrollKey = "assign-ci-attribution";
   for (const item of entries) {
     list.appendChild(buildAttributionRow(item));
   }
@@ -478,6 +485,7 @@ export function createAssignView() {
   function buildAssignTable(options) {
     const { accounts, roles, liveHolders, moveChoices, onChange } = options;
     const tableWrap = el("div", "surface-card assign-table-wrap");
+    tableWrap.dataset.scrollKey = "assign-table";
     const table = el("table", "assign-table");
     const thead = el("thead");
     const headRow = el("tr");
@@ -690,40 +698,7 @@ export function createAssignView() {
     return form;
   }
 
-  async function previewAndRotate(api, baseBody) {
-    const preview = await api.send("/api/ci/smart-rotate", "POST", { ...baseBody, dryRun: true });
-    if (!preview?.ok || Number(preview.body?.rotatedCount || 0) > 0) {
-      await api.smartRotateCi?.(baseBody);
-      return;
-    }
-    const forced = await api.send("/api/ci/smart-rotate", "POST", {
-      ...baseBody,
-      force: true,
-      dryRun: true,
-    });
-    if (!forced?.ok) {
-      api.showToast(refused(forced?.body), "error");
-      return;
-    }
-    const count = Number(forced.body?.rotatedCount || 0);
-    const targetAccount = forced.body?.targetAccount;
-    if (!count || !targetAccount) {
-      api.showToast(forced.body?.message || "No CI roles to rotate.", "warn");
-      return;
-    }
-    const ask = api.confirm || confirmAction;
-    const confirmed = await ask({
-      title: "Rotate CI roles now?",
-      body: `No CI role is above the automatic rotation threshold yet. Force-rotate ${pluralize(count, "CI role")} now onto ${targetAccount}?`,
-      confirmLabel: "Rotate CI roles",
-      tone: "primary",
-    });
-    if (confirmed) {
-      await api.smartRotateCi?.({ ...baseBody, force: true, targetAccount });
-    }
-  }
-
-  async function handleSmartRotateClick(api, state) {
+  async function handleSmartRotateClick(api, state, policy) {
     const baseBody = {
       avoidLiveHolders: Boolean(state.assignGuard),
       allowLiveOverlap: !state.assignGuard,
@@ -732,11 +707,13 @@ export function createAssignView() {
       await api.smartRotateCi?.(baseBody);
       return;
     }
-    await api.runAction("ci:smart-rotate:preview", () => previewAndRotate(api, baseBody));
+    await api.runAction("ci:smart-rotate:preview", () =>
+      previewAndSmartRotateCi({ api, baseBody, policy }),
+    );
   }
 
   function render(ctx) {
-    const { dashboard, sides, state, api, onStateChange, onRerender } = ctx;
+    const { dashboard, sides, state, policy, api, onStateChange, onRerender } = ctx;
     const accounts = dashboard.accounts || [];
     const catalog = dashboard.laneCatalog;
     const lastCheck = api.getLastRoleCheck();
@@ -767,7 +744,7 @@ export function createAssignView() {
         killSwitchCount: ksCount,
         onStateChange,
         onSmartRotate: () => {
-          void handleSmartRotateClick(api, state);
+          void handleSmartRotateClick(api, state, policy);
         },
         onToggleKillSwitches: () => {
           killSwitchesOpen = !killSwitchesOpen;
