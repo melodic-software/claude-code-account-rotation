@@ -9,6 +9,7 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -288,6 +289,62 @@ public sealed class ObservabilityTests
     }
 
     [Fact]
+    public async Task CiLaneAttributionStorePersistsEveryOverlappingUpdate()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "ccar-attr-overlap-" + Guid.NewGuid().ToString("N"));
+        CancellationToken token = TestContext.Current.CancellationToken;
+        DateTimeOffset now = new(2026, 12, 20, 10, 0, 0, TimeSpan.Zero);
+        try
+        {
+            using var store = new CiLaneAttributionStore(tempRoot);
+            for (int round = 1; round <= 40; round++)
+            {
+                await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => store.RecordCiRunsAsync("reviews", 1, now, token), token)));
+                using var reloaded = new CiLaneAttributionStore(tempRoot);
+                reloaded.GetSummary(TimeSpan.FromDays(7), now).ShouldHaveSingleItem().Runs7d.ShouldBe(round * 8);
+            }
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task CiLaneAttributionStoreReadsAroundWronglyTypedFields()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), "ccar-attr-types-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(tempRoot, CiLaneAttributionStore.FileName),
+                """
+                {
+                  "buckets": [
+                    { "day": 20261220, "role": "evals", "deltaPercent": 5, "runs": 1 },
+                    { "day": "2026-12-20", "role": "reviews", "deltaPercent": 12.5, "runs": "3" }
+                  ],
+                  "watermarks": { "a@example.com": { "weeklyPercent": "10", "capturedAt": 1, "roles": [1, "reviews"] } }
+                }
+                """,
+                TestContext.Current.CancellationToken);
+
+            using var store = new CiLaneAttributionStore(tempRoot);
+            CiLaneAttributionSummary summary = store
+                .GetSummary(TimeSpan.FromDays(7), new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero))
+                .ShouldHaveSingleItem();
+            summary.Role.ShouldBe("reviews");
+            summary.DeltaPercent.ShouldBe(12.5);
+            summary.Runs7d.ShouldBe(0);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    [Fact]
     public void AppTelemetryObservableGaugesReportWeeklyUsageStalenessAndAttribution()
     {
         string tempRoot = Path.Combine(Path.GetTempPath(), "ccar-gauge-tests", Guid.NewGuid().ToString("N"));
@@ -312,7 +369,7 @@ public sealed class ObservabilityTests
             {
                 InstrumentPublished = (instrument, l) =>
                 {
-                    if (instrument.Meter.Name == AppTelemetry.SourceName)
+                    if (ReferenceEquals(instrument.Meter, telemetry.Meter))
                     {
                         l.EnableMeasurementEvents(instrument);
                     }
@@ -341,25 +398,34 @@ public sealed class ObservabilityTests
     [Fact]
     public async Task HostShutdownDisposesAppTelemetrySoPriorAppsDoNotLeakObservableGauges()
     {
+        Meter meter;
         await using (var factory = new AppFactory())
         {
             using HttpClient client = factory.CreateClient();
             using HttpResponseMessage health = await client.GetAsync(new Uri("/healthz", UriKind.Relative), TestContext.Current.CancellationToken);
             health.StatusCode.ShouldBe(HttpStatusCode.OK);
+            meter = factory.Services.GetRequiredService<AppTelemetry>().Meter;
+            PublishedInstruments(meter).ShouldContain("account_usage_weekly_percent");
         }
 
+        PublishedInstruments(meter).ShouldBeEmpty();
+    }
+
+    private static List<string> PublishedInstruments(Meter meter)
+    {
+        List<string> names = [];
         using var listener = new MeterListener
         {
-            InstrumentPublished = (instrument, l) =>
+            InstrumentPublished = (instrument, _) =>
             {
-                if (instrument.Meter.Name == AppTelemetry.SourceName)
+                if (ReferenceEquals(instrument.Meter, meter))
                 {
-                    l.EnableMeasurementEvents(instrument);
+                    names.Add(instrument.Name);
                 }
             },
         };
         listener.Start();
-        listener.RecordObservableInstruments();
+        return names;
     }
 
     private static string UnixNanoseconds(DateTimeOffset instant) =>

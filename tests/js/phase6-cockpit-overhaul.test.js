@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { loadMod, WWWROOT, withFakeDom } from "./fleet-test-harness.js";
+import { FakeNode, loadMod, WWWROOT, withFakeDom } from "./fleet-test-harness.js";
 
 const NOW = Date.parse("2026-12-23T12:00:00Z");
 

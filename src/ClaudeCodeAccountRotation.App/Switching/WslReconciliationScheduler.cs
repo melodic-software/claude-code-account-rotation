@@ -55,6 +55,7 @@ internal sealed partial class WslReconciliationScheduler : IDisposable
     {
         DateTimeOffset now = _timeProvider.GetUtcNow();
         TaskCompletionSource run;
+        CancellationToken shutdown;
         lock (_lock)
         {
             if (_disposed || _inFlight)
@@ -72,9 +73,10 @@ internal sealed partial class WslReconciliationScheduler : IDisposable
             _inFlight = true;
             run = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _run = run;
+            shutdown = _shutdown.Token;
         }
 
-        _ = Task.Run(() => RunOnceAsync(run, _shutdown.Token), _shutdown.Token);
+        _ = Task.Run(() => RunOnceAsync(run, shutdown), CancellationToken.None);
         return true;
     }
 

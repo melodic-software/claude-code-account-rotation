@@ -18,7 +18,7 @@ function matchesSelector(node, selector) {
   return selector.startsWith(".") && node.className.split(/\s+/).includes(selector.slice(1));
 }
 
-class FakeNode {
+export class FakeNode {
   constructor(tag, text = "") {
     this.tagName = tag.toUpperCase();
     this.parentNode = null;

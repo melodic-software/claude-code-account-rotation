@@ -20,6 +20,9 @@ internal static class JsonText
     public static int? Int(JsonObject obj, string key) =>
         obj[key] is JsonValue value && value.TryGetValue(out int parsed) ? parsed : null;
 
+    public static double? Number(JsonObject obj, string key) =>
+        obj[key] is JsonValue value && value.TryGetValue(out double parsed) ? parsed : null;
+
     public static DateTimeOffset? Instant(JsonObject obj, string key) =>
         NonBlank(obj, key) is string text
         && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed)
