@@ -3,7 +3,7 @@
   "schemaVersion": 1,
   "checks": {
     "languages": ["dotnet", "javascript", "shell", "markdown", "yaml"],
-    "affectedTestCommand": "dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build",
+    "affectedTestCommand": "dotnet run --project tests/ClaudeCodeAccountRotation.Core.Tests -c Release --no-build && dotnet run --project tests/ClaudeCodeAccountRotation.App.Tests -c Release --no-build",
     "runChecks": {
       "commentLintMaxFindings": 0
     },
