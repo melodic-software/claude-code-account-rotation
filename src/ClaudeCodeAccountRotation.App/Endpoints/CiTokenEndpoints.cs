@@ -26,6 +26,13 @@ internal static partial class CiTokenEndpoints
 
         mutations.MapPost("/accounts/{email}/ci-token", StartAsync);
 
+        mutations.MapPost("/ci-token-sessions/{id}/cancel", static (
+            string id,
+            ICiTokenSessionRunner runner) =>
+            runner.Cancel(new LoginSessionId(id)) is LoginSession session
+                ? Results.Ok(LoginEndpoints.View(session, browserError: null))
+                : Results.NotFound(new { error = "no CI token session with that id is running" }));
+
         mutations.MapPost("/ci-token-sessions/{id}/code", static async (
             string id,
             JsonObject body,
@@ -66,6 +73,7 @@ internal static partial class CiTokenEndpoints
 
     private static async Task<IResult> StartAsync(
         string email,
+        bool? replace,
         string? browserTarget,
         JsonObject body,
         [AsParameters] StartServices services,
@@ -111,10 +119,13 @@ internal static partial class CiTokenEndpoints
             return request.Error;
         }
 
-        Result<LoginSession, string> started = await services.Runner.StartAsync(request.Value, cancellationToken);
+        Result<LoginSession, string> started = await services.Runner.StartAsync(request.Value, replace == true, cancellationToken);
         if (started.IsFailure)
         {
-            return Refused("CiTokenCouldNotStart", started.Error);
+            string refusalCode = ClaudeCliSetupTokenRunner.IsAlreadyRunningError(started.Error)
+                ? "LoginInProgress"
+                : "CiTokenCouldNotStart";
+            return Refused(refusalCode, started.Error);
         }
 
         string? browserError = targetBrowser.Value == BrowserTarget.Caller ? null : OpenSignIn(services.Browsers, entry, started.Value);

@@ -261,6 +261,52 @@ test("startLogin handles HeldByOtherSide supersede confirm, retry failure, and c
   assert.deepEqual(cancelCase.state.toasts, [{ text: "Refused: Held on wsl", kind: "error" }]);
 });
 
+test("startLogin and startSessionLogin offer to cancel and replace on LoginInProgress", async () => {
+  const familyReplace = makeAppHarness(
+    async (url) => {
+      if (url === "/api/accounts/a%40example.com/sessions/login") {
+        return jsonRes({ refusal: "LoginInProgress", message: "token family login running" }, 409);
+      }
+      if (url === "/api/accounts/a%40example.com/sessions/login?replace=true") {
+        return jsonRes({ id: "fam-2", sessionFamily: "s2" });
+      }
+      throw new Error(`unexpected ${url}`);
+    },
+    [true],
+  );
+  await (await familyReplace.ready()).startSessionLogin("a@example.com");
+  assert.deepEqual(familyReplace.state.openedSessions, [
+    { email: "a@example.com", session: { id: "fam-2", sessionFamily: "s2" } },
+  ]);
+  assert.equal(familyReplace.state.toasts.length, 0);
+
+  const familyDeclined = makeAppHarness(
+    async () => jsonRes({ refusal: "LoginInProgress", message: "token family login running" }, 409),
+    [false],
+  );
+  await (await familyDeclined.ready()).startSessionLogin("a@example.com");
+  assert.deepEqual(familyDeclined.state.toasts, [
+    { text: "Refused: token family login running", kind: "error" },
+  ]);
+
+  const loginReplace = makeAppHarness(
+    async (url) => {
+      if (url === "/api/accounts/a%40example.com/login") {
+        return jsonRes({ refusal: "LoginInProgress", message: "login already running" }, 409);
+      }
+      if (url === "/api/accounts/a%40example.com/login?replace=true") {
+        return jsonRes({ id: "log-2" });
+      }
+      throw new Error(`unexpected ${url}`);
+    },
+    [true],
+  );
+  await (await loginReplace.ready()).startLogin("a@example.com");
+  assert.deepEqual(loginReplace.state.openedSessions, [
+    { email: "a@example.com", session: { id: "log-2" } },
+  ]);
+});
+
 test("removeAccount handles LogoutFailed, StoredKeyKept, prototype-name refusal, and null body", async () => {
   const logoutCase = makeAppHarness(
     afterBoot((url) => {

@@ -48,7 +48,7 @@ public sealed class PseudoTerminalChildTests : IDisposable
             }
             for (const ch of text) {
                 if (ch === "\r" || ch === "\n") {
-                    if (code === "bad") {
+                    if (code === "bad#state") {
                         process.stdout.write("\n OAuth error: Request failed with status code 400\n\n Press Enter to retry.\n");
                     } else {
                         process.stdout.write("\n Your OAuth token (valid for 1 year):\n\n sk-ant-" + "oat01-" + "Q".repeat(60) + code.replace(/[^A-Za-z0-9_-]/g, "") + "AA\n\n Store this token securely.\n");
@@ -178,7 +178,7 @@ public sealed class PseudoTerminalChildTests : IDisposable
         CiTokenSecret secret = CiTokenSecret.Parse("CLAUDE_CODE_OAUTH_TOKEN", "octo/repo", null).Value;
 
         LoginSession session = (await runner.StartAsync(new CiTokenRequest(AccountEmail.Parse("ci@example.com").Value, secret, null, []), TestContext.Current.CancellationToken)).Value;
-        LoginSession answered = (await runner.SubmitCodeAsync(session.Id, "bad", TestContext.Current.CancellationToken)).Value;
+        LoginSession answered = (await runner.SubmitCodeAsync(session.Id, "bad#state", TestContext.Current.CancellationToken)).Value;
 
         answered.State.ShouldBe(LoginSessionState.Failed);
         answered.Message!.ShouldContain("rejected");

@@ -163,4 +163,45 @@ public sealed class CiTokenEndpointTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
+
+    [Fact]
+    public async Task CancellingOrReplacingACiTokenSessionUnblocksStartingANewOne()
+    {
+        await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
+        using HttpClient client = factory.CreateMutatingClient();
+        object body = new { secretName = "CLAUDE_CODE_OAUTH_TOKEN", organization = "octo", visibility = "all" };
+
+        using HttpResponseMessage first = await client.PostAsJsonAsync(Start(), body, TestContext.Current.CancellationToken);
+        first.StatusCode.ShouldBe(HttpStatusCode.OK);
+        string firstId = (await first.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["id"]!.GetValue<string>();
+        ScriptedSetupTokenChild firstChild = factory.SetupToken.Last;
+
+        using HttpResponseMessage blocked = await client.PostAsJsonAsync(Start(), body, TestContext.Current.CancellationToken);
+        blocked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await blocked.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!
+            .GetValue<string>().ShouldBe("LoginInProgress");
+
+        using HttpResponseMessage cancelled = await client.PostAsync(
+            new Uri("/api/ci-token-sessions/" + firstId + "/cancel", UriKind.Relative),
+            content: null,
+            TestContext.Current.CancellationToken);
+        cancelled.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await cancelled.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["state"]!
+            .GetValue<string>().ShouldBe(nameof(LoginSessionState.Cancelled));
+        firstChild.Killed.ShouldBeTrue();
+
+        using HttpResponseMessage second = await client.PostAsJsonAsync(Start(), body, TestContext.Current.CancellationToken);
+        second.StatusCode.ShouldBe(HttpStatusCode.OK);
+        string secondId = (await second.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["id"]!.GetValue<string>();
+        ScriptedSetupTokenChild secondChild = factory.SetupToken.Last;
+
+        using HttpResponseMessage replaced = await client.PostAsJsonAsync(
+            new Uri("/api/accounts/" + Uri.EscapeDataString(Email) + "/ci-token?replace=true", UriKind.Relative),
+            body,
+            TestContext.Current.CancellationToken);
+        replaced.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await replaced.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["id"]!
+            .GetValue<string>().ShouldNotBe(secondId);
+        secondChild.Killed.ShouldBeTrue();
+    }
 }

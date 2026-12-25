@@ -1,6 +1,9 @@
-import { actionButton, el, iconTextButton } from "./dom.js";
+import { actionButton, el, iconTextButton, labeled } from "./dom.js";
 import { MAX_SESSION_FAMILIES, multiActiveBadge } from "./domain.js";
-import { refused } from "./roles.js";
+import { refused, validateSignInCode } from "./roles.js";
+
+const NETWORK_ERROR_COPY =
+  "Could not reach the local service. Ensure Account rotation is running and try again.";
 
 let panelStatusSeq = 0;
 
@@ -43,6 +46,170 @@ export function clearInvalidOnInput(input) {
       input.removeAttribute("aria-describedby");
     }
   });
+}
+
+export function cancelBackendSession(api, kind, session) {
+  if (!session?.id || typeof api?.send !== "function") {
+    return Promise.resolve({ ok: false });
+  }
+  const base = kind === "ci" ? "/api/ci-token-sessions" : "/api/login-sessions";
+  return api
+    .send(`${base}/${encodeURIComponent(session.id)}/cancel`, "POST", null)
+    .catch(() => ({ ok: false }));
+}
+
+export async function cancelActiveDrawerSessions(api, loginSession, ciGenSession) {
+  const pending = [];
+  if (loginSession?.session) {
+    pending.push(cancelBackendSession(api, "login", loginSession.session));
+  }
+  if (ciGenSession?.session) {
+    pending.push(cancelBackendSession(api, "ci", ciGenSession.session));
+  }
+  if (pending.length) {
+    await Promise.all(pending);
+  }
+}
+
+export function signInNodes(session) {
+  const link = el("a", "drawer-link", "Open the sign-in page");
+  link.href = session.signInUrl;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  if (!session.browserError) {
+    return [link];
+  }
+  return [
+    link,
+    el(
+      "p",
+      "muted",
+      `The mapped browser did not open: ${session.browserError} Use the link above.`,
+    ),
+  ];
+}
+
+export function buildCodeForm(onCancel) {
+  const form = el("form", "roster-form");
+  const code = el("input");
+  code.type = "text";
+  code.autocomplete = "off";
+  code.spellcheck = false;
+  code.placeholder = "Paste code#state from the browser";
+  labeled(form, "Sign-in code", code);
+  const actions = el("div", "form-actions");
+  const submit = el("button", "btn primary sm", "Submit code");
+  submit.type = "submit";
+  const cancel = actionButton("Cancel", "btn quiet sm", onCancel);
+  actions.appendChild(submit);
+  actions.appendChild(cancel);
+  form.appendChild(actions);
+  return { form, code, submit, cancel };
+}
+
+function appendRestartRow(panel, onRestart, onDone) {
+  const actions = el("div", "form-actions");
+  if (onRestart) {
+    actions.appendChild(actionButton("Start again", "btn primary sm", onRestart));
+  }
+  actions.appendChild(actionButton("Close", "btn quiet sm", onDone));
+  panel.appendChild(actions);
+}
+
+async function applyLoginCodeResponse(ctx, result) {
+  const { email, panel, form, code, status, api, restartFn, onDone } = ctx;
+  if (!result.ok) {
+    setStatusError(status, refused(result.body), code);
+    return false;
+  }
+  code.value = "";
+  if (result.body.state === "Completed") {
+    api.showToast(result.body.message || `${email} is logged in`, "ok");
+    onDone();
+    await api.refresh(true);
+    return true;
+  }
+  if (result.body.state && result.body.state !== "Pending") {
+    setStatusError(status, result.body.message || "That sign-in ended. Start again.", code);
+    form.remove();
+    appendRestartRow(
+      panel,
+      typeof restartFn === "function" ? () => restartFn(email) : null,
+      onDone,
+    );
+    return true;
+  }
+  if (result.body.message) {
+    setStatusError(status, result.body.message, code);
+  } else {
+    setStatusInfo(status, "Still waiting on the sign-in page.", code);
+  }
+  return false;
+}
+
+export function buildLoginCodePanel(email, session, api, onDone) {
+  const panel = el("section", "drawer-subpanel");
+  const title = session.sessionFamily
+    ? `Adding token family ${session.sessionFamily} for ${email}`
+    : `Signing ${email} in`;
+  panel.appendChild(el("h3", "subpanel-title", title));
+
+  for (const node of signInNodes(session)) {
+    panel.appendChild(node);
+  }
+
+  const status = createPanelStatus(
+    "Sign in, then paste the code#state that page shows. This login expires in ten minutes.",
+  );
+  panel.appendChild(status);
+
+  let settled = false;
+  let cancelBtn = null;
+  const restartFn = session.sessionFamily ? api.startSessionLogin : api.startLogin;
+  const { form, code, submit, cancel } = buildCodeForm(async () => {
+    if (!settled) {
+      cancelBtn.disabled = true;
+      submit.disabled = true;
+      setStatusInfo(status, "Cancelling sign-in...", code);
+      await cancelBackendSession(api, "login", session);
+      settled = true;
+    }
+    onDone();
+  });
+  cancelBtn = cancel;
+  clearInvalidOnInput(code);
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const checked = validateSignInCode(code.value);
+    if (checked.error) {
+      setStatusError(status, checked.error, code);
+      return;
+    }
+    setStatusInfo(status, "Checking that code...", code);
+    submit.disabled = true;
+    try {
+      const result = await api.send(
+        `/api/login-sessions/${encodeURIComponent(session.id)}/code`,
+        "POST",
+        { code: checked.code },
+      );
+      if (
+        await applyLoginCodeResponse(
+          { email, panel, form, code, status, api, restartFn, onDone },
+          result,
+        )
+      ) {
+        settled = true;
+      }
+    } catch {
+      setStatusError(status, NETWORK_ERROR_COPY, code);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+  panel.appendChild(form);
+  queueMicrotask(() => code.focus());
+  return panel;
 }
 
 function waitWithAbort(ms, signal) {

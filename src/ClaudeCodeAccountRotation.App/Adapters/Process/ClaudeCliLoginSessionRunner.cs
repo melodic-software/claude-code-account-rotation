@@ -27,6 +27,8 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
 
     private const string RejectedMessage = "That code was rejected. Copy the whole code from the browser and paste it again.";
     private const string ExpiredMessage = "This login expired after ten minutes. Start it again.";
+    private const string CancelledMessage = "This login was cancelled. Start it again.";
+    private const string AlreadyRunningPhrase = " is already running";
     private const string EndedMessage = "The login ended without writing a credential file. Start it again.";
     private const string ResidueKeptMessage = "The login wrote credentials but named no account, so the folder was left exactly as it is.";
     private const string EndedKeptMessage =
@@ -116,27 +118,36 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
 
     public static string[] Arguments(AccountEmail email) => ["auth", "login", "--email", email.Value];
 
-    public async Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken)
+    public static bool IsAlreadyRunningError(string error) =>
+        error.Contains(AlreadyRunningPhrase, StringComparison.Ordinal);
+
+    public Task<Result<LoginSession, string>> StartAsync(AccountEmail email, string folderPath, CancellationToken cancellationToken) =>
+        StartAsync(email, folderPath, replace: false, cancellationToken);
+
+    public async Task<Result<LoginSession, string>> StartAsync(
+        AccountEmail email,
+        string folderPath,
+        bool replace,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
         string folder = Path.GetFullPath(folderPath);
-        Session session;
-        IDisposable? permit = null;
-        try
+        if (replace && await ClearConflictAsync(() => RunningAgainst(folder), cancellationToken) is string clearError)
         {
-            try
-            {
-                permit = await _gate.AcquireAsync(_gateWait, cancellationToken);
-            }
-            catch (TimeoutException)
+            return Result<LoginSession, string>.Failure(clearError);
+        }
+
+        Session session;
+        using (IDisposable? permit = await _gate.TryAcquireAsync(_gateWait, cancellationToken))
+        {
+            if (permit is null)
             {
                 return Result<LoginSession, string>.Failure(BusyMessage);
             }
 
             if (RunningAgainst(folder) is Session running)
             {
-                return Result<LoginSession, string>.Failure(
-                    "a login for " + running.Email.Value + " is already running against that folder; finish it or let it expire first");
+                return Result<LoginSession, string>.Failure(FolderAlreadyRunningMessage(running.Email));
             }
 
             if ((await _stateFile.ReadAccountBlockAsync(cancellationToken))?.Email == email)
@@ -165,13 +176,35 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             session = new Session(LoginSessionId.New(), email, new LoginFolder(folder, pairAtStart, accountAtStart), child.Value, _clock);
             Launch(session);
         }
-        finally
-        {
-            permit?.Dispose();
-        }
 
         return await SignInSnapshotAsync(session, cancellationToken);
     }
+
+    private async Task<string?> ClearConflictAsync(Func<Session?> findRunning, CancellationToken cancellationToken)
+    {
+        Session? replaced;
+        using (IDisposable? permit = await _gate.TryAcquireAsync(_gateWait, cancellationToken))
+        {
+            if (permit is null)
+            {
+                return BusyMessage;
+            }
+
+            if (findRunning() is not Session running)
+            {
+                return null;
+            }
+
+            CancelPending(running);
+            replaced = running;
+        }
+
+        await LoginChildExtensions.WaitForSignalAsync(replaced.PumpExited, DisposeWait, _clock, cancellationToken);
+        return null;
+    }
+
+    private static string FolderAlreadyRunningMessage(AccountEmail email) =>
+        "a login for " + email.Value + " is already running against that folder; finish it, cancel it, or let it expire first";
 
     public async Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken)
     {
@@ -229,6 +262,23 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(folderPath);
         return RunningAgainst(Path.GetFullPath(folderPath)) is not null;
+    }
+
+    public LoginSession? Cancel(LoginSessionId id)
+    {
+        EvictFinishedSessions();
+        if (!_sessions.TryGetValue(id.Value, out Session? session))
+        {
+            return null;
+        }
+
+        EnforceExpiry(session);
+        if (session.State == LoginSessionState.Pending)
+        {
+            CancelPending(session);
+        }
+
+        return Snapshot(session);
     }
 
     public LoginSession? Status(LoginSessionId id)
@@ -308,6 +358,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         finally
         {
             session.Started.TrySetResult();
+            session.MarkPumpExited();
         }
     }
 
@@ -322,10 +373,12 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             }
 
             string seen;
+            bool waitingForCodeReply;
             lock (session.Sync)
             {
                 session.Output.Append(chunk);
                 seen = session.Output.ToString();
+                waitingForCodeReply = session.Echo is not null;
             }
 
             if (session.SignInUrl is null && ExtractAuthorizeUrl(seen) is Uri url)
@@ -334,7 +387,9 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
                 session.Started.TrySetResult();
             }
 
-            if (seen.Contains("invalid code", StringComparison.OrdinalIgnoreCase))
+            if (seen.Contains("invalid code", StringComparison.OrdinalIgnoreCase)
+                || (waitingForCodeReply && (seen.Contains("invalid format", StringComparison.OrdinalIgnoreCase)
+                    || seen.Contains("oauth error", StringComparison.OrdinalIgnoreCase))))
             {
                 Settle(session, LoginSessionState.Pending, RejectedMessage);
             }
@@ -596,6 +651,12 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         Cancel(session);
     }
 
+    private void CancelPending(Session session)
+    {
+        Settle(session, LoginSessionState.Cancelled, CancelledMessage, onlyWhilePending: true);
+        Cancel(session);
+    }
+
     private static void Cancel(Session session)
     {
         session.Child.Kill();
@@ -646,6 +707,10 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         else if (changed && state == LoginSessionState.Failed)
         {
             LogLoginFailed(session.Email.Value);
+        }
+        else if (changed && state == LoginSessionState.Cancelled)
+        {
+            LogLoginCancelled(session.Email.Value);
         }
 
         if (finished)
@@ -759,6 +824,9 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "login for {Account} expired")]
     private partial void LogLoginExpired(string account);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "login for {Account} cancelled")]
+    private partial void LogLoginCancelled(string account);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "logout for {Account} completed")]
     private partial void LogLogoutCompleted(string account);

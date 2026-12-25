@@ -9,11 +9,15 @@ import {
   profileCardLabel,
 } from "./dom.js";
 import {
+  buildCodeForm,
+  buildLoginCodePanel,
+  cancelBackendSession,
   clearInvalidOnInput,
   createPanelStatus,
   pollCiTokenSettlement,
   setStatusError,
   setStatusInfo,
+  signInNodes,
 } from "./drawer-sessions.js";
 import {
   apiCreditNotice,
@@ -34,6 +38,7 @@ import {
   newRoleItem,
   refused,
   typedRoleNeedsKey,
+  validateSignInCode,
 } from "./roles.js";
 
 const CONSOLE_KEY_NAME = "github-actions";
@@ -68,89 +73,7 @@ function submitRow(form, label, onCancel) {
   return submit;
 }
 
-function signInNodes(session) {
-  const link = el("a", "drawer-link", "Open the sign-in page");
-  link.href = session.signInUrl;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  if (!session.browserError) {
-    return [link];
-  }
-  return [
-    link,
-    el(
-      "p",
-      "muted",
-      `The mapped browser did not open: ${session.browserError} Use the link above.`,
-    ),
-  ];
-}
-
-function buildCodeForm(onCancel) {
-  const form = el("form", "roster-form");
-  const code = el("input");
-  code.type = "text";
-  code.autocomplete = "off";
-  code.placeholder = "Paste the code here";
-  labeled(form, "Sign-in code", code);
-  return { form, code, submit: submitRow(form, "Submit code", onCancel) };
-}
-
-export function buildLoginCodePanel(email, session, api, onDone) {
-  const panel = el("section", "drawer-subpanel");
-  const title = session.sessionFamily
-    ? `Adding token family ${session.sessionFamily} for ${email}`
-    : `Signing ${email} in`;
-  panel.appendChild(el("h3", "subpanel-title", title));
-
-  for (const node of signInNodes(session)) {
-    panel.appendChild(node);
-  }
-
-  const status = createPanelStatus(
-    "Sign in, then paste the code that page shows. This login expires in ten minutes.",
-  );
-  panel.appendChild(status);
-
-  const { form, code, submit } = buildCodeForm(onDone);
-  clearInvalidOnInput(code);
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const trimmed = code.value.trim();
-    if (!trimmed) {
-      setStatusError(status, "Paste the sign-in code from the browser page first.", code);
-      return;
-    }
-    setStatusInfo(status, "Checking that code...", code);
-    submit.disabled = true;
-    try {
-      const result = await api.send(
-        `/api/login-sessions/${encodeURIComponent(session.id)}/code`,
-        "POST",
-        { code: trimmed },
-      );
-      if (!result.ok) {
-        setStatusError(status, refused(result.body), code);
-        return;
-      }
-      code.value = "";
-      if (result.body.state !== "Completed") {
-        setStatusInfo(status, result.body.message || "Still waiting on the sign-in page.", code);
-        return;
-      }
-      api.showToast(result.body.message || `${email} is logged in`, "ok");
-      onDone();
-      await api.refresh(true);
-    } catch {
-      setStatusError(status, NETWORK_ERROR_COPY, code);
-    } finally {
-      submit.disabled = false;
-    }
-  });
-  panel.appendChild(form);
-  queueMicrotask(() => code.focus());
-  return panel;
-}
+export { buildLoginCodePanel };
 
 function buildCatalogLoader(notice, api, onReload) {
   const box = el("div", "inline-notice");
@@ -260,15 +183,27 @@ function mountCiTokenCodeStage(options) {
   }
   setStatusInfo(
     status,
-    `Sign in as ${account.email}, then paste the code that page shows. This expires in ten minutes.`,
+    `Sign in as ${account.email}, then paste the code#state that page shows. This expires in ten minutes.`,
   );
-  const { form, code, submit } = buildCodeForm(onClose);
+  let settled = false;
+  let cancelBtn = null;
+  const { form, code, submit, cancel } = buildCodeForm(async () => {
+    if (!settled) {
+      cancelBtn.disabled = true;
+      submit.disabled = true;
+      setStatusInfo(status, "Cancelling CI token session...", code);
+      await cancelBackendSession(api, "ci", session);
+      settled = true;
+    }
+    onClose();
+  });
+  cancelBtn = cancel;
   clearInvalidOnInput(code);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    const trimmed = code.value.trim();
-    if (!trimmed) {
-      setStatusError(status, "Paste the sign-in code from the browser page first.", code);
+    const checked = validateSignInCode(code.value);
+    if (checked.error) {
+      setStatusError(status, checked.error, code);
       return;
     }
     submit.disabled = true;
@@ -277,12 +212,13 @@ function mountCiTokenCodeStage(options) {
       const codeRes = await api.send(
         `/api/ci-token-sessions/${encodeURIComponent(session.id)}/code`,
         "POST",
-        { code: trimmed },
+        { code: checked.code },
       );
       if (!codeRes.ok) {
         setStatusError(status, refused(codeRes.body), code);
         return;
       }
+      settled = true;
       code.value = "";
       form.remove();
       await onSettle(session.id, codeRes.body);
@@ -410,11 +346,20 @@ export function buildGenerateCiTokenPanel(ctx) {
     start.disabled = true;
     setStatusInfo(status, "Starting claude setup-token...");
     try {
-      const result = await api.send(
-        `/api/accounts/${encodeURIComponent(account.email)}/ci-token`,
-        "POST",
-        body,
-      );
+      const path = `/api/accounts/${encodeURIComponent(account.email)}/ci-token`;
+      let result = await api.send(path, "POST", body);
+      if (!result.ok && result.body?.refusal === "LoginInProgress") {
+        const ask = api.confirm || confirmAction;
+        const ok = await ask({
+          title: "Cancel running CI token session?",
+          body: `${result.body.message}\n\nCancel the running session and start a new one now?`,
+          confirmLabel: "Cancel and start new",
+          tone: "danger",
+        });
+        if (ok) {
+          result = await api.send(`${path}?replace=true`, "POST", body);
+        }
+      }
       if (!result.ok) {
         setStatusError(status, refused(result.body));
         return;

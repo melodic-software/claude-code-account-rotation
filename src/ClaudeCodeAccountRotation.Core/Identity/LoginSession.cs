@@ -13,6 +13,7 @@ public enum LoginSessionState
     Completed,
     Failed,
     Expired,
+    Cancelled,
 }
 
 public sealed record LoginSession(

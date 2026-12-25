@@ -14,7 +14,7 @@ public sealed class LoginEndpointTests
     private const string LiveEmail = "live@example.com";
     private const string ParkedEmail = "parked@example.com";
     private const string StaleEmail = "someone-else@example.com";
-    private const string Code = "123456-secret-one-time-code";
+    private const string Code = "123456-secret#one-time-code";
 
     private static readonly Uri _accounts = new("/api/accounts", UriKind.Relative);
 
@@ -22,6 +22,8 @@ public sealed class LoginEndpointTests
         new("/api/accounts/" + Uri.EscapeDataString(email) + suffix, UriKind.Relative);
 
     private static Uri CodePath(string id) => new("/api/login-sessions/" + id + "/code", UriKind.Relative);
+
+    private static Uri CancelPath(string id) => new("/api/login-sessions/" + id + "/cancel", UriKind.Relative);
 
     private static Uri SessionPath(string id) => new("/api/login-sessions/" + id, UriKind.Relative);
 
@@ -120,7 +122,7 @@ public sealed class LoginEndpointTests
         JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
         string id = started["id"]!.GetValue<string>();
 
-        JsonObject rejected = await SubmitCodeAsync(client, id, "000000-wrong", TestContext.Current.CancellationToken);
+        JsonObject rejected = await SubmitCodeAsync(client, id, "000000-wrong#state", TestContext.Current.CancellationToken);
 
         rejected["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Pending));
         rejected["message"]!.GetValue<string>().ShouldContain("rejected");
@@ -131,7 +133,7 @@ public sealed class LoginEndpointTests
         JsonObject accepted = await SubmitCodeAsync(client, id, Code, TestContext.Current.CancellationToken);
 
         accepted["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Completed));
-        factory.LoginChild.Last.CodesWritten.ShouldBe(["000000-wrong", Code]);
+        factory.LoginChild.Last.CodesWritten.ShouldBe(["000000-wrong#state", Code]);
     }
 
     [Fact]
@@ -808,5 +810,63 @@ public sealed class LoginEndpointTests
     public void TextWithNoAuthorizeUrlYieldsNothing()
     {
         ClaudeCliLoginSessionRunner.ExtractAuthorizeUrl("Opening https://claude.com/settings in your browser.\r\n").ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task CancellingOrReplacingALoginSessionEndsTheRunningOneAndAllowsRetry()
+    {
+        await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
+        using HttpClient client = factory.CreateMutatingClient();
+
+        JsonObject first = await StartLoginAsync(client, TestContext.Current.CancellationToken);
+        string firstId = first["id"]!.GetValue<string>();
+        ScriptedLoginChild firstChild = factory.LoginChild.Last;
+
+        using HttpResponseMessage conflict = await client.PostAsync(Account(ParkedEmail, "/login"), content: null, TestContext.Current.CancellationToken);
+        conflict.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await conflict.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!
+            .GetValue<string>().ShouldBe("LoginInProgress");
+
+        using HttpResponseMessage cancelResponse = await client.PostAsync(CancelPath(firstId), content: null, TestContext.Current.CancellationToken);
+        cancelResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await cancelResponse.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["state"]!
+            .GetValue<string>().ShouldBe(nameof(LoginSessionState.Cancelled));
+        firstChild.Killed.ShouldBeTrue();
+
+        using HttpResponseMessage missingCancel = await client.PostAsync(CancelPath("unknown-id"), content: null, TestContext.Current.CancellationToken);
+        missingCancel.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+        JsonObject second = await StartLoginAsync(client, TestContext.Current.CancellationToken);
+        string secondId = second["id"]!.GetValue<string>();
+        ScriptedLoginChild secondChild = factory.LoginChild.Last;
+
+        using HttpResponseMessage replaceResponse = await client.PostAsync(
+            Account(ParkedEmail, "/login?replace=true"),
+            content: null,
+            TestContext.Current.CancellationToken);
+        replaceResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject replaced = (await replaceResponse.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        replaced["id"]!.GetValue<string>().ShouldNotBe(secondId);
+        secondChild.Killed.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task PastingSixDigitOtpIsRefusedWithoutEndingTheSession()
+    {
+        await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
+        factory.LoginChild.OnCode = LoginChildScript.CompleteLoginAsync;
+        using HttpClient client = factory.CreateMutatingClient();
+        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
+        string id = started["id"]!.GetValue<string>();
+
+        using HttpResponseMessage otpResponse = await client.PostAsJsonAsync(CodePath(id), new { code = "482910" }, TestContext.Current.CancellationToken);
+        otpResponse.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        JsonObject otpBody = (await otpResponse.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!;
+        otpBody["refusal"]!.GetValue<string>().ShouldBe("CodeRefused");
+        otpBody["message"]!.GetValue<string>().ShouldContain("email verification code");
+        factory.LoginChild.Last.CodesWritten.ShouldBeEmpty();
+
+        JsonObject completed = await SubmitCodeAsync(client, id, Code, TestContext.Current.CancellationToken);
+        completed["state"]!.GetValue<string>().ShouldBe(nameof(LoginSessionState.Completed));
     }
 }

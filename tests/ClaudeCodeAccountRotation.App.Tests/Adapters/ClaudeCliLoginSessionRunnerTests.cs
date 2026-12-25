@@ -195,10 +195,10 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         LoginSession session = await StartParkedAsync(runner);
 
         Task<Result<LoginSession, string>> first = Task.Run(
-            () => runner.SubmitCodeAsync(session.Id, "111111", TestContext.Current.CancellationToken),
+            () => runner.SubmitCodeAsync(session.Id, "111111#state1", TestContext.Current.CancellationToken),
             TestContext.Current.CancellationToken);
         writing.Wait(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken).ShouldBeTrue();
-        Result<LoginSession, string> second = await runner.SubmitCodeAsync(session.Id, "222222", TestContext.Current.CancellationToken);
+        Result<LoginSession, string> second = await runner.SubmitCodeAsync(session.Id, "222222#state2", TestContext.Current.CancellationToken);
         release.Set();
         Result<LoginSession, string> answered = await first;
 
@@ -206,7 +206,45 @@ public sealed class ClaudeCliLoginSessionRunnerTests : IDisposable
         second.Error.ShouldContain("still checking");
         answered.IsSuccess.ShouldBeTrue(answered.IsFailure ? answered.Error : "");
         answered.Value.Message.ShouldNotBeNull().ShouldContain("rejected");
-        _script.Last.CodesWritten.ShouldBe(["111111"]);
+        _script.Last.CodesWritten.ShouldBe(["111111#state1"]);
+    }
+
+    [Fact]
+    public async Task CancelKillsTheChildUnblocksPendingSubmissionAndAllowsReplacing()
+    {
+        using ManualResetEventSlim writing = new();
+        _script.OnCode = (_, _) =>
+        {
+            writing.Set();
+            return Task.CompletedTask;
+        };
+        using ClaudeCliLoginSessionRunner runner = Runner();
+        string folder = Folder(ParkedEmail);
+        LoginSession first = await StartParkedAsync(runner);
+        ScriptedLoginChild firstChild = _script.Last;
+
+        Task<Result<LoginSession, string>> pendingSubmit = Task.Run(
+            () => runner.SubmitCodeAsync(first.Id, "code-a#state-a", TestContext.Current.CancellationToken),
+            TestContext.Current.CancellationToken);
+        writing.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken).ShouldBeTrue();
+
+        LoginSession cancelled = runner.Cancel(first.Id).ShouldNotBeNull();
+        cancelled.State.ShouldBe(LoginSessionState.Cancelled);
+        firstChild.Killed.ShouldBeTrue();
+
+        Result<LoginSession, string> submitOutcome = await pendingSubmit.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        submitOutcome.IsSuccess.ShouldBeTrue();
+        submitOutcome.Value.State.ShouldBe(LoginSessionState.Cancelled);
+
+        Result<LoginSession, string> second = await runner.StartAsync(Email(ParkedEmail), folder, TestContext.Current.CancellationToken);
+        second.IsSuccess.ShouldBeTrue();
+        ScriptedLoginChild secondChild = _script.Last;
+
+        Result<LoginSession, string> replaced = await runner.StartAsync(Email(ParkedEmail), folder, replace: true, TestContext.Current.CancellationToken);
+        replaced.IsSuccess.ShouldBeTrue();
+        replaced.Value.Id.ShouldNotBe(second.Value.Id);
+        secondChild.Killed.ShouldBeTrue();
+        runner.Status(second.Value.Id)!.State.ShouldBe(LoginSessionState.Cancelled);
     }
 
     [Fact]

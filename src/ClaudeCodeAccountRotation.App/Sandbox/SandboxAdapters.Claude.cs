@@ -205,6 +205,32 @@ internal sealed class SandboxLoginSessions(SandboxRuntime runtime)
         return Result<LoginSession, string>.Success(completed);
     }
 
+    public LoginSession? Cancel(LoginSessionId id, string cancelledMessage, string sideEffectKind)
+    {
+        if (!_sessions.TryGetValue(id.Value, out LoginSession? existing))
+        {
+            return null;
+        }
+
+        if (existing.State != LoginSessionState.Pending)
+        {
+            return existing;
+        }
+
+        LoginSession cancelled = existing with
+        {
+            State = LoginSessionState.Cancelled,
+            Message = cancelledMessage,
+        };
+        _sessions[id.Value] = cancelled;
+        runtime.RecordSideEffect(
+            sideEffectKind,
+            existing.Email.Value,
+            ("email", existing.Email.Value),
+            ("sessionId", id.Value));
+        return cancelled;
+    }
+
     public LoginSession? Status(LoginSessionId id) => _sessions.GetValueOrDefault(id.Value);
 }
 
@@ -230,6 +256,9 @@ internal sealed class SandboxLoginSessionRunner(SandboxRuntime runtime) : ILogin
             notFoundMessage: "no sandbox login session with that id",
             completedMessage: "Sandbox login completed.",
             sideEffectKind: "claude.login.complete"));
+
+    public LoginSession? Cancel(LoginSessionId id) =>
+        _sessions.Cancel(id, "Sandbox login cancelled.", "claude.login.cancel");
 
     public LoginSession? Status(LoginSessionId id) => _sessions.Status(id);
 
@@ -279,6 +308,9 @@ internal sealed class SandboxCiTokenSessionRunner(SandboxRuntime runtime) : ICiT
             notFoundMessage: "no sandbox CI token session with that id",
             completedMessage: "Sandbox CI token generated and recorded.",
             sideEffectKind: "claude.setup-token.complete"));
+
+    public LoginSession? Cancel(LoginSessionId id) =>
+        _sessions.Cancel(id, "Sandbox CI token session cancelled.", "claude.setup-token.cancel");
 
     public LoginSession? Status(LoginSessionId id) => _sessions.Status(id);
 }
