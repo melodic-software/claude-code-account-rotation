@@ -6,6 +6,7 @@ using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -98,6 +99,28 @@ public sealed class AutomationWireContractTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         (await ErrorOfAsync(response)).ShouldBe(error);
+    }
+
+    [Theory]
+    [InlineData(200, "{\"finished\":true,\"email\":\"a@example.com\"}", 200, "{\"finished\":true,\"email\":\"a@example.com\"}")]
+    [InlineData(409, "{\"refusal\":\"RateLimited\",\"message\":\"wait\",\"retryAfterSeconds\":30}", 409, "{\"refusal\":\"RateLimited\",\"message\":\"wait\",\"retryAfterSeconds\":30}")]
+    [InlineData(202, "", 202, "{}")]
+    [InlineData(200, "{\"refreshToken\":\"marker\"}", 502, "{\"error\":\"peer payload failed sanitization check\"}")]
+    [InlineData(409, "{\"message\":{\"accessToken\":\"marker\"}}", 502, "{\"error\":\"peer payload failed sanitization check\"}")]
+    [InlineData(200, "not json", 502, "{\"error\":\"peer payload failed sanitization check\"}")]
+    public async Task PeerRefreshAnswersPassThroughOnlyWhenTheyHoldNoSecretFields(int peerStatus, string peerBody, int status, string body)
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        mesh.InterceptOperation = (_, _) => new PeerTransportResponse(peerStatus, Encoding.UTF8.GetBytes(peerBody));
+        using HttpClient client = mesh.Desktop.CreateMutatingClient();
+
+        using HttpResponseMessage response = await client.PostAsync(
+            new Uri("/api/machines/" + InProcessPeerMesh.LaptopId.Value + "/refresh", UriKind.Relative),
+            content: null,
+            Token);
+
+        ((int)response.StatusCode).ShouldBe(status);
+        (await response.Content.ReadAsStringAsync(Token)).ShouldBe(body);
     }
 
     [Theory]

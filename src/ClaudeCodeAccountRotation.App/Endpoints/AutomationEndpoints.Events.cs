@@ -238,15 +238,18 @@ internal static partial class AutomationEndpoints
             cancellationToken);
         if (response.IsFailure)
         {
-            return Refused("PeerUnreachable", response.Error);
+            return Refused("PeerUnreachable", PeerPayloadSanitizer.SanitizeErrorMessage(response.Error) ?? "peer unreachable");
         }
 
         string text = Encoding.UTF8.GetString(response.Value.Payload.Span);
-        return Results.Content(
-            string.IsNullOrWhiteSpace(text) ? "{}" : text,
-            "application/json; charset=utf-8",
-            Encoding.UTF8,
-            response.Value.StatusCode);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            text = "{}";
+        }
+
+        return TryValidatePeerJson(text, out _)
+            ? Results.Content(text, "application/json; charset=utf-8", Encoding.UTF8, response.Value.StatusCode)
+            : PeerPayloadRejected();
     }
 
     internal static bool TryParseLastEventId(string? raw, out string? epoch, out long sequence)
