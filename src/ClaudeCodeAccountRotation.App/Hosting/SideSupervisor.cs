@@ -19,6 +19,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
     private readonly Lock _pendingMutex = new();
     private readonly List<Task> _pending = [];
     private readonly Dictionary<SideName, CancellationTokenSource> _waits = [];
+    private readonly Dictionary<SideName, long> _exitSequences = [];
     private readonly Dictionary<SideName, OwnStop> _ownStops = [];
 
     private readonly CancellationToken _stopping;
@@ -100,9 +101,11 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
     private async Task<Result<string, string>> BringUpAsync(Peer peer, CancellationToken cancellationToken)
     {
         CancellationTokenSource? before;
+        long exitSequenceBefore;
         lock (_pendingMutex)
         {
             before = _waits.GetValueOrDefault(peer.Side);
+            exitSequenceBefore = _exitSequences.GetValueOrDefault(peer.Side);
         }
 
         Result<string, string> outcome = await PassAsync(peer, cancellationToken);
@@ -110,7 +113,8 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         {
             lock (_pendingMutex)
             {
-                if (ReferenceEquals(_waits.GetValueOrDefault(peer.Side), before))
+                if (ReferenceEquals(_waits.GetValueOrDefault(peer.Side), before)
+                    && _exitSequences.GetValueOrDefault(peer.Side) == exitSequenceBefore)
                 {
                     EndWait(peer.Side);
                 }
@@ -159,24 +163,27 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
             _ownStops[peer.Side] = own;
         }
 
-        bool gone = false;
+        bool mayHaveStopped = true;
         bool restarted = false;
         try
         {
             Result<string, string> stop = await peer.Instance.ShutdownAsync(cancellationToken);
             if (stop.IsFailure)
             {
+                mayHaveStopped = false;
                 return Result<string, string>.Failure("the " + peer.Side.Value + " side runs " + running + " and was left running: " + stop.Error);
             }
 
             if (stop.Value != "stopped" && !stop.Value.StartsWith("not running", StringComparison.Ordinal))
             {
+                mayHaveStopped = false;
                 return Result<string, string>.Failure("the " + peer.Side.Value + " side runs " + running + " and " + stop.Value);
             }
 
-            gone = await WaitUntilGoneAsync(peer, host, cancellationToken);
+            bool gone = await WaitUntilGoneAsync(peer, host, cancellationToken);
             if (!gone)
             {
+                mayHaveStopped = false;
                 return Result<string, string>.Failure(
                     "the " + peer.Side.Value + " side was asked to stop and still answers after "
                     + _stopBudget.TotalSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture) + " s");
@@ -190,7 +197,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
         {
             if (!restarted)
             {
-                AbandonOwnStop(peer, host, own, gone);
+                AbandonOwnStop(peer, host, own, mayHaveStopped);
             }
         }
     }
@@ -255,6 +262,7 @@ internal sealed partial class SideSupervisor : IHostedService, IDisposable
                 return;
             }
 
+            _exitSequences[peer.Side] = _exitSequences.GetValueOrDefault(peer.Side) + 1;
             if (BeginWait(peer, host))
             {
                 LogWaitingForDistribution(peer.Side.Value, exited.ExitCode, _distributionPoll.TotalSeconds);
