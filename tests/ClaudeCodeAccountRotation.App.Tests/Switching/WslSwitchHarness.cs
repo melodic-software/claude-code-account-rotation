@@ -352,6 +352,8 @@ internal sealed class NoLoginsRunning : ILoginSessionRunner
     public Task<Result<LoginSession, string>> SubmitCodeAsync(LoginSessionId id, string code, CancellationToken cancellationToken) =>
         throw new NotSupportedException();
 
+    public LoginSession? Cancel(LoginSessionId id) => null;
+
     public LoginSession? Status(LoginSessionId id) => null;
 
     public bool IsRunningAgainst(string folderPath) => false;

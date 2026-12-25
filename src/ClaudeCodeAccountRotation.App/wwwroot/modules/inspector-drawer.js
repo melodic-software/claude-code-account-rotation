@@ -48,7 +48,7 @@ import {
   buildQuickAssignPanel,
   buildStoreCiTokenPanel,
 } from "./drawer-secrets.js";
-import { buildSessionsSection } from "./drawer-sessions.js";
+import { buildSessionsSection, cancelActiveDrawerSessions } from "./drawer-sessions.js";
 import { icon } from "./icons.js";
 import {
   apiCreditNotice,
@@ -572,13 +572,14 @@ export function createInspectorDrawer(host) {
     if (activeLoginSession || activeCiGenSession) {
       const ok = await confirmAction({
         title: "Leave sign-in in progress?",
-        body: "A sign-in session is waiting for a code. Leaving now closes this panel without submitting it.",
-        confirmLabel: "Leave sign-in",
+        body: "A sign-in session is waiting for a code. Leaving now cancels it so you can start a new one later.",
+        confirmLabel: "Cancel sign-in",
         tone: "danger",
       });
       if (!ok) {
         return false;
       }
+      await cancelActiveDrawerSessions(lastCtx?.api, activeLoginSession, activeCiGenSession);
       activeLoginSession = null;
       activeCiGenSession = null;
       editDirty = false;

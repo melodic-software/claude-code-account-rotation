@@ -125,12 +125,19 @@ test("inspector facts, sign-in button and sign-in discard prompt", async () => {
     };
     let closed = 0;
     const started = [];
+    const cancelled = [];
     drawer.render({
       mode: "account",
       email: account.email,
       dashboard: makeSampleDashboard([account]),
       sides: [],
-      api: makeStubApi({ startLogin: (email) => started.push(email) }),
+      api: makeStubApi({
+        startLogin: (email) => started.push(email),
+        send: async (url, method) => {
+          cancelled.push([url, method]);
+          return { ok: true, body: { state: "Cancelled" } };
+        },
+      }),
       onClose: () => {
         closed += 1;
       },
@@ -159,10 +166,12 @@ test("inspector facts, sign-in button and sign-in discard prompt", async () => {
     await settle();
     assert.equal(closed, 0);
     assert.equal(drawer.hasActiveSubpanel(), true);
+    assert.deepEqual(cancelled, []);
     drawer.close();
     await settle();
     assert.equal(closed, 1);
     assert.equal(drawer.hasActiveSubpanel(), false);
+    assert.deepEqual(cancelled, [["/api/login-sessions/s1/cancel", "POST"]]);
     assert.deepEqual(prompts, ["Leave sign-in in progress?", "Leave sign-in in progress?"]);
   }, confirm);
 });

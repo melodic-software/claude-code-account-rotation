@@ -20,5 +20,12 @@ public interface ISessionFamilyLoginRunner
         SessionFamilyId? familyId,
         CancellationToken cancellationToken);
 
+    Task<Result<LoginSession, SessionFamilyLoginError>> StartSessionFamilyAsync(
+        AccountEmail email,
+        SessionFamilyId? familyId,
+        bool replace,
+        CancellationToken cancellationToken) =>
+        StartSessionFamilyAsync(email, familyId, cancellationToken);
+
     bool IsSessionFamilyLoginRunning(AccountEmail email);
 }

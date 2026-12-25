@@ -41,6 +41,7 @@ internal static class SessionFamilyEndpoints
 
     private static async Task<IResult> LoginAsync(
         string email,
+        bool? replace,
         RosterFile rosterFile,
         ISessionFamilyLoginRunner runner,
         IBrowserLauncher browsers,
@@ -59,7 +60,11 @@ internal static class SessionFamilyEndpoints
             return EndpointRefusals.NotOnRosterForBrowser(target);
         }
 
-        Result<LoginSession, SessionFamilyLoginError> started = await runner.StartSessionFamilyAsync(target, familyId: null, cancellationToken);
+        Result<LoginSession, SessionFamilyLoginError> started = await runner.StartSessionFamilyAsync(
+            target,
+            familyId: null,
+            replace: replace == true,
+            cancellationToken);
         if (started.IsFailure)
         {
             string refusalCode = started.Error.Kind switch

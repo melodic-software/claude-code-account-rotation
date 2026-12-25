@@ -584,37 +584,33 @@
   const deliverLogin = (res, onSession) =>
     res.ok ? onSession(res.body) : showToast(refused(res.body), "error");
 
-  async function trySupersedeLogin(email, message, onSession, traceparent) {
-    const msg = `${message}\n\nSign in again here anyway? That side keeps the login it has, so ${email} will have two. The one it keeps is quarantined when that side is switched off the account.`;
-    if (!(await askDanger(`Sign in to ${email} here anyway?`, msg, "Sign in anyway"))) return false;
-    deliverLogin(
-      await send(`${accountPath(email, "/login")}?supersede=true`, "POST", null, { traceparent }),
-      onSession,
-    );
-    return true;
+  async function retryReplaceIfInProgress(res, path, email, traceparent) {
+    if (res.ok || res.body?.refusal !== "LoginInProgress") return res;
+    const msg = `${res.body.message}\n\nCancel the running sign-in and start a new one now?`;
+    if (!(await askDanger(`Cancel running sign-in for ${email}?`, msg, "Cancel and start new")))
+      return res;
+    const next = `${path}${path.includes("?") ? "&" : "?"}replace=true`;
+    return send(next, "POST", null, { traceparent });
   }
-
+  async function sendLoginStart(path, email, onSession, traceparent, allowSupersede) {
+    let res = await send(path, "POST", null, { traceparent });
+    if (!res.ok && allowSupersede && res.body?.refusal === "HeldByOtherSide") {
+      const msg = `${res.body.message}\n\nSign in again here anyway? That side keeps the login it has, so ${email} will have two. The one it keeps is quarantined when that side is switched off the account.`;
+      if (!(await askDanger(`Sign in to ${email} here anyway?`, msg, "Sign in anyway")))
+        return showToast(refused(res.body), "error");
+      path = `${path}?supersede=true`;
+      res = await send(path, "POST", null, { traceparent });
+    }
+    deliverLogin(await retryReplaceIfInProgress(res, path, email, traceparent), onSession);
+  }
   const startLogin = (email, onSession = openLoginSession(email)) =>
-    runAction(`login:${email}`, async (trace) => {
-      const tp = trace?.traceparent;
-      const res = await send(accountPath(email, "/login"), "POST", null, { traceparent: tp });
-      if (res.ok) onSession(res.body);
-      else if (
-        res.body?.refusal !== "HeldByOtherSide" ||
-        !(await trySupersedeLogin(email, res.body.message, onSession, tp))
-      ) {
-        showToast(refused(res.body), "error");
-      }
-    });
-
+    runAction(`login:${email}`, (t) =>
+      sendLoginStart(accountPath(email, "/login"), email, onSession, t?.traceparent, true),
+    );
   const startSessionLogin = (email, onSession = openLoginSession(email)) =>
-    runAction(`session-login:${email}`, async (trace) => {
-      deliverLogin(
-        await send(accountPath(email, "/sessions/login"), "POST", null, {
-          traceparent: trace?.traceparent,
-        }),
-        onSession,
-      );
+    runAction(`session-login:${email}`, (t) => {
+      const p = accountPath(email, "/sessions/login");
+      return sendLoginStart(p, email, onSession, t?.traceparent, false);
     });
 
   const REMOVE_REFUSALS = {

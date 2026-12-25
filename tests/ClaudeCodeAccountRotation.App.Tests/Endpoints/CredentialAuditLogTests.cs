@@ -21,7 +21,7 @@ public sealed class CredentialAuditLogTests
     private const string RefreshToken = "planted-refresh-token-9f2e";
     private const string AccessToken = "access-planted-refresh-token-9f2e";
     private const string ClientSecret = "planted-client-secret-9f2e";
-    private const string OneTimeCode = "planted-one-time-code-9f2e";
+    private const string OneTimeCode = "planted-one-time-code#state-9f2e";
 
     private static readonly Uri _accounts = new("/api/accounts", UriKind.Relative);
 

@@ -767,6 +767,8 @@ public sealed class RemotePeerSwitchTests
             CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
+        public LoginSession? Cancel(LoginSessionId id) => null;
+
         public LoginSession? Status(LoginSessionId id) => null;
     }
 }

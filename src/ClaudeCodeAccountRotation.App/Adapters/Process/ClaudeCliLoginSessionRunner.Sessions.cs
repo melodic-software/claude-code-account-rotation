@@ -10,9 +10,16 @@ namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
 internal sealed partial class ClaudeCliLoginSessionRunner
 {
+    public Task<Result<LoginSession, SessionFamilyLoginError>> StartSessionFamilyAsync(
+        AccountEmail email,
+        SessionFamilyId? familyId,
+        CancellationToken cancellationToken) =>
+        StartSessionFamilyAsync(email, familyId, replace: false, cancellationToken);
+
     public async Task<Result<LoginSession, SessionFamilyLoginError>> StartSessionFamilyAsync(
         AccountEmail email,
         SessionFamilyId? familyId,
+        bool replace,
         CancellationToken cancellationToken)
     {
         if (familyId is { IsDefault: true })
@@ -25,15 +32,15 @@ internal sealed partial class ClaudeCliLoginSessionRunner
             return CouldNotStart("Session family storage is not configured.");
         }
 
-        Session session;
-        IDisposable? permit = null;
-        try
+        if (replace && await ClearConflictAsync(() => FindConflictingSessionFamily(email, familyId), cancellationToken) is string clearError)
         {
-            try
-            {
-                permit = await _gate.AcquireAsync(_gateWait, cancellationToken);
-            }
-            catch (TimeoutException)
+            return CouldNotStart(clearError);
+        }
+
+        Session session;
+        using (IDisposable? permit = await _gate.TryAcquireAsync(_gateWait, cancellationToken))
+        {
+            if (permit is null)
             {
                 return CouldNotStart(BusyMessage);
             }
@@ -80,10 +87,6 @@ internal sealed partial class ClaudeCliLoginSessionRunner
                 destinationSlotFolder: destinationSlot);
             Launch(session);
         }
-        finally
-        {
-            permit?.Dispose();
-        }
 
         Result<LoginSession, string> started = await SignInSnapshotAsync(session, cancellationToken);
         return started.IsSuccess
@@ -93,15 +96,32 @@ internal sealed partial class ClaudeCliLoginSessionRunner
         static Result<LoginSession, SessionFamilyLoginError> CouldNotStart(string message) =>
             Result<LoginSession, SessionFamilyLoginError>.Failure(new SessionFamilyLoginError(SessionFamilyLoginErrorKind.CouldNotStart, message));
 
+        static string AlreadyRunningText(AccountEmail email) =>
+            "a token family login for " + email.Value + " is already running; finish it, cancel it, or let it expire first";
+
         static Result<LoginSession, SessionFamilyLoginError> AlreadyRunning(AccountEmail email) =>
             Result<LoginSession, SessionFamilyLoginError>.Failure(
-                new SessionFamilyLoginError(
-                    SessionFamilyLoginErrorKind.LoginInProgress,
-                    "a token family login for " + email.Value + " is already running; finish it or let it expire first"));
+                new SessionFamilyLoginError(SessionFamilyLoginErrorKind.LoginInProgress, AlreadyRunningText(email)));
     }
 
     public bool IsSessionFamilyLoginRunning(AccountEmail email) =>
-        FindPending(running => running.SessionFamily is not null && running.Email == email) is not null;
+        FindPendingSessionFamily(email) is not null;
+
+    private Session? FindPendingSessionFamily(AccountEmail email) =>
+        FindPending(running => running.SessionFamily is not null && running.Email == email);
+
+    private Session? FindConflictingSessionFamily(AccountEmail email, SessionFamilyId? requested)
+    {
+        if (FindPendingSessionFamily(email) is Session runningFamily)
+        {
+            return runningFamily;
+        }
+
+        Result<SessionFamilyId, SessionFamilyLoginError> resolved = ResolveTargetFamilyUnderGate(email, requested);
+        return resolved.IsSuccess
+            ? RunningAgainst(_sessionFamilies!.SlotPathFor(email, resolved.Value))
+            : null;
+    }
 
     private Result<SessionFamilyId, SessionFamilyLoginError> ResolveTargetFamilyUnderGate(AccountEmail email, SessionFamilyId? requested)
     {
@@ -210,6 +230,8 @@ internal sealed partial class ClaudeCliLoginSessionRunner
 
         public CancellationTokenSource Lifetime { get; }
 
+        public CancellationTokenSource PumpExited { get; } = new();
+
         public object Sync { get; } = new();
 
         public StringBuilder Output { get; } = new();
@@ -232,6 +254,18 @@ internal sealed partial class ClaudeCliLoginSessionRunner
 
         private int _disposed;
 
+        public void MarkPumpExited()
+        {
+            try
+            {
+                PumpExited.Cancel();
+            }
+            catch (ObjectDisposedException exception)
+            {
+                _ = exception;
+            }
+        }
+
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -242,6 +276,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner
             Eviction?.Dispose();
             Child.Dispose();
             Lifetime.Dispose();
+            PumpExited.Dispose();
         }
     }
 }

@@ -534,7 +534,7 @@ test("drawer-secrets preserves input on validation/server error and aborts settl
       onRerender: () => {},
     });
     const codeInput = genPanel.findAll((n) => n.tagName === "INPUT")[0];
-    codeInput.value = "code-123";
+    codeInput.value = "code-123#state";
     genPanel
       .findAll((n) => n.tagName === "FORM")[0]
       .dispatch("submit", { preventDefault: () => {} });

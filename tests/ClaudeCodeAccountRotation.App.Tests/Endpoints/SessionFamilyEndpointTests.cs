@@ -15,7 +15,7 @@ namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 public sealed class SessionFamilyEndpointTests
 {
     private const string Alice = "alice@example.com";
-    private const string Code = "654321-valid-code";
+    private const string Code = "654321-valid#state";
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -397,5 +397,48 @@ public sealed class SessionFamilyEndpointTests
         alice["loginPaused"]!.GetValue<bool>().ShouldBeFalse();
         alice["loginExpiresAt"]!.GetValue<DateTimeOffset>().ShouldBe(healthyExpiry);
         alice["canSwitchHere"]!.GetValue<bool>().ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task SessionsLoginCanBeCancelledOrReplacedWithoutWaitingForExpiry()
+    {
+        await using AppFactory factory = await LiveAliceFactoryAsync();
+        using HttpClient client = factory.CreateMutatingClient();
+
+        JsonObject first = await StartLoginAsync(client, SessionsLoginUri(Alice));
+        string firstId = first["id"]!.GetValue<string>();
+        string firstStaging = factory.LoginChild.Last.ConfigDirectory;
+        ScriptedLoginChild firstChild = factory.LoginChild.Last;
+
+        using HttpResponseMessage blocked = await client.PostAsync(SessionsLoginUri(Alice), content: null, Token);
+        blocked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await blocked.Content.ReadFromJsonAsync<JsonObject>(Token))!["refusal"]!
+            .GetValue<string>().ShouldBe("LoginInProgress");
+
+        using HttpResponseMessage cancelled = await client.PostAsync(
+            new Uri("/api/login-sessions/" + firstId + "/cancel", UriKind.Relative),
+            content: null,
+            Token);
+        cancelled.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await cancelled.Content.ReadFromJsonAsync<JsonObject>(Token))!["state"]!
+            .GetValue<string>().ShouldBe(nameof(LoginSessionState.Cancelled));
+        firstChild.Killed.ShouldBeTrue();
+
+        var runner = (ClaudeCliLoginSessionRunner)factory.Services.GetRequiredService<ILoginSessionRunner>();
+        await runner.FinishedAsync(new LoginSessionId(firstId));
+        Directory.Exists(firstStaging).ShouldBeFalse();
+
+        JsonObject second = await StartLoginAsync(client, SessionsLoginUri(Alice));
+        string secondId = second["id"]!.GetValue<string>();
+        ScriptedLoginChild secondChild = factory.LoginChild.Last;
+
+        using HttpResponseMessage replaced = await client.PostAsync(
+            new Uri("/api/accounts/" + Uri.EscapeDataString(Alice) + "/sessions/login?replace=true", UriKind.Relative),
+            content: null,
+            Token);
+        replaced.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonObject replacement = (await replaced.Content.ReadFromJsonAsync<JsonObject>(Token))!;
+        replacement["id"]!.GetValue<string>().ShouldNotBe(secondId);
+        secondChild.Killed.ShouldBeTrue();
     }
 }

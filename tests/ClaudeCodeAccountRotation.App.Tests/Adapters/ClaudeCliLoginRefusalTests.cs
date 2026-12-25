@@ -89,7 +89,31 @@ public sealed class ClaudeCliLoginRefusalTests : IDisposable
         runner.IsRunningAgainst(_script.Last.ConfigDirectory).ShouldBeTrue();
         runner.IsRunningAgainst(Folder).ShouldBeFalse();
         (await runner.StartSessionFamilyAsync(Email, null, TestContext.Current.CancellationToken)).Error
-            .ShouldBe(new SessionFamilyLoginError(SessionFamilyLoginErrorKind.LoginInProgress, "a token family login for parked@example.com is already running; finish it or let it expire first"));
+            .ShouldBe(new SessionFamilyLoginError(SessionFamilyLoginErrorKind.LoginInProgress, "a token family login for parked@example.com is already running; finish it, cancel it, or let it expire first"));
+    }
+
+    [Fact]
+    public async Task CancellingOrReplacingASessionFamilyLoginFreesTheAccountImmediately()
+    {
+        using ClaudeCliLoginSessionRunner runner = Runner();
+        LoginSession first = (await runner.StartSessionFamilyAsync(Email, Second, TestContext.Current.CancellationToken)).Value;
+        ScriptedLoginChild firstChild = _script.Last;
+
+        LoginSession cancelled = runner.Cancel(first.Id).ShouldNotBeNull();
+        cancelled.State.ShouldBe(LoginSessionState.Cancelled);
+        firstChild.Killed.ShouldBeTrue();
+        runner.IsSessionFamilyLoginRunning(Email).ShouldBeFalse();
+        runner.Cancel(first.Id)!.State.ShouldBe(LoginSessionState.Cancelled);
+
+        LoginSession second = (await runner.StartSessionFamilyAsync(Email, Second, TestContext.Current.CancellationToken)).Value;
+        ScriptedLoginChild secondChild = _script.Last;
+        second.Id.ShouldNotBe(first.Id);
+
+        LoginSession replaced = (await runner.StartSessionFamilyAsync(Email, Second, replace: true, TestContext.Current.CancellationToken)).Value;
+        replaced.Id.ShouldNotBe(second.Id);
+        secondChild.Killed.ShouldBeTrue();
+        runner.Status(second.Id)!.State.ShouldBe(LoginSessionState.Cancelled);
+        runner.IsSessionFamilyLoginRunning(Email).ShouldBeTrue();
     }
 
     [Fact]
@@ -126,6 +150,16 @@ public sealed class ClaudeCliLoginRefusalTests : IDisposable
     [InlineData(null, "paste the code from the browser first")]
     [InlineData("  \r\n", "paste the code from the browser first")]
     [InlineData("a\nb", "a login code holds no line breaks or control characters")]
+    [InlineData("123456", "that looks like the 6-digit email verification code; enter it in the browser first, then paste the longer code#state shown after you sign in")]
+    [InlineData("123 456", "that looks like the 6-digit email verification code; enter it in the browser first, then paste the longer code#state shown after you sign in")]
+    [InlineData("123-456", "that looks like the 6-digit email verification code; enter it in the browser first, then paste the longer code#state shown after you sign in")]
+    [InlineData("https://claude.ai/oauth/authorize?code=true", "that looks like a web address, not a login code; open it in the browser and paste the code#state shown after you sign in")]
+    [InlineData("abc def#state", "a login code contains no spaces; paste just the code#state from the browser")]
+    [InlineData("onlyonepart", "a login code has two parts separated by # (code#state); copy the whole code from the browser")]
+    [InlineData("#missingcode", "a login code has two parts separated by # (code#state); copy the whole code from the browser")]
+    [InlineData("missingstate#", "a login code has two parts separated by # (code#state); copy the whole code from the browser")]
+    [InlineData("a#b#c", "a login code has two parts separated by # (code#state); copy the whole code from the browser")]
+    [InlineData("bad!#state?", "that does not look like a valid login code; copy just the code#state from the browser")]
     public async Task ACodeThatCannotBeTypedIsRefused(string? code, string why)
     {
         using ClaudeCliLoginSessionRunner runner = Runner();
@@ -136,17 +170,34 @@ public sealed class ClaudeCliLoginRefusalTests : IDisposable
             .ShouldBe("that is longer than any login code; paste just the code");
 
         _script.Last.CodesWritten.ShouldBeEmpty();
+        runner.Status(started.Id)!.State.ShouldBe(LoginSessionState.Pending);
     }
 
     [Fact]
     public async Task ACodeIsTrimmedAndMayBeAsLongAsTheLimit()
     {
-        string code = new('c', 256);
+        string code = new string('c', 127) + "#" + new string('s', 128);
         using ClaudeCliLoginSessionRunner runner = Runner();
         LoginSession started = (await runner.StartAsync(Email, Folder, TestContext.Current.CancellationToken)).Value;
 
         await runner.SubmitCodeAsync(started.Id, " " + code + "\n", TestContext.Current.CancellationToken);
 
         _script.Last.CodesWritten.ShouldBe([code]);
+    }
+
+    [Fact]
+    public async Task ARealisticOAuthCallbackCodeIsAcceptedAfterAnAccidentalOtpPaste()
+    {
+        const string realistic = "SyntheticOAuthCodePart0123456789abcdefghABCDEFGH#SyntheticPkceState0123456789abcdefghABCDEFG";
+        using ClaudeCliLoginSessionRunner runner = Runner();
+        LoginSession started = (await runner.StartAsync(Email, Folder, TestContext.Current.CancellationToken)).Value;
+
+        Result<LoginSession, string> otp = await runner.SubmitCodeAsync(started.Id, "482910", TestContext.Current.CancellationToken);
+        otp.IsFailure.ShouldBeTrue();
+        otp.Error.ShouldContain("email verification code");
+
+        await runner.SubmitCodeAsync(started.Id, realistic, TestContext.Current.CancellationToken);
+
+        _script.Last.CodesWritten.ShouldBe([realistic]);
     }
 }

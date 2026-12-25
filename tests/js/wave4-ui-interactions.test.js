@@ -274,7 +274,7 @@ test("non-forced dashboard polls and forced theme rerenders preserve an active G
     const hooks = api.getHooks();
     hooks.onDashboard(makeSampleDashboard([alpha]), [], null);
     assert.equal(inspectorHost.findAll((n) => n.tagName === "A")[0], signInLink);
-    assert.match(inspectorHost.collectText(), /paste the code that page shows/);
+    assert.match(inspectorHost.collectText(), /paste the code#state that page shows/);
 
     signInLink.blur();
     hooks.onDashboard(makeSampleDashboard([alpha]), [], null);
@@ -287,7 +287,7 @@ test("non-forced dashboard polls and forced theme rerenders preserve an active G
     const linkAfterForcedRender = inspectorHost.findAll((n) => n.tagName === "A")[0];
     assert.ok(linkAfterForcedRender);
     assert.equal(linkAfterForcedRender.href, "https://example.com/ci-sign-in");
-    assert.match(inspectorHost.collectText(), /paste the code that page shows/);
+    assert.match(inspectorHost.collectText(), /paste the code#state that page shows/);
   });
 });
 

@@ -679,7 +679,9 @@ public sealed class RosterEndpointTests
         string eventStream = await client.GetStringAsync(new Uri("/modules/event-stream.js", UriKind.Relative), TestContext.Current.CancellationToken);
         string combined = script + "\n" + eventStream;
         string drawer = await client.GetStringAsync(new Uri("/modules/inspector-drawer.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string sessions = await client.GetStringAsync(new Uri("/modules/drawer-sessions.js", UriKind.Relative), TestContext.Current.CancellationToken);
         string secrets = await client.GetStringAsync(new Uri("/modules/drawer-secrets.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string loginPanels = sessions + "\n" + secrets;
 
         html.ShouldContain("Add an account");
         combined.ShouldContain("/api/accounts");
@@ -688,10 +690,12 @@ public sealed class RosterEndpointTests
         combined.ShouldContain("\"DELETE\"");
         combined.ShouldContain("\"/login\"");
         combined.ShouldContain("startLogin");
-        secrets.ShouldContain("signInUrl");
-        secrets.ShouldContain("/api/login-sessions/");
-        secrets.ShouldContain("paste the code here");
-        secrets.ShouldContain("{ code: trimmed }");
+        loginPanels.ShouldContain("signInUrl");
+        loginPanels.ShouldContain("/api/login-sessions/");
+        loginPanels.ShouldContain("/cancel");
+        loginPanels.ShouldContain("validateSignInCode");
+        loginPanels.ShouldContain("Paste code#state from the browser");
+        loginPanels.ShouldContain("{ code: checked.code }");
         drawer.ShouldContain("buildLoginCodePanel");
     }
 

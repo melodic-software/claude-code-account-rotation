@@ -64,7 +64,7 @@ function assertCodeForm(panel, fakeDocument) {
   const code = byTag(form, "INPUT")[0];
   assert.deepEqual(
     [code.type, code.autocomplete, code.placeholder],
-    ["text", "off", "Paste the code here"],
+    ["text", "off", "Paste code#state from the browser"],
   );
   assert.equal(form.children[0].children[0].textContent, "Sign-in code");
   assert.deepEqual(
@@ -107,30 +107,85 @@ test("the login panel lays out the sign-in link and sends the pasted code", asyn
       [
         "P",
         "muted panel-status",
-        "Sign in, then paste the code that page shows. This login expires in ten minutes.",
+        "Sign in, then paste the code#state that page shows. This login expires in ten minutes.",
       ],
       ["FORM", "roster-form", ""],
     ]);
     const code = assertCodeForm(panel, fakeDocument);
-    code.value = "  abc  ";
+    code.value = "  abc#state  ";
     await submit(panel);
 
-    assert.deepEqual(sent, [["/api/login-sessions/sess%2F1/code", "POST", { code: "abc" }]]);
+    assert.deepEqual(sent, [["/api/login-sessions/sess%2F1/code", "POST", { code: "abc#state" }]]);
     assert.equal(code.value, "");
     assert.deepEqual(api.toasts, [{ text: "signed in", kind: "ok" }]);
     assert.equal(closed, 1);
     byTag(panel, "BUTTON")[1].dispatch("click");
+    await settle();
     assert.equal(closed, 2);
   });
 });
 
-test("a resumed CI token session lays out the same code form and sends its own code", async () => {
+test("the login panel blocks 6-digit verification codes before sending, cancels pending sessions on Cancel, and offers Start again on failure", async () => {
+  await withPanels(async ({ buildLoginCodePanel }) => {
+    const sent = [];
+    const restarted = [];
+    let closed = 0;
+    const api = makeStubApi({
+      startSessionLogin: (email) => restarted.push(email),
+      send: async (...args) => {
+        sent.push(args);
+        if (args[0].endsWith("/cancel")) {
+          return { ok: true, body: { state: "Cancelled" } };
+        }
+        return { ok: true, body: { state: "Failed", message: "The login ended." } };
+      },
+    });
+    const session = { ...SESSION, sessionFamily: "s2" };
+    const panel = buildLoginCodePanel(EMAIL, session, api, () => {
+      closed += 1;
+    });
+    await settle();
+
+    const code = byTag(panel, "INPUT")[0];
+    const status = panel.children.find((child) => child.className.includes("panel-status"));
+
+    code.value = "482910";
+    await submit(panel);
+    assert.deepEqual(sent, []);
+    assert.match(status.textContent, /6-digit email verification code/);
+    assert.equal(code.getAttribute("aria-invalid"), "true");
+
+    byTag(panel, "BUTTON")[1].dispatch("click");
+    await settle();
+    assert.deepEqual(sent, [["/api/login-sessions/sess%2F1/cancel", "POST", null]]);
+    assert.equal(closed, 1);
+
+    const retryPanel = buildLoginCodePanel(EMAIL, session, api, () => {
+      closed += 1;
+    });
+    await settle();
+    const retryCode = byTag(retryPanel, "INPUT")[0];
+    retryCode.value =
+      "SyntheticOAuthCodePart0123456789abcdefghABCDEFGH#SyntheticPkceState0123456789abcdefghABCDEFG";
+    await submit(retryPanel);
+    assert.equal(byTag(retryPanel, "FORM").length, 0);
+    const startAgain = byTag(retryPanel, "BUTTON").find((b) => b.textContent === "Start again");
+    assert.ok(startAgain);
+    startAgain.dispatch("click");
+    assert.deepEqual(restarted, [EMAIL]);
+  });
+});
+
+test("a resumed CI token session lays out the same code form, cancels on Cancel, and sends its own code", async () => {
   await withPanels(async ({ buildGenerateCiTokenPanel }, fakeDocument) => {
     const sent = [];
     let closed = 0;
     const api = makeStubApi({
       send: async (...args) => {
         sent.push(args);
+        if (args[0].endsWith("/cancel")) {
+          return { ok: true, body: { state: "Cancelled" } };
+        }
         return { ok: true, body: { state: "Completed", message: "token set" } };
       },
     });
@@ -152,21 +207,101 @@ test("a resumed CI token session lays out the same code form and sends its own c
       [
         "P",
         "muted panel-status",
-        `Sign in as ${EMAIL}, then paste the code that page shows. This expires in ten minutes.`,
+        `Sign in as ${EMAIL}, then paste the code#state that page shows. This expires in ten minutes.`,
       ],
       ["FORM", "roster-form", ""],
     ]);
     const code = assertCodeForm(panel, fakeDocument);
-    byTag(panel, "BUTTON")[1].dispatch("click");
-    assert.equal(closed, 1);
-    code.value = " abc ";
+    code.value = " abc#state ";
     await submit(panel);
 
-    assert.deepEqual(sent, [["/api/ci-token-sessions/sess%2F1/code", "POST", { code: "abc" }]]);
+    assert.deepEqual(sent, [
+      ["/api/ci-token-sessions/sess%2F1/code", "POST", { code: "abc#state" }],
+    ]);
     assert.equal(byTag(panel, "FORM").length, 0);
     assert.deepEqual(api.toasts, [{ text: "token set", kind: "ok" }]);
+    assert.equal(closed, 1);
+
+    const cancelPanel = buildGenerateCiTokenPanel({
+      account,
+      dashboard: makeSampleDashboard([account]),
+      api,
+      activeSession: SESSION,
+      onClose: () => {
+        closed += 1;
+      },
+      onRerender: () => {},
+    });
+    byTag(cancelPanel, "BUTTON")[1].dispatch("click");
+    await settle();
+    assert.deepEqual(sent.at(-1), ["/api/ci-token-sessions/sess%2F1/cancel", "POST", null]);
     assert.equal(closed, 2);
   });
+});
+
+test("CI token start offers to cancel and replace when a session is already running", async () => {
+  await withPanels(async ({ buildGenerateCiTokenPanel }) => {
+    const sent = [];
+    const asked = [];
+    const api = makeStubApi({
+      confirm: async (question) => {
+        asked.push(question.title);
+        return true;
+      },
+      send: async (...args) => {
+        sent.push(args[0]);
+        if (!args[0].includes("replace=true")) {
+          return {
+            ok: false,
+            body: { refusal: "LoginInProgress", message: "a CI token is already being generated" },
+          };
+        }
+        return { ok: true, body: SESSION };
+      },
+    });
+    const account = makeAccount(EMAIL);
+    const panel = buildGenerateCiTokenPanel({
+      account,
+      dashboard: makeSampleDashboard([account]),
+      api,
+      onClose: () => {},
+      onRerender: () => {},
+    });
+    const form = byTag(panel, "FORM")[0];
+    byTag(form, "INPUT")[0].checked = true;
+    form.dispatch("submit", { preventDefault: () => {} });
+    await settle();
+
+    assert.deepEqual(asked, ["Cancel running CI token session?"]);
+    assert.deepEqual(sent, [
+      `/api/accounts/${encodeURIComponent(EMAIL)}/ci-token`,
+      `/api/accounts/${encodeURIComponent(EMAIL)}/ci-token?replace=true`,
+    ]);
+  });
+});
+
+test("validateSignInCode rejects 6-digit verification codes and malformed inputs while accepting code#state", async () => {
+  const { validateSignInCode } = await import(
+    pathToFileURL(path.join(WWWROOT, "modules/roles.js")).href
+  );
+  const realistic =
+    "SyntheticOAuthCodePart0123456789abcdefghABCDEFGH#SyntheticPkceState0123456789abcdefghABCDEFG";
+  assert.deepEqual(validateSignInCode(`  ${realistic}  `), { code: realistic });
+  assert.match(validateSignInCode("123456").error, /6-digit email verification code/);
+  assert.match(validateSignInCode("123 456").error, /6-digit email verification code/);
+  assert.match(validateSignInCode("123-456").error, /6-digit email verification code/);
+  assert.match(
+    validateSignInCode("https://claude.ai/oauth/authorize?code=true").error,
+    /web address/,
+  );
+  assert.match(validateSignInCode("abc def#state").error, /no spaces/);
+  assert.match(validateSignInCode("missingseparator").error, /separated by #/);
+  assert.match(validateSignInCode("#onlystate").error, /separated by #/);
+  assert.match(validateSignInCode("onlycode#").error, /separated by #/);
+  assert.match(validateSignInCode("a#b#c").error, /separated by #/);
+  assert.match(validateSignInCode("bad!#state?").error, /valid sign-in code/);
+  assert.match(validateSignInCode("a\nb").error, /line breaks/);
+  assert.match(validateSignInCode("c".repeat(257)).error, /longer than any/);
 });
 
 test("declining a new role sends nothing, and a refused pick says why", async () => {

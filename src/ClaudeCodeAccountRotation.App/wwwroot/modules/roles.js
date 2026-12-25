@@ -824,6 +824,64 @@ function staleUsageNotices(account, at, staleThresholdMinutes) {
   return dated.length ? dated : [`read ${span(age)} ago, may be out of date; refresh to update`];
 }
 
+const MAX_SIGN_IN_CODE_LENGTH = 256;
+const EMAIL_OTP_CODE = /^\d(?:[\s-]?\d){3,7}$/;
+const SIGN_IN_CODE_TOKEN = /^[A-Za-z0-9._~+/=-]+#[A-Za-z0-9._~+/=-]+$/;
+
+function hasControlChar(text) {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 32 || code === 127) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function validateSignInCode(raw) {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) {
+    return { error: "Paste the sign-in code from the browser page first." };
+  }
+  if (trimmed.length > MAX_SIGN_IN_CODE_LENGTH) {
+    return { error: "That is longer than any sign-in code; paste just the code." };
+  }
+  if (hasControlChar(trimmed)) {
+    return { error: "A sign-in code holds no line breaks or control characters." };
+  }
+  if (EMAIL_OTP_CODE.test(trimmed)) {
+    return {
+      error:
+        "That looks like the 6-digit email verification code. Enter it in the browser first, then paste the longer code#state shown after you sign in.",
+    };
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return {
+      error:
+        "That looks like a web address, not a sign-in code. Open it in the browser and paste the code#state shown after you sign in.",
+    };
+  }
+  if (/\s/.test(trimmed)) {
+    return {
+      error: "A sign-in code contains no spaces. Paste just the code#state from the browser.",
+    };
+  }
+  const sep = trimmed.indexOf("#");
+  if (sep <= 0 || sep === trimmed.length - 1 || trimmed.indexOf("#", sep + 1) !== -1) {
+    return {
+      error:
+        "A sign-in code has two parts separated by # (code#state). Copy the whole code from the browser.",
+    };
+  }
+  if (!SIGN_IN_CODE_TOKEN.test(trimmed)) {
+    return {
+      error:
+        "That does not look like a valid sign-in code. Copy just the code#state from the browser.",
+    };
+  }
+  return { code: trimmed };
+}
+
 export function rowNotices(account, dashboard, at, accounts, policy) {
   const notices = [];
   if (account.cliLoggedOut) {
