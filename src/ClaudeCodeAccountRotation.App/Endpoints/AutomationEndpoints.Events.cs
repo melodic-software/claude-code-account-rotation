@@ -208,9 +208,9 @@ internal static partial class AutomationEndpoints
         [AsParameters] MachineRefreshServices services,
         CancellationToken cancellationToken)
     {
-        if (UnknownMachineRefusal(machine, services.RuntimeConfig, services.RemotePeers, out RemotePeerConfiguration? peer) is IResult unknown)
+        if (MachineRefusal(machine, services.RuntimeConfig, services.RemotePeers, out RemotePeerConfiguration? peer) is IResult refusal)
         {
-            return unknown;
+            return refusal;
         }
 
         if (peer is null)

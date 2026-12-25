@@ -493,19 +493,10 @@ internal static partial class AutomationEndpoints
             return null;
         }
 
-        if (UnknownMachineRefusal(machine, runtimeConfig, remotePeers, out peer) is IResult unknown)
-        {
-            return unknown;
-        }
-
-        return peer is { Paused: true }
-            ? Results.Json(
-                new { error = "sync is paused for peer " + peer.Machine.Value, paused = true },
-                statusCode: StatusCodes.Status409Conflict)
-            : null;
+        return MachineRefusal(machine, runtimeConfig, remotePeers, out peer);
     }
 
-    private static IResult? UnknownMachineRefusal(
+    private static IResult? MachineRefusal(
         string machine,
         FleetRuntimeConfig runtimeConfig,
         RemotePeerRegistry remotePeers,
@@ -521,8 +512,15 @@ internal static partial class AutomationEndpoints
 
         peer = remotePeers.All.FirstOrDefault(p =>
             string.Equals(p.Machine.Value, normalized, StringComparison.OrdinalIgnoreCase));
-        return peer is null
-            ? Results.NotFound(new { error = "unknown machine '" + normalized + "'" })
+        if (peer is null)
+        {
+            return Results.NotFound(new { error = "unknown machine '" + normalized + "'" });
+        }
+
+        return peer.Paused
+            ? Results.Json(
+                new { error = "sync is paused for peer " + peer.Machine.Value, paused = true },
+                statusCode: StatusCodes.Status409Conflict)
             : null;
     }
 

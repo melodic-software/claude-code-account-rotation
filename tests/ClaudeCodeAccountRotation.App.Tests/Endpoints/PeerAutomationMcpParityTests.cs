@@ -195,6 +195,23 @@ public sealed class PeerAutomationMcpParityTests
     }
 
     [Fact]
+    public async Task MachineRefreshIsNotSentToAPeerThisMachinePaused()
+    {
+        await using var mesh = InProcessPeerMesh.Create(desktopPairing: new MeshPairing(Paused: true));
+        using HttpClient desktopClient = mesh.Desktop.CreateMutatingClient();
+
+        using HttpResponseMessage response = await desktopClient.PostAsync(
+            new Uri("/api/machines/laptop-01/refresh?wait=true", UriKind.Relative),
+            content: null,
+            Token);
+
+        string body = await response.Content.ReadAsStringAsync(Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict, body);
+        JsonNode.Parse(body)!["paused"]!.GetValue<bool>().ShouldBeTrue();
+        mesh.SentRequests.ShouldNotContain(static r => r.Operation == "POST /api/peer/refresh");
+    }
+
+    [Fact]
     public async Task StatusAndDiagnosticsRejectPeerPayloadsWithForbiddenSecretKeys()
     {
         await using var mesh = InProcessPeerMesh.Create();
