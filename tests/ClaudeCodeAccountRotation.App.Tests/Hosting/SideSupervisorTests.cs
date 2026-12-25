@@ -315,6 +315,45 @@ public sealed class SideSupervisorTests
     }
 
     [Fact]
+    public async Task ANonChildSideStoppedByACancelledRequestIsBroughtUpLater()
+    {
+        using var side = Side.Running(Old, installed: Leader);
+        using SideSupervisor supervisor = side.Supervisor();
+        using CancellationTokenSource request = new();
+        Func<Result<string, string>> shutdown = side.Instance.OnShutdown!;
+        side.Instance.OnShutdown = () =>
+        {
+            Result<string, string> stopped = shutdown();
+            request.Cancel();
+            return stopped;
+        };
+
+        await Should.ThrowAsync<OperationCanceledException>(() => supervisor.BringUpAsync(SideName.Wsl, request.Token));
+
+        await EventuallyAsync(() => side.Host.Starts == 1);
+        side.Instance.Version.ShouldBe(Leader);
+    }
+
+    [Fact]
+    public async Task AStartRequestWhoseNewChildCrashesAtOnceKeepsThePendingWait()
+    {
+        using var side = Side.Offline(installed: Leader);
+        using SideSupervisor supervisor = side.Supervisor();
+        await StartedAsync(supervisor, side);
+        side.GoDown();
+        side.Host.Exit(1);
+        await EventuallyAsync(() => side.Host.DistributionChecks >= 1);
+        side.Host.ExitOnNextStart = 1;
+
+        Result<string, string> outcome = await supervisor.BringUpAsync(SideName.Wsl, TestContext.Current.CancellationToken);
+        side.Host.DistributionRunning = true;
+
+        outcome.Value.ShouldBe("started");
+        await EventuallyAsync(() => side.Host.Starts == 3);
+        side.Instance.Version.ShouldBe(Leader);
+    }
+
+    [Fact]
     public async Task ASideThatRefusedToStopAndThenCrashesStillGetsAWait()
     {
         using var side = Side.Running(Old, installed: Old);
