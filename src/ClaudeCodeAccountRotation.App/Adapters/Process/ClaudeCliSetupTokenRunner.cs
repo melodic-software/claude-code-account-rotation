@@ -571,29 +571,24 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
     private void EnforceExpiry(Session session)
     {
-        lock (session.Sync)
+        if (_clock.GetUtcNow() < session.ExpiresAt)
         {
-            if (session.State != LoginSessionState.Pending || session.Delivering || _clock.GetUtcNow() < session.ExpiresAt)
-            {
-                return;
-            }
+            return;
         }
 
-        Settle(session, LoginSessionState.Expired, ExpiredMessage);
-        Cancel(session);
+        if (TrySettle(session, LoginSessionState.Expired, ExpiredMessage, rejectIfDelivering: true))
+        {
+            Cancel(session);
+        }
     }
 
     private bool TryCancelPending(Session session)
     {
-        lock (session.Sync)
+        if (!TrySettle(session, LoginSessionState.Cancelled, UserCancelledMessage, rejectIfDelivering: true))
         {
-            if (session.State != LoginSessionState.Pending || session.Delivering)
-            {
-                return false;
-            }
+            return false;
         }
 
-        Settle(session, LoginSessionState.Cancelled, UserCancelledMessage);
         Cancel(session);
         return true;
     }
@@ -604,13 +599,16 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         session.Lifetime.Cancel();
     }
 
-    private void Settle(Session session, LoginSessionState state, string message)
+    private void Settle(Session session, LoginSessionState state, string message) =>
+        _ = TrySettle(session, state, message, rejectIfDelivering: false);
+
+    private bool TrySettle(Session session, LoginSessionState state, string message, bool rejectIfDelivering)
     {
         lock (session.Sync)
         {
-            if (session.State != LoginSessionState.Pending)
+            if (session.State != LoginSessionState.Pending || (rejectIfDelivering && session.Delivering))
             {
-                return;
+                return false;
             }
 
             session.State = state;
@@ -632,6 +630,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         }
 
         session.Finished.TrySetResult();
+        return true;
     }
 
     private void EvictFinishedSessions()

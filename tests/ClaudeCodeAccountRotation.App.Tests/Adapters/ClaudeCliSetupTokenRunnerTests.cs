@@ -280,6 +280,61 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
         runner.Status(second.Id)!.State.ShouldBe(LoginSessionState.Cancelled);
     }
 
+    [Fact]
+    public async Task CancelAndReplaceAreRefusedOnceSecretDeliveryHasStarted()
+    {
+        await OnRosterAsync();
+        using BlockingSecretWriter blocking = new();
+        using ClaudeCliSetupTokenRunner runner = new(_script.Start, blocking, _roster, TimeProvider.System, _logger, TimeSpan.FromSeconds(10));
+        LoginSession started = await StartAsync(runner);
+
+        Task<Result<LoginSession, string>> submitting = runner.SubmitCodeAsync(started.Id, "code#state", TestContext.Current.CancellationToken);
+        (await blocking.WaitEnteredAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).ShouldBeTrue();
+
+        runner.Cancel(started.Id)!.State.ShouldBe(LoginSessionState.Pending);
+        Result<LoginSession, string> replaceResult = await runner.StartAsync(Request(), replace: true, TestContext.Current.CancellationToken);
+        replaceResult.IsFailure.ShouldBeTrue();
+        replaceResult.Error.ShouldContain("already being written");
+
+        blocking.Release();
+        Result<LoginSession, string> completed = await submitting;
+        await runner.FinishedAsync(started.Id);
+        completed.IsSuccess.ShouldBeTrue();
+        completed.Value.State.ShouldBe(LoginSessionState.Completed);
+    }
+
+    private sealed class BlockingSecretWriter : ICiSecretWriter, IDisposable
+    {
+        private readonly SemaphoreSlim _entered = new(0, 1);
+        private readonly SemaphoreSlim _release = new(0, 1);
+
+        public Task<bool> WaitEnteredAsync(TimeSpan timeout, CancellationToken cancellationToken) =>
+            _entered.WaitAsync(timeout, cancellationToken);
+
+        public void Release() => _release.Release();
+
+        public Task<Result<Unit, string>> CheckAsync(CancellationToken cancellationToken) =>
+            Task.FromResult(Result<Unit, string>.Success(Unit.Value));
+
+        public async Task<Result<Unit, string>> SetAsync(
+            CiTokenSecret secret,
+            OrgSecretVisibility? visibility,
+            IReadOnlyList<string> repositories,
+            string value,
+            CancellationToken cancellationToken)
+        {
+            _entered.Release();
+            await _release.WaitAsync(cancellationToken);
+            return Result<Unit, string>.Success(Unit.Value);
+        }
+
+        public void Dispose()
+        {
+            _entered.Dispose();
+            _release.Dispose();
+        }
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("two\nlines")]
