@@ -418,3 +418,67 @@ test("renderBurnView includes switch-prompts ribbon only when a side is at limit
     );
   });
 });
+
+test("switch-prompts excludes accounts already active on another lane and matches fleet-strip recommendations", async () => {
+  await withFakeDom(async () => {
+    const { buildSwitchPromptsSection } = await loadMod("ui/switch-prompts.js");
+    const { renderFleetStrip } = await loadMod("fleet-strip.js");
+
+    const exhaustedNative = makeLimitedAccount("native@example.com", { isLive: true });
+    const activeOnWsl = makeAccount("active@example.com", {
+      canSwitchHere: true,
+      parkedSessionCount: 1,
+    });
+    const unusedSpare = makeAccount("spare@example.com");
+    const sides = [{ side: "wsl", online: true, liveAccount: "active@example.com" }];
+    const dashboard = makePromptDashboard([exhaustedNative, activeOnWsl, unusedSpare]);
+
+    const section = buildSwitchPromptsSection({
+      dashboard,
+      sides,
+      policy: { staleThresholdMinutes: 30 },
+      api: makeApiStub(),
+    });
+    assert.ok(section);
+    const ribbonBtn = section.findAll((n) => n.dataset?.testid === "switch-now-btn")[0];
+    assert.ok(ribbonBtn);
+    assert.equal(ribbonBtn.collectText(), "Switch now to spare");
+    assert.equal(ribbonBtn.dataset.target, "spare@example.com");
+
+    const strip = renderFleetStrip({
+      dashboard,
+      sides,
+      state: { selectedMachine: "local" },
+      policy: { staleThresholdMinutes: 30 },
+      api: makeApiStub(),
+      onInspect: () => {},
+    });
+    const nativeChip = strip.findAll((n) => n.dataset?.sideKey === "desktop-01:windows")[0];
+    const chipBtn = nativeChip.findAll((n) => n.className.includes("lane-action-btn"))[0];
+    assert.ok(chipBtn);
+    assert.equal(chipBtn.textContent, "Switch now to spare");
+
+    const staleSpare = makeStaleAccount("stale-spare@example.com", 45);
+    const staleDash = makePromptDashboard([exhaustedNative, activeOnWsl, staleSpare]);
+    const staleSection = buildSwitchPromptsSection({
+      dashboard: staleDash,
+      sides,
+      policy: { staleThresholdMinutes: 30 },
+      api: makeApiStub(),
+    });
+    assert.ok(staleSection);
+    assert.equal(
+      staleSection.findAll((n) => n.dataset?.testid === "switch-now-btn").length,
+      0,
+      "must not recommend account already active on WSL when unused spare is stale",
+    );
+    assert.match(
+      staleSection.collectText(),
+      /stale-spare is unverified, figures 45 min old; refresh before switching\./,
+    );
+    assert.equal(
+      staleSection.findAll((n) => n.dataset?.testid === "switch-prompt-refresh-btn").length,
+      1,
+    );
+  });
+});

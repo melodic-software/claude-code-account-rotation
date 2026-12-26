@@ -127,7 +127,11 @@ function unverified(accounts, takes, at, staleThresholdMinutes) {
   );
 }
 
-export function switchPrompts(accounts, sides, at, staleThresholdMinutes) {
+export function switchPrompts(accounts, sides, at, staleThresholdMinutes, options = undefined) {
+  const excludeCandidate = options?.excludeCandidate || null;
+  const candidates = excludeCandidate
+    ? accounts.filter((account) => !excludeCandidate(account))
+    : accounts;
   function atLimit(email) {
     const account = accounts.find((candidate) => candidate.email === email);
     if (!account) {
@@ -141,8 +145,8 @@ export function switchPrompts(accounts, sides, at, staleThresholdMinutes) {
     );
   }
   function prompt(side, from, takes) {
-    const to = recommended(accounts, takes, at, staleThresholdMinutes);
-    const old = to ? null : unverified(accounts, takes, at, staleThresholdMinutes);
+    const to = recommended(candidates, takes, at, staleThresholdMinutes);
+    const old = to ? null : unverified(candidates, takes, at, staleThresholdMinutes);
     return { side, from, to: to ? to.email : null, unverified: old ? old.email : null };
   }
   const prompts = [];

@@ -383,6 +383,10 @@ export function isActiveOnAnyLane(account, dashboard, sides) {
   );
 }
 
+export function isUnavailableLocalCandidate(account, dashboard, sides) {
+  return Boolean(account?.roster?.paused || isActiveOnAnyLane(account, dashboard, sides));
+}
+
 export function canReleaseRemoteLane(peer, side, accounts, canControl) {
   if (!side.liveAccount) {
     return false;

@@ -25,8 +25,8 @@ import {
   bestRemoteCandidate,
   buildFleetMachineGroups,
   compactAgo,
-  isActiveOnAnyLane,
   isOnlineHolder,
+  isUnavailableLocalCandidate,
   sameEmail,
   scopeMachineGroups,
 } from "./fleet-domain.js";
@@ -37,7 +37,7 @@ import { meterTicks } from "./roles.js";
 function bestLocalCandidate(options) {
   const { sideName, accounts, dashboard, sides, at, staleThresholdMinutes } = options;
   const nonLive = (accounts || []).filter(
-    (account) => !account.roster?.paused && !isActiveOnAnyLane(account, dashboard, sides),
+    (account) => !isUnavailableLocalCandidate(account, dashboard, sides),
   );
   const takes = sideName ? takesOn(sideName) : takesHere;
   return recommended(nonLive, takes, at, staleThresholdMinutes);
@@ -150,7 +150,7 @@ function buildLaneSwitchButton({
   dashboard,
   api,
   variant,
-  labelOverride,
+  labelOverride = null,
 }) {
   const isRotate = variant === "rotate";
   const targetName = uniqueName(candidate, accounts);
@@ -642,7 +642,9 @@ export function renderFleetStrip(options) {
   const sideList = sides || [];
   const at = new Date(dashboard.capturedAt).getTime();
   const staleThresholdMinutes = policy?.staleThresholdMinutes;
-  const prompts = switchPrompts(accounts, sideList, at, staleThresholdMinutes);
+  const prompts = switchPrompts(accounts, sideList, at, staleThresholdMinutes, {
+    excludeCandidate: (account) => isUnavailableLocalCandidate(account, dashboard, sideList),
+  });
   const showRemote = state?.showRemotePeersInRail ?? true;
   const allGroups = buildFleetMachineGroups(dashboard, sideList);
   const visibleGroups = showRemote ? allGroups : allGroups.filter((group) => group.isLocal);

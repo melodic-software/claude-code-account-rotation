@@ -1,5 +1,6 @@
 import { el } from "../dom.js";
 import { passState, promptWording, sameEmail, switchBlocked, switchPrompts } from "../domain.js";
+import { isUnavailableLocalCandidate } from "../fleet-domain.js";
 import { icon } from "../icons.js";
 
 function isRefreshLocked(dashboard, at) {
@@ -128,7 +129,9 @@ export function buildSwitchPromptsSection(options) {
   const sideList = sides || [];
   const at = new Date(dashboard.capturedAt).getTime();
   const staleThresholdMinutes = policy?.staleThresholdMinutes;
-  const prompts = switchPrompts(accounts, sideList, at, staleThresholdMinutes);
+  const prompts = switchPrompts(accounts, sideList, at, staleThresholdMinutes, {
+    excludeCandidate: (account) => isUnavailableLocalCandidate(account, dashboard, sideList),
+  });
   if (!prompts.length) {
     return null;
   }
