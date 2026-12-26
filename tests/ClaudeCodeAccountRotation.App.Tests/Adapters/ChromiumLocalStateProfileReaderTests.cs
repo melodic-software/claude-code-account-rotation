@@ -48,7 +48,7 @@ public sealed class ChromiumLocalStateProfileReaderTests : IDisposable
     {
         await WriteAsync(BrowserFamily.Chrome, LocalState(
             ("Profile 1", "Your Chrome", "one@example.com"),
-            ("Profile 2", "Kyle", "two@example.com")));
+            ("Profile 2", "Alice", "two@example.com")));
         await WriteAsync(BrowserFamily.Edge, LocalState(("Default", "Profile 1", "three@example.com")));
         await WriteAsync(BrowserFamily.Brave, LocalState(("Default", "Personal", null)));
 
@@ -57,7 +57,7 @@ public sealed class ChromiumLocalStateProfileReaderTests : IDisposable
         profiles.Select(profile => (profile.Browser, profile.Directory, profile.Name, profile.SignedInAs?.Value)).ShouldBe(
         [
             (BrowserFamily.Chrome, "Profile 1", "Your Chrome", "one@example.com"),
-            (BrowserFamily.Chrome, "Profile 2", "Kyle", "two@example.com"),
+            (BrowserFamily.Chrome, "Profile 2", "Alice", "two@example.com"),
             (BrowserFamily.Edge, "Default", "Profile 1", "three@example.com"),
             (BrowserFamily.Brave, "Default", "Personal", null),
         ]);
