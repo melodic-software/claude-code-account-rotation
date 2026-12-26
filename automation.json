@@ -1,6 +1,10 @@
 {
   "$schema": "https://raw.githubusercontent.com/melodic-software/ci-workflows/main/schemas/v1/automation.schema.json",
   "schemaVersion": 1,
+  "workTracking": {
+    "provider": "github-issues",
+    "statusField": "Work status"
+  },
   "checks": {
     "languages": ["dotnet", "javascript", "shell", "markdown", "yaml"],
     "affectedTestCommand": "dotnet run --project tests/ClaudeCodeAccountRotation.Core.Tests -c Release --no-build && dotnet run --project tests/ClaudeCodeAccountRotation.App.Tests -c Release --no-build",
@@ -32,6 +36,9 @@
     }
   },
   "stages": {
+    "ad-hoc": {
+      "enabled": true
+    },
     "code-review": {
       "enabled": true
     },
@@ -102,6 +109,10 @@
         "branch-push",
         "pull-request-write"
       ]
+    },
+    "ad-hoc-agent": {
+      "enabled": true,
+      "allowedEffects": ["read-only", "comment", "label", "branch-push", "pull-request-write"]
     }
   },
   "telemetry": {
