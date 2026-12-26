@@ -14,7 +14,7 @@ public sealed class BrowserProfileEndpointTests
         await using AppFactory factory = new();
         factory.BrowserProfiles.Found.AddRange(
         [
-            new BrowserProfile(BrowserFamily.Chrome, "Profile 2", "Kyle", AccountEmail.Parse("two@example.com").Value),
+            new BrowserProfile(BrowserFamily.Chrome, "Profile 2", "Alice", AccountEmail.Parse("two@example.com").Value),
             new BrowserProfile(BrowserFamily.Edge, "Default", "Profile 1", null),
         ]);
         using HttpClient client = factory.CreateClient();
@@ -24,7 +24,7 @@ public sealed class BrowserProfileEndpointTests
         profiles.Count.ShouldBe(2);
         profiles[0]!["browser"]!.GetValue<string>().ShouldBe("chrome");
         profiles[0]!["directory"]!.GetValue<string>().ShouldBe("Profile 2");
-        profiles[0]!["name"]!.GetValue<string>().ShouldBe("Kyle");
+        profiles[0]!["name"]!.GetValue<string>().ShouldBe("Alice");
         profiles[0]!["email"]!.GetValue<string>().ShouldBe("two@example.com");
         profiles[1]!["browser"]!.GetValue<string>().ShouldBe("edge");
         profiles[1]!["directory"]!.GetValue<string>().ShouldBe("Default");
