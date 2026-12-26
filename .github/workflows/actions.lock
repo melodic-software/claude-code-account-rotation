@@ -5,7 +5,9 @@ version: 'v0.0.3'
 workflows:
     '.github/workflows/maintenance-run-mutation-dotnet.yml': []
     '.github/workflows/maintenance-scan-codeql.yml': []
+    '.github/workflows/on-ad-hoc-agent.yml': []
     '.github/workflows/on-command-label.yml': []
+    '.github/workflows/on-gardening-schedule.yml': []
     '.github/workflows/on-issue-triage.yml': []
     '.github/workflows/on-pull-request-review.yml': []
     '.github/workflows/on-pull-request-unblock.yml': []
@@ -51,7 +53,7 @@ dependencies:
         repo_id: 189476904
     'melodic-software/ci-workflows@main':
         ref: 'main'
-        commit: 'sha1-4aa76d994b1b8f185da3289f89da0c6d87826b91'
+        commit: 'sha1-b1a16a33084e83e751df382a8bfbfd13d8116c69'
         owner_id: 58273638
         repo_id: 1277198087
         uses:
