@@ -26,6 +26,7 @@ import {
 import { renderLedgerGrid } from "../ledger-grid.js";
 import { renderActionableNotices } from "../notices.js";
 import { filterCounts } from "../roles.js";
+import { buildSwitchPromptsSection } from "../ui/switch-prompts.js";
 import { buildUsageAlertsSection } from "../ui/usage-alerts.js";
 
 const expandedNoticeIds = new Set();
@@ -248,6 +249,11 @@ export function renderBurnView(ctx) {
   }
 
   root.appendChild(renderFleetStrip({ dashboard, sides, state, policy, api, onInspect }));
+
+  const switchPromptsRibbon = buildSwitchPromptsSection({ dashboard, sides, policy, api });
+  if (switchPromptsRibbon) {
+    root.appendChild(switchPromptsRibbon);
+  }
 
   const alertsRibbon = buildUsageAlertsSection({ variant: "ribbon", dashboard, api, policy });
   if (alertsRibbon) {
