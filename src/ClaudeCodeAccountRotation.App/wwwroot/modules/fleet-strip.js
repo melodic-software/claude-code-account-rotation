@@ -4,7 +4,9 @@ import {
   headroom,
   multiActiveBadge,
   PERCENT_MAX,
+  passState,
   pluralize,
+  promptWording,
   recommended,
   resetTitle,
   secondsUntil,
@@ -141,11 +143,19 @@ function isBetterBurnCandidate(candidate, currentAccount, accounts) {
   return candIdx >= 0 && curIdx >= 0 && candIdx < curIdx;
 }
 
-function buildLaneSwitchButton({ lane, candidate, accounts, dashboard, api, variant }) {
+function buildLaneSwitchButton({
+  lane,
+  candidate,
+  accounts,
+  dashboard,
+  api,
+  variant,
+  labelOverride,
+}) {
   const isRotate = variant === "rotate";
   const targetName = uniqueName(candidate, accounts);
   const laneTitle = laneTitleOf(lane);
-  const label = isRotate ? "Rotate" : `Switch to ${targetName}`;
+  const label = isRotate ? "Rotate" : labelOverride || `Switch to ${targetName}`;
   const cls = isRotate
     ? "btn quiet sm lane-action-btn side-rotate-btn"
     : "btn secondary lane-action-btn";
@@ -239,7 +249,56 @@ function candidateForLane(options) {
   });
 }
 
-function buildActiveChipMain(main, options) {
+function buildLaneRefreshButton({ lane, dashboard, at, api }) {
+  const actionKey = "refresh:all";
+  const locked = Boolean(
+    dashboard?.refresh?.lockedUntil && Date.parse(dashboard.refresh.lockedUntil) > at,
+  );
+  const inFlight = Boolean(isLaneActionBusy(api, actionKey) || dashboard?.refresh?.inProgress);
+  const label = "Refresh usage";
+  const btn = el("button", "btn secondary lane-action-btn lane-refresh-btn");
+  btn.type = "button";
+  btn.dataset.actionKey = actionKey;
+  btn.dataset.sideKey = sideKeyOf(lane);
+  btn.dataset.testid = "lane-refresh-usage-btn";
+  if (locked) {
+    btn.setAttribute("data-base-disabled", "true");
+  }
+  btn.disabled = locked || inFlight;
+  btn.title = locked ? passState(dashboard) : "Refresh usage for all accounts";
+  if (inFlight) {
+    btn.setAttribute("aria-busy", "true");
+    const spin = el("span", "spinner");
+    spin.setAttribute("aria-hidden", "true");
+    btn.appendChild(spin);
+    btn.appendChild(el("span", null, label));
+  } else {
+    btn.textContent = label;
+  }
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (!btn.disabled) {
+      api?.refreshAll?.();
+    }
+  });
+  return btn;
+}
+
+function appendMultiActiveBadge(main, account, dashboard) {
+  const onlineHolders = accountHolders(account, dashboard).filter((holder) =>
+    isOnlineHolder(holder, dashboard),
+  );
+  const multi = multiActiveBadge(account);
+  if (onlineHolders.length < 2 && !multi) {
+    return;
+  }
+  const count = Math.max(2, onlineHolders.length);
+  const pill = el("span", "badge multi-active lane-2x", `${count}x`);
+  pill.title = multi?.title || `Active on ${count} sides`;
+  main.appendChild(pill);
+}
+
+function buildActiveChipPrimaryAction(options) {
   const {
     lane,
     account,
@@ -249,9 +308,45 @@ function buildActiveChipMain(main, options) {
     at,
     staleThresholdMinutes,
     api,
-    onInspect,
     needsSwitch,
+    prompt,
+    wording,
   } = options;
+  if (!lane.canSwitch || !lane.online) {
+    return null;
+  }
+  const candidate = candidateForLane({
+    lane,
+    accounts,
+    dashboard,
+    sides,
+    at,
+    staleThresholdMinutes,
+  });
+  if (needsSwitch && candidate) {
+    const labelOverride =
+      prompt?.to && sameEmail(prompt.to, candidate.email) ? wording?.button : null;
+    return buildLaneSwitchButton({
+      lane,
+      candidate,
+      accounts,
+      dashboard,
+      api,
+      variant: "switch",
+      labelOverride,
+    });
+  }
+  if (prompt && !prompt.to && prompt.unverified) {
+    return buildLaneRefreshButton({ lane, dashboard, at, api });
+  }
+  if (candidate && isBetterBurnCandidate(candidate, account, accounts)) {
+    return buildLaneSwitchButton({ lane, candidate, accounts, dashboard, api, variant: "rotate" });
+  }
+  return null;
+}
+
+function buildActiveChipMain(main, options) {
+  const { lane, account, accounts, dashboard, api, onInspect } = options;
   const label = uniqueName(account, accounts);
   const openBtn = el("button", "lane-account-btn");
   openBtn.type = "button";
@@ -260,36 +355,12 @@ function buildActiveChipMain(main, options) {
   openBtn.addEventListener("click", () => onInspect(account.email));
   main.appendChild(openBtn);
 
-  const onlineHolders = accountHolders(account, dashboard).filter((holder) =>
-    isOnlineHolder(holder, dashboard),
-  );
-  const multi = multiActiveBadge(account);
-  if (onlineHolders.length >= 2 || multi) {
-    const count = Math.max(2, onlineHolders.length);
-    const pill = el("span", "badge multi-active lane-2x", `${count}x`);
-    pill.title = multi?.title || `Active on ${count} sides`;
-    main.appendChild(pill);
-  }
+  appendMultiActiveBadge(main, account, dashboard);
 
   const actions = el("div", "lane-chip-actions");
-  if (lane.canSwitch && lane.online) {
-    const candidate = candidateForLane({
-      lane,
-      accounts,
-      dashboard,
-      sides,
-      at,
-      staleThresholdMinutes,
-    });
-    if (needsSwitch && candidate) {
-      actions.appendChild(
-        buildLaneSwitchButton({ lane, candidate, accounts, dashboard, api, variant: "switch" }),
-      );
-    } else if (candidate && isBetterBurnCandidate(candidate, account, accounts)) {
-      actions.appendChild(
-        buildLaneSwitchButton({ lane, candidate, accounts, dashboard, api, variant: "rotate" }),
-      );
-    }
+  const primaryAction = buildActiveChipPrimaryAction(options);
+  if (primaryAction) {
+    actions.appendChild(primaryAction);
   }
   if (lane.canRelease) {
     actions.appendChild(buildReleaseIconButton(lane, label, dashboard, api));
@@ -413,6 +484,14 @@ function buildChipFoot(lane, account, dashboard, at, showPaceTick) {
   return foot;
 }
 
+function resolveLanePrompt(lane, prompts) {
+  if (!lane.isLocal) {
+    return null;
+  }
+  const promptKey = lane.isNative ? null : lane.side;
+  return prompts.find((candidate) => candidate.side === promptKey) || null;
+}
+
 function buildLaneChip(lane, ctx) {
   const {
     accounts,
@@ -429,9 +508,9 @@ function buildLaneChip(lane, ctx) {
     ? accounts.find((candidate) => sameEmail(candidate.email, lane.liveAccount)) || null
     : null;
   const say = account ? sentence(account, at, dashboard, staleThresholdMinutes) : null;
-  const promptKey = lane.isLocal ? (lane.isNative ? null : lane.side) : undefined;
-  const hasPrompt =
-    promptKey !== undefined && prompts.some((candidate) => candidate.side === promptKey);
+  const prompt = resolveLanePrompt(lane, prompts);
+  const wording = prompt ? promptWording(prompt, accounts, at, staleThresholdMinutes) : null;
+  const hasPrompt = Boolean(prompt);
   const needsSwitch = Boolean(hasPrompt || say?.kind === "crit" || (account && spent(account)));
   const isIdle = !account && !lane.liveAccount && lane.online;
   const cls = [
@@ -461,6 +540,8 @@ function buildLaneChip(lane, ctx) {
       api,
       onInspect,
       needsSwitch,
+      prompt,
+      wording,
     }),
   );
   chip.appendChild(buildChipFoot(lane, account, dashboard, at, showPaceTick));
