@@ -4,6 +4,7 @@ using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -57,7 +58,16 @@ public sealed class SandboxEndpointsAndIntegrationTests
         rolesCheck.StatusCode.ShouldBe(HttpStatusCode.OK);
         JsonObject rolesBody = (await rolesCheck.Content.ReadFromJsonAsync<JsonObject>(ct))!;
         JsonArray switches = rolesBody["killSwitches"]!.AsArray();
-        switches.OfType<JsonObject>().Count(static s => s["scope"]!.GetValue<string>() == "organization" && s["writable"]!.GetValue<bool>()).ShouldBe(6);
+        string[] expectedOrgSwitches =
+        [
+            .. ConfigurationSwitchCatalog.Default.Switches
+                .Where(static sw => sw.CanExistAt(ConfigurationSwitchScope.Organization))
+                .Select(static sw => sw.Name),
+        ];
+        switches.OfType<JsonObject>()
+            .Where(static s => s["scope"]!.GetValue<string>() == "organization" && s["writable"]!.GetValue<bool>())
+            .Select(static s => s["name"]!.GetValue<string>())
+            .ShouldBe(expectedOrgSwitches, ignoreOrder: true);
         switches.OfType<JsonObject>().ShouldContain(static s => s["scope"]!.GetValue<string>() == "repository" && !s["writable"]!.GetValue<bool>() && s["exists"]!.GetValue<bool>());
 
         using HttpResponseMessage toggleResp = await client.PostAsJsonAsync("/api/kill-switches", new
