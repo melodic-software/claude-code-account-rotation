@@ -66,10 +66,6 @@ if [ "$explicit_binary" -eq 0 ]; then
   esac
   if [ -f "$arch_binary" ]; then
     binary="$arch_binary"
-  elif [ -f "$script_dir/claude-code-account-rotation-linux-x64" ]; then
-    binary="$script_dir/claude-code-account-rotation-linux-x64"
-  elif [ -f "$script_dir/claude-code-account-rotation-linux-arm64" ]; then
-    binary="$script_dir/claude-code-account-rotation-linux-arm64"
   else
     binary="$script_dir/claude-code-account-rotation"
   fi

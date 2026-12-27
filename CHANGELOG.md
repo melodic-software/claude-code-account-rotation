@@ -10,7 +10,9 @@ All notable changes to this project are documented in this file. The format foll
 
 - **Linux ARM64 release binary (`linux-arm64`):** `eng/publish-release-binaries.sh` now publishes
   `claude-code-account-rotation-linux-arm64` alongside `linux-x64` and `win-x64`, and
-  `follower-log` selects the architecture-matching sibling binary automatically.
+  `follower-log` selects the architecture-matching sibling binary (falling back to the neutral
+  `claude-code-account-rotation` name) when invoked without `--follower`. Leader-started WSL
+  sides continue to launch their configured `launch.executablePath`.
 
 ### Changed
 
