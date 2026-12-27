@@ -1,11 +1,16 @@
 using System.Net;
 using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
+using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Dashboard;
 
@@ -156,5 +161,97 @@ public sealed class DashboardBurnOrderParityTests
             .Single(static c => c.GetProperty("email").GetString() == noCredsEmail);
         card.GetProperty("hasCredentials").GetBoolean().ShouldBeFalse();
         card.GetProperty("isBurnNow").GetBoolean().ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task DashboardKeepsUnreadOfflineHeldAndCliLoggedOutLiveCardsContiguousBeforeExhaustedAndIdleUnread()
+    {
+        const string usableEmail = "usable@example.com";
+        const string offlineHeldEmail = "mmm-offline-held@example.com";
+        const string loggedOutLiveEmail = "zzz-live-loggedout@example.com";
+        const string exhaustedCardEmail = "exhausted@example.com";
+        const string idleUnreadEmail = "aaa-idle-unread@example.com";
+
+        FakePeerRotationInstance offlineSide = new(SideName.Wsl.Value)
+        {
+            DashboardError = "the distribution is not running",
+        };
+        await using AppFactory factory = new(sharedStore: true);
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(
+            new PeerRegistry([new Peer(offlineSide, null, factory.ProfilesRoot)])));
+
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        await factory.WriteStateFileAsync(loggedOutLiveEmail, Token);
+        await CredentialFiles.WriteAsync(factory.LiveDirectory, "live-token", Token);
+        _ = await factory.ParkedProfileAsync(usableEmail, "tok-usable", Token);
+        _ = await factory.ParkedProfileAsync(exhaustedCardEmail, "tok-exhausted", Token);
+        _ = await factory.ParkedProfileAsync(idleUnreadEmail, "tok-idle", Token);
+        await factory.HeldProfileAsync(
+            offlineHeldEmail,
+            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("tok-held").Fingerprint, now.AddMinutes(-10)),
+            Token);
+
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            _ => new Roster([
+                new RosterEntry(AccountEmail.Parse(idleUnreadEmail).Value),
+                new RosterEntry(AccountEmail.Parse(exhaustedCardEmail).Value),
+                new RosterEntry(AccountEmail.Parse(loggedOutLiveEmail).Value),
+                new RosterEntry(AccountEmail.Parse(offlineHeldEmail).Value),
+                new RosterEntry(AccountEmail.Parse(usableEmail).Value),
+            ]),
+            Token);
+
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        quota.RecordSnapshot(new UsageSnapshot(
+            AccountEmail.Parse(usableEmail).Value,
+            now.AddMinutes(-5),
+            QuotaSource.OnDemandRefresh,
+            [new UsageLimit("weekly_all", LimitKind.WeeklyAll, "weekly", 25, "ok", now.AddDays(3), null, IsActive: true)],
+            ExtraUsage: null));
+        quota.RecordSnapshot(new UsageSnapshot(
+            AccountEmail.Parse(exhaustedCardEmail).Value,
+            now.AddMinutes(-5),
+            QuotaSource.OnDemandRefresh,
+            [new UsageLimit("weekly_all", LimitKind.WeeklyAll, "weekly", 100, "critical", now.AddHours(6), null, IsActive: true)],
+            ExtraUsage: null));
+
+        CliLogoutMonitor logoutMonitor = factory.Services.GetRequiredService<CliLogoutMonitor>();
+        logoutMonitor.ObservePair();
+        File.Delete(Path.Combine(factory.LiveDirectory, CredentialFiles.FileName));
+        await logoutMonitor.ObserveTokenAbsenceAsync(Token);
+
+        using HttpClient client = factory.CreateClient();
+        using var dashDoc = JsonDocument.Parse(
+            await client.GetStringAsync(new Uri("/api/dashboard", UriKind.Relative), Token));
+
+        List<JsonElement> cards = [.. dashDoc.RootElement.GetProperty("accounts").EnumerateArray()];
+        cards.Select(static c => c.GetProperty("email").GetString()).ShouldBe([
+            usableEmail,
+            offlineHeldEmail,
+            loggedOutLiveEmail,
+            exhaustedCardEmail,
+            idleUnreadEmail,
+        ]);
+
+        JsonElement offlineCard = cards.Single(static c => c.GetProperty("email").GetString() == offlineHeldEmail);
+        offlineCard.GetProperty("standing").GetString().ShouldBe("unread");
+        offlineCard.GetProperty("heldAway").GetBoolean().ShouldBeTrue();
+
+        JsonElement loggedOutCard = cards.Single(static c => c.GetProperty("email").GetString() == loggedOutLiveEmail);
+        loggedOutCard.GetProperty("standing").GetString().ShouldBe("unread");
+        loggedOutCard.GetProperty("isLive").GetBoolean().ShouldBeTrue();
+        loggedOutCard.GetProperty("cliLoggedOut").GetString().ShouldNotBeNullOrWhiteSpace();
+        loggedOutCard.GetProperty("isBurnNow").GetBoolean().ShouldBeFalse();
+
+        string[] groupKeys =
+        [
+            .. cards.Select(static c =>
+                c.GetProperty("standing").GetString() == "unread"
+                && (c.GetProperty("isLive").GetBoolean() || c.GetProperty("heldAway").GetBoolean())
+                    ? "unread-in-use"
+                    : c.GetProperty("standing").GetString()!),
+        ];
+        groupKeys.ShouldBe(["usable", "unread-in-use", "unread-in-use", "exhausted", "unread"]);
     }
 }

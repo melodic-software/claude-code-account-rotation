@@ -176,4 +176,42 @@ public sealed class BurnOrderPlannerTests
             ConflictPolicy.AllowOverlap);
         rankedWithOverlap.Select(static entry => entry.Email).ShouldBe([live.Email, idle.Email]);
     }
+
+    [Fact]
+    public void InUseOrderingKeepsUnreadOfflineAndLoggedOutHoldersContiguousWithoutAffectingCiOrBurnNow()
+    {
+        BurnCandidate usable = new(Email("usable@example.com"), false, [Weekly(30, TimeSpan.FromDays(2))], InUse: true);
+        BurnCandidate unreadOfflineHeld = new(Email("mmm-offline@example.com"), false, [], InUse: true);
+        BurnCandidate unreadLoggedOutLive = new(Email("zzz-loggedout@example.com"), false, [], CliLoggedOut: true, InUse: true);
+        BurnCandidate exhausted = new(Email("exhausted@example.com"), false, [Weekly(100, TimeSpan.FromHours(6))]);
+        BurnCandidate unreadIdle = new(Email("aaa-idle@example.com"), false, []);
+
+        IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(
+            [unreadIdle, exhausted, unreadLoggedOutLive, unreadOfflineHeld, usable],
+            fleetHolders: null,
+            _now);
+
+        ranked.Select(static item => item.Candidate.Email.Value).ShouldBe([
+            "usable@example.com",
+            "mmm-offline@example.com",
+            "zzz-loggedout@example.com",
+            "exhausted@example.com",
+            "aaa-idle@example.com",
+        ]);
+        ranked[0].IsHeldLiveOnOnlineSide.ShouldBeFalse();
+        ranked[0].IsBurnNow.ShouldBeTrue();
+        ranked[1].IsInUse.ShouldBeTrue();
+        ranked[1].IsHeldLiveOnOnlineSide.ShouldBeFalse();
+        ranked[2].IsInUse.ShouldBeTrue();
+        ranked[2].IsHeldLiveOnOnlineSide.ShouldBeFalse();
+        ranked[4].IsInUse.ShouldBeFalse();
+
+        BurnOrderPlanner.SelectNextCiAccount(
+            [usable],
+            activeLocalHolders: null,
+            excluded: null,
+            _now,
+            conflictPolicy: ConflictPolicy.AvoidLiveHolders)
+            .ShouldBe(usable.Email);
+    }
 }

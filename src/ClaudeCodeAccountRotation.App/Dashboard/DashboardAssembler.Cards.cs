@@ -189,7 +189,8 @@ internal sealed partial class DashboardAssembler
             HasStoredCiToken: card.Roster?.CiTokenStoredOn is not null,
             HasStoredApiKey: card.Roster?.ConsoleApiKeySetOn is not null,
             ApiCreditExhausted: card.Roster is RosterEntry entry && ApiCreditPool.IsExhausted(entry, capturedAt),
-            RosterOrder: rosterOrder.TryGetValue(card.Email, out int order) ? order : int.MaxValue);
+            RosterOrder: rosterOrder.TryGetValue(card.Email, out int order) ? order : int.MaxValue,
+            InUse: shown.IsLive || shown.HeldAway);
     }
 
     private static CiRecommendationsView BuildCiRecommendations(
