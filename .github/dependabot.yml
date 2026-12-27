@@ -13,17 +13,38 @@ updates:
     cooldown:
       default-days: 7
       exclude:
-        - actions/*
-        - github/*
-        - anthropics/*
+        - "melodic-software/*"
+        - "actions/*"
+        - "github/*"
+        - "dependabot/*"
+        - "microsoft/*"
+        - "azure/*"
+        - "anthropics/*"
+        - "google/*"
+        - "google-github-actions/*"
+        - "openai/*"
     # A dependency joins the first group that matches it, so a vendor major falls through to github-actions.
     # https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference
     groups:
-      vendor-actions:
+      platform-actions:
         patterns:
-          - actions/*
-          - github/*
-          - anthropics/*
+          - "melodic-software/*"
+          - "actions/*"
+          - "github/*"
+          - "dependabot/*"
+          - "microsoft/*"
+          - "azure/*"
+          - "anthropics/*"
+          - "google/*"
+          - "google-github-actions/*"
+          - "openai/*"
+        update-types: [minor, patch]
+      ecosystem-actions:
+        patterns:
+          - "astral-sh/*"
+          - "docker/*"
+          - "pulumi/*"
+          - "tailscale/*"
         update-types: [minor, patch]
       github-actions:
         patterns:
