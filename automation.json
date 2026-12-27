@@ -4,6 +4,7 @@
   "checks": {
     "languages": ["dotnet", "javascript", "shell", "markdown", "yaml"],
     "affectedTestCommand": "dotnet run --project tests/ClaudeCodeAccountRotation.Core.Tests -c Release --no-build && dotnet run --project tests/ClaudeCodeAccountRotation.App.Tests -c Release --no-build",
+    "prePrCommand": "bash eng/pre-pr-check.sh",
     "runChecks": {
       "commentLintMaxFindings": 0
     },
