@@ -21,7 +21,7 @@ internal sealed record DashboardView(
     IReadOnlyList<AlertView> Alerts,
     DateTimeOffset? AlertsComputedAt,
     IReadOnlyList<decimal> AlertThresholds,
-    IReadOnlyList<string> TokenOnlyRolePrefixes,
+    IReadOnlyList<string>? TokenOnlyRolePrefixes,
     LaneCatalogView LaneCatalog,
     ApiKeyAutoRotationView? ApiKeyAutoRotation = null,
     string? MachineLabel = null,

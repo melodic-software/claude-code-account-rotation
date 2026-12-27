@@ -200,7 +200,7 @@ test("themed scrollbars, motion-safe flash, staleness tiers, explainer popovers,
   assert.ok(drawerCss.includes(".explainer-trigger"));
 });
 
-test("wwwroot JS and CSS files forbid rejected glossary identifiers", () => {
+test("wwwroot JS and CSS files block reintroducing removed rejected glossary identifiers", () => {
   const assetFiles = collectFiles(WWWROOT, new Set([".js", ".css"]));
   const forbidden = [
     /\blineage\b/i,

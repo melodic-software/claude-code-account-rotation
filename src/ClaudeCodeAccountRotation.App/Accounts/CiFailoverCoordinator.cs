@@ -109,7 +109,7 @@ internal sealed partial class CiFailoverCoordinator(
             await PublishLimitEventAsync(eventType, entry, worstOpen, policy, new CiAccountSearch(roster, now), cancellationToken);
         }
 
-        List<CiRole> autoEligibleRoles = AutoRotatableRoles(entry, policy);
+        List<CiRole> autoEligibleRoles = await AutoRotatableRolesAsync(entry, policy, cancellationToken);
         if (autoEligibleRoles.Count == 0)
         {
             return null;
@@ -156,13 +156,29 @@ internal sealed partial class CiFailoverCoordinator(
         return result;
     }
 
-    private List<CiRole> AutoRotatableRoles(RosterEntry entry, CiAutomationOptions policy) =>
-    [
-        .. entry.CiRoles
-            .Where(assignment => (policy.OAuthCiAutoRotationEnabled && assignment.HasToken)
-                || (policy.ApiKeyAutoRotationEnabled && IsRotatableKey(assignment)))
-            .Select(static assignment => assignment.Role),
-    ];
+    private async Task<List<CiRole>> AutoRotatableRolesAsync(
+        RosterEntry entry,
+        CiAutomationOptions policy,
+        CancellationToken cancellationToken)
+    {
+        Func<CiRole, bool> isKeyed = ci.LaneCatalog.IsKeyedNow;
+        if (policy.ApiKeyAutoRotationEnabled
+            && entry.CiRoles.Any(static assignment => assignment.HasKey && assignment.Role.KeySecret is not null))
+        {
+            Result<WriteKeying, string> keying = await ci.LaneCatalog.KeyingForWriteAsync(cancellationToken);
+            isKeyed = keying.IsSuccess && keying.Value.KeyHalfRefusal is null
+                ? keying.Value.IsKeyed
+                : static _ => false;
+        }
+
+        return
+        [
+            .. entry.CiRoles
+                .Where(assignment => (policy.OAuthCiAutoRotationEnabled && assignment.HasToken)
+                    || (policy.ApiKeyAutoRotationEnabled && IsRotatableKey(assignment, isKeyed)))
+                .Select(static assignment => assignment.Role),
+        ];
+    }
 
     private static bool RotatedEveryRole(SmartRotateResult result) =>
         result is { RotatedCount: > 0, Failed: 0, SkippedRoles.Count: 0, Refusal: null, RateLimited: false };
@@ -175,7 +191,7 @@ internal sealed partial class CiFailoverCoordinator(
     {
         Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
         return roster.Find(account) is RosterEntry entry
-            && AutoRotatableRoles(entry, policy).Exists(rotatedRoles.Contains);
+            && (await AutoRotatableRolesAsync(entry, policy, cancellationToken)).Exists(rotatedRoles.Contains);
     }
 
     public async Task<SmartRotateResult> SmartRotateAsync(
@@ -245,8 +261,8 @@ internal sealed partial class CiFailoverCoordinator(
             $"rotatedCount={Rotated} skippedCount={Skipped} failed={Failed} refusal={Refusal}");
     }
 
-    private bool IsRotatableKey(CiRoleAssignment assignment) =>
-        assignment.HasKey && assignment.Role.KeySecret is not null && ci.LaneCatalog.IsKeyedNow(assignment.Role);
+    private static bool IsRotatableKey(CiRoleAssignment assignment, Func<CiRole, bool> isKeyed) =>
+        assignment.HasKey && assignment.Role.KeySecret is not null && isKeyed(assignment.Role);
 
     private async Task PublishLimitEventAsync(
         string eventType,

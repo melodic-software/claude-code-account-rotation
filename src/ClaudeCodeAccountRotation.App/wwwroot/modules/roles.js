@@ -533,9 +533,10 @@ export function newRoleItem(prefix, where, check, tokenOnly) {
     };
   }
   const item = { prefix: name, organization: place };
-  const secrets = (tokenOnly || []).includes(name)
-    ? [`${name}_CLAUDE_CODE_OAUTH_TOKEN`]
-    : [`${name}_CLAUDE_CODE_OAUTH_TOKEN`, `${name}_CLAUDE_API_KEY`];
+  const secrets =
+    Array.isArray(tokenOnly) && !tokenOnly.includes(name)
+      ? [`${name}_CLAUDE_CODE_OAUTH_TOKEN`, `${name}_CLAUDE_API_KEY`]
+      : [`${name}_CLAUDE_CODE_OAUTH_TOKEN`];
   const listed = (secret) =>
     (check?.roles || []).some(
       (role) =>
@@ -559,7 +560,7 @@ export function newRoleItem(prefix, where, check, tokenOnly) {
 
 export function typedRoleNeedsKey(prefix, tokenOnly) {
   const name = (prefix || "").trim().toUpperCase();
-  return Boolean(name) && !(tokenOnly || []).includes(name);
+  return Boolean(name) && Array.isArray(tokenOnly) && !tokenOnly.includes(name);
 }
 
 export function limitStopSources(picked, accounts, email) {

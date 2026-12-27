@@ -411,7 +411,7 @@ public sealed class RosterCiRoleEndpointTests
         JsonObject dashboard = await DashboardAsync(client);
         JsonNode role = RosterOf(dashboard)["ciRoles"]!.AsArray().Single()!;
 
-        dashboard["tokenOnlyRolePrefixes"]!.AsArray().ShouldBeEmpty();
+        dashboard["tokenOnlyRolePrefixes"].ShouldBeNull();
         role["keySecret"].ShouldBeNull();
         role["keySetOn"].ShouldBeNull();
     }

@@ -210,8 +210,15 @@ internal sealed partial class ApiKeyAutoRotationCoordinator
             return;
         }
 
-        List<CiRole> rolesToPush = [.. check.Roles.Where(role =>
-            roster.HolderOf(role, keyHalf: true) is RosterEntry holder && holder.Email != account.Email)];
+        List<CiRole> unheldRoles = [.. check.Roles.Where(role => roster.HolderOf(role, keyHalf: true) is null)];
+        if (unheldRoles.Count > 0)
+        {
+            string missing = string.Join(", ", unheldRoles.Select(static role => role.Name));
+            pass.Notes.Add($"Did not re-enable {CostGate.Name} in {check.Organization}: keyed role(s) without a recorded key holder ({missing}) must be assigned manually.");
+            return;
+        }
+
+        List<CiRole> rolesToPush = [.. check.Roles.Where(role => roster.HolderOf(role, keyHalf: true)!.Email != account.Email)];
         bool everyRoleHoldsTheKey = await PushFreshKeyAsync(
             pass,
             check,

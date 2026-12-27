@@ -119,5 +119,13 @@ public sealed class LaneCatalogConfigurationTests : IDisposable
 
         _workspace.Validate(_workspace.Defaults() with { TokenOnlyRolePrefixes = ["9INVALID"] })
             .Error.ShouldContain("tokenOnlyRolePrefixes");
+
+        foreach (string blankJson in new[] { """{"tokenOnlyRolePrefixes": [""]}""", """{"tokenOnlyRolePrefixes": [" "]}""" })
+        {
+            Result<ClaudeCodeAccountRotationConfiguration, string> blankLoaded = await _workspace.LoadAsync(blankJson);
+            blankLoaded.IsSuccess.ShouldBeTrue(blankLoaded.IsFailure ? blankLoaded.Error : string.Empty);
+            blankLoaded.Value.TokenOnlyRolePrefixes.ShouldBe([""]);
+            _workspace.Validate(blankLoaded.Value).Error.ShouldContain("tokenOnlyRolePrefixes");
+        }
     }
 }

@@ -20,16 +20,33 @@ internal sealed class LaneCatalogStore(ClaudeCodeAccountRotationConfiguration co
 
     public bool IsKeyedNow(CiRole role) => KeyedBy(Snapshot.Catalog)(role);
 
-    public IReadOnlyList<string> TokenOnlyPrefixes(LaneCatalog? catalog) => catalog is null
-        ? [.. (configuration.TokenOnlyRolePrefixes ?? [])
-            .Where(static prefix => !string.IsNullOrWhiteSpace(prefix))
-            .Select(static prefix => prefix.Trim().ToUpperInvariant())
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Order(StringComparer.Ordinal)]
-        : [.. catalog.Roles
-            .Where(role => catalog.IsKeyed(new CiRole(role.Prefix, CiSecretScope.Organization, catalog.Organization)) == false)
-            .Select(static role => role.Prefix)
-            .Order(StringComparer.Ordinal)];
+    public IReadOnlyList<string>? TokenOnlyPrefixes(LaneCatalog? catalog)
+    {
+        if (catalog is LaneCatalog loaded)
+        {
+            return
+            [
+                .. loaded.Roles
+                    .Where(role => loaded.IsKeyed(new CiRole(role.Prefix, CiSecretScope.Organization, loaded.Organization)) == false)
+                    .Select(static role => role.Prefix)
+                    .Order(StringComparer.Ordinal),
+            ];
+        }
+
+        if (configuration.TokenOnlyRolePrefixes is null)
+        {
+            return null;
+        }
+
+        return
+        [
+            .. configuration.TokenOnlyRolePrefixes
+                .Where(static prefix => !string.IsNullOrWhiteSpace(prefix))
+                .Select(static prefix => prefix.Trim().ToUpperInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Order(StringComparer.Ordinal),
+        ];
+    }
 
     public bool IsExtra(CiRole role)
     {
