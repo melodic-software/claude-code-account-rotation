@@ -6,9 +6,9 @@ using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
-using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -195,7 +195,7 @@ internal static partial class AutomationEndpoints
             machineId = local.Id,
             machineLabel = local.Label,
             localSide = local.Side,
-            version = dash.Version ?? AppComposition.Version,
+            version = dash.Version ?? AppVersion.Current,
             activeSides,
             peers,
             notices,

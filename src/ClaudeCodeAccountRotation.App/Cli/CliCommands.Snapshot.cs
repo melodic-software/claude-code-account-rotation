@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -230,7 +229,7 @@ internal static partial class CliSnapshotCommand
             JsonText.NonBlank(roster, "consoleApiKeySetOn") is not null,
             JsonText.NonBlank(roster, "ciTokenStoredOn") is not null,
             JsonText.NonBlank(roster, "costSettingsConfirmedOn") is not null,
-            JsonText.Int(roster, "apiCreditResetDay"),
+            JsonText.ReadInt32(roster, "apiCreditResetDay"),
             maps.SecondaryHolders.GetValueOrDefault(rawEmail));
     }
 

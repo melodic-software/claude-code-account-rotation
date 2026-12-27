@@ -1,11 +1,12 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Switching;
 using StatusAnswer = ClaudeCodeAccountRotation.Core.Result<
-    ClaudeCodeAccountRotation.App.Switching.PeerV2Protocol.PeerV2ImportStatusView,
+    ClaudeCodeAccountRotation.App.Adapters.Peers.PeerV2Protocol.PeerV2ImportStatusView,
     string>;
 
 namespace ClaudeCodeAccountRotation.App.Switching;

@@ -1,5 +1,3 @@
-using ClaudeCodeAccountRotation.Core.Accounts;
-
 namespace ClaudeCodeAccountRotation.Core.Identity;
 
 public readonly record struct SessionFamilyId(string Value)
@@ -39,7 +37,7 @@ public readonly record struct SessionFamilyId(string Value)
             return Failure(characterError);
         }
 
-        return BrowserProfileDirectory.IsReservedDeviceName(value)
+        return SegmentCharacters.IsReservedDeviceName(value)
             ? Failure("a session family id must not be a reserved device name")
             : Result<SessionFamilyId, string>.Success(new SessionFamilyId(value));
     }

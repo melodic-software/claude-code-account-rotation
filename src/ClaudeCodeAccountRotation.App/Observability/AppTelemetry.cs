@@ -2,13 +2,7 @@ using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Security.Cryptography;
 using System.Text;
-using ClaudeCodeAccountRotation.App.Fleet;
-using ClaudeCodeAccountRotation.App.Hosting;
-using ClaudeCodeAccountRotation.App.Quota;
-using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core.Configuration;
-using ClaudeCodeAccountRotation.Core.Fleet;
-using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.AspNetCore.Http;
 
 namespace ClaudeCodeAccountRotation.App.Observability;
@@ -27,8 +21,8 @@ internal sealed class AppTelemetry : IDisposable
         ObservabilityOptions effective = options ?? ObservabilityOptions.Default;
         _hashAccountEmails = effective.HashAccountEmailsInMetrics;
 
-        ActivitySource = new ActivitySource(SourceName, AppComposition.Version);
-        Meter = new Meter(SourceName, AppComposition.Version);
+        ActivitySource = new ActivitySource(SourceName, AppVersion.Current);
+        Meter = new Meter(SourceName, AppVersion.Current);
         _localActivityListener = CreateListener((spanRingBuffer ?? new LocalSpanRingBuffer()).Record);
         ActivitySource.AddActivityListener(_localActivityListener);
 
@@ -130,19 +124,18 @@ internal sealed class AppTelemetry : IDisposable
         SwitchDurationMs.Record(elapsedMs, tags);
     }
 
-    public void RecordRefreshOutcome(RefreshOutcome outcome)
+    public void RecordRefreshAttempt(string kind, bool isRateLimited, string? failureReason)
     {
-        ArgumentNullException.ThrowIfNull(outcome);
-        RefreshAttemptsTotal.Add(1, new KeyValuePair<string, object?>("kind", outcome.Kind.ToString()));
-        if (outcome.Kind == RefreshOutcomeKind.RateLimited)
+        ArgumentException.ThrowIfNullOrWhiteSpace(kind);
+        RefreshAttemptsTotal.Add(1, new KeyValuePair<string, object?>("kind", kind));
+        if (isRateLimited)
         {
             Http429LockoutsTotal.Add(1);
         }
 
-        if (outcome.Kind != RefreshOutcomeKind.Read)
+        if (failureReason is not null)
         {
-            string reason = RefreshFailureReasons.ToWireCode(outcome.EffectiveFailureReason) ?? outcome.Kind.ToString();
-            RefreshFailuresTotal.Add(1, new KeyValuePair<string, object?>("reason", reason));
+            RefreshFailuresTotal.Add(1, new KeyValuePair<string, object?>("reason", failureReason));
         }
     }
 
@@ -162,55 +155,18 @@ internal sealed class AppTelemetry : IDisposable
         GhRequeuedRunsTotal.Add(count, new KeyValuePair<string, object?>("repository", repository));
     }
 
-    public void RegisterGauges(
-        QuotaState quota,
-        TimeProvider clock,
-        CiLaneAttributionStore attribution,
-        RemotePeerRegistry? remotePeers = null,
-        PeerTelemetryCache? peerTelemetry = null)
+    internal bool TryBeginRegisterGauges()
     {
-        ArgumentNullException.ThrowIfNull(quota);
-        ArgumentNullException.ThrowIfNull(clock);
-        ArgumentNullException.ThrowIfNull(attribution);
-
         lock (_gaugeLock)
         {
             if (_gaugesRegistered)
             {
-                return;
+                return false;
             }
 
             _gaugesRegistered = true;
+            return true;
         }
-
-        _ = Meter.CreateObservableGauge<double>(
-            "account_usage_weekly_percent",
-            () => ObserveWeeklyUsage(quota, clock),
-            unit: "%",
-            description: "Current open 7-day quota utilization percentage per account.");
-
-        _ = Meter.CreateObservableGauge<double>(
-            "account_staleness_seconds",
-            () => ObserveAccountStaleness(quota, clock),
-            unit: "s",
-            description: "Age in seconds since the latest usage snapshot per account.");
-
-        _ = Meter.CreateObservableGauge<int>(
-            "peer_online",
-            () => ObservePeerOnline(remotePeers, peerTelemetry),
-            description: "Whether each paired remote peer is currently online (1) or offline (0).");
-
-        _ = Meter.CreateObservableGauge<double>(
-            "peer_sync_lag_seconds",
-            () => ObservePeerSyncLag(remotePeers, peerTelemetry, clock),
-            unit: "s",
-            description: "Seconds elapsed since each paired remote peer last synced.");
-
-        _ = Meter.CreateObservableGauge<double>(
-            "ci_lane_usage_delta_percent",
-            () => ObserveCiLaneAttribution(attribution, clock),
-            unit: "%",
-            description: "7-day attributed weekly quota delta percentage per CI role.");
     }
 
     internal static ActivityListener CreateListener(Action<Activity> onStopped) => new()
@@ -222,94 +178,6 @@ internal sealed class AppTelemetry : IDisposable
         SampleUsingParentId = static (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllDataAndRecorded,
         ActivityStopped = onStopped,
     };
-
-    private IEnumerable<Measurement<double>> ObserveWeeklyUsage(QuotaState quota, TimeProvider clock)
-    {
-        DateTimeOffset now = clock.GetUtcNow();
-        foreach (UsageSnapshot snapshot in quota.AllLatest())
-        {
-            UsageLimit? weekly = OpenUsageLimits.Weekly(snapshot.Limits, now);
-            if (weekly is not null)
-            {
-                yield return new Measurement<double>(
-                    weekly.Percent,
-                    new KeyValuePair<string, object?>("account", AccountTag(snapshot.Account.Value)));
-            }
-        }
-    }
-
-    private IEnumerable<Measurement<double>> ObserveAccountStaleness(QuotaState quota, TimeProvider clock)
-    {
-        DateTimeOffset now = clock.GetUtcNow();
-        foreach (UsageSnapshot snapshot in quota.AllLatest())
-        {
-            double ageSeconds = Math.Max(0.0, (now - snapshot.CapturedAt).TotalSeconds);
-            yield return new Measurement<double>(
-                ageSeconds,
-                new KeyValuePair<string, object?>("account", AccountTag(snapshot.Account.Value)));
-        }
-    }
-
-    private static IEnumerable<Measurement<int>> ObservePeerOnline(RemotePeerRegistry? remotePeers, PeerTelemetryCache? peerTelemetry)
-    {
-        if (remotePeers is null || peerTelemetry is null)
-        {
-            yield break;
-        }
-
-        foreach (MachineId machine in remotePeers.All.Select(static peer => peer.Machine))
-        {
-            PeerTelemetrySnapshot? snapshot = peerTelemetry.TryGet(machine);
-            int online = snapshot is { Online: true } ? 1 : 0;
-            yield return new Measurement<int>(
-                online,
-                new KeyValuePair<string, object?>("peer", machine.Value));
-        }
-    }
-
-    private static IEnumerable<Measurement<double>> ObservePeerSyncLag(
-        RemotePeerRegistry? remotePeers,
-        PeerTelemetryCache? peerTelemetry,
-        TimeProvider clock)
-    {
-        if (remotePeers is null || peerTelemetry is null)
-        {
-            yield break;
-        }
-
-        DateTimeOffset now = clock.GetUtcNow();
-        foreach (MachineId machine in remotePeers.All.Select(static peer => peer.Machine))
-        {
-            PeerTelemetrySnapshot? snapshot = peerTelemetry.TryGet(machine);
-            if (snapshot?.LastSyncedAt is DateTimeOffset syncedAt)
-            {
-                double lag = Math.Max(0.0, (now - syncedAt).TotalSeconds);
-                yield return new Measurement<double>(
-                    lag,
-                    new KeyValuePair<string, object?>("peer", machine.Value));
-            }
-        }
-    }
-
-    private static IEnumerable<Measurement<double>> ObserveCiLaneAttribution(CiLaneAttributionStore attribution, TimeProvider clock)
-    {
-        IReadOnlyList<CiLaneAttributionSummary> summary;
-        try
-        {
-            summary = attribution.GetSummary(TimeSpan.FromDays(7), clock.GetUtcNow());
-        }
-        catch (ObjectDisposedException)
-        {
-            yield break;
-        }
-
-        foreach (CiLaneAttributionSummary entry in summary)
-        {
-            yield return new Measurement<double>(
-                entry.DeltaPercent,
-                new KeyValuePair<string, object?>("role", entry.Role));
-        }
-    }
 
     public void Dispose()
     {

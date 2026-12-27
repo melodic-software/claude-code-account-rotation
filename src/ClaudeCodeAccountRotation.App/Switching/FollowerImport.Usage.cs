@@ -56,13 +56,13 @@ internal sealed partial class FollowerImport
             _sync.Release();
         }
 
-        Quota.LiveRead liveRead;
+        Quota.State.LiveRead liveRead;
         try
         {
-            liveRead = await Quota.LiveUsageRead.ReadAsync(
+            liveRead = await Quota.State.LiveUsageRead.ReadAsync(
                 cli,
                 usage,
-                new Quota.LiveUsageSeat(email, live.AccessToken, async token => (await _stateFile.ReadAccountBlockAsync(token))?.Email),
+                new Quota.State.LiveUsageSeat(email, live.AccessToken, async token => (await _stateFile.ReadAccountBlockAsync(token))?.Email),
                 _logger,
                 cancellationToken,
                 allowEndpointFallback: !tokenExpired);

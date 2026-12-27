@@ -1,4 +1,5 @@
 using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 

@@ -33,7 +33,7 @@ public static class SwitchPlanner
 
         AccountEmail? outgoing = input.Live.HasCredentials ? liveEmail : null;
         string? outgoingFolderPath = outgoing is AccountEmail parkedAs
-            ? input.OutgoingFolderPathOverride ?? Path.Combine(input.ProfilesRoot, ProfileFolderName.FromEmail(parkedAs))
+            ? input.OutgoingFolderPathOverride ?? CombineProfilePath(input.ProfilesRoot, ProfileFolderName.FromEmail(parkedAs))
             : null;
 
         return Result<SwitchPlan, SwitchRefusal>.Success(new SwitchPlan(
@@ -44,12 +44,118 @@ public static class SwitchPlanner
             input.Target.Account));
     }
 
-    public static bool SameDirectory(string first, string second)
+    public static bool SameDirectory(string first, string second, bool caseInsensitive = false)
     {
-        string left = Path.TrimEndingDirectorySeparator(Path.GetFullPath(first));
-        string right = Path.TrimEndingDirectorySeparator(Path.GetFullPath(second));
-        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        string left = NormalizeDirectoryPath(first);
+        string right = NormalizeDirectoryPath(second);
+        StringComparison comparison = caseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         return string.Equals(left, right, comparison);
+    }
+
+    internal static string CombineProfilePath(string profilesRoot, string folderName)
+    {
+        ArgumentNullException.ThrowIfNull(profilesRoot);
+        ArgumentNullException.ThrowIfNull(folderName);
+        char separator = profilesRoot.Contains('\\', StringComparison.Ordinal) ? '\\' : '/';
+        string trimmedRoot = TrimTrailingSeparators(profilesRoot);
+        if (trimmedRoot.Length == 0)
+        {
+            return folderName;
+        }
+
+        return trimmedRoot[^1] is '/' or '\\'
+            ? trimmedRoot + folderName
+            : trimmedRoot + separator + folderName;
+    }
+
+    internal static string NormalizeDirectoryPath(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return string.Empty;
+        }
+
+        string unified = path.Replace('\\', '/');
+        (string prefix, string remainder, bool isRooted) = SplitPathRoot(unified);
+        string joined = string.Join('/', NormalizeSegments(remainder, isRooted));
+        return prefix + joined;
+    }
+
+    private static (string Prefix, string Remainder, bool IsRooted) SplitPathRoot(string unified)
+    {
+        if (unified.StartsWith("//", StringComparison.Ordinal))
+        {
+            return ("//", unified.TrimStart('/'), true);
+        }
+
+        if (unified.StartsWith('/'))
+        {
+            return ("/", unified[1..], true);
+        }
+
+        if (unified.Length >= 2 && char.IsAsciiLetter(unified[0]) && unified[1] == ':')
+        {
+            string drive = unified[..2];
+            bool driveRooted = unified.Length > 2 && unified[2] == '/';
+            string prefix = driveRooted ? drive + "/" : drive;
+            return (prefix, unified[2..].TrimStart('/'), driveRooted);
+        }
+
+        return (string.Empty, unified, false);
+    }
+
+    private static List<string> NormalizeSegments(string remainder, bool isRooted)
+    {
+        List<string> segments = [];
+        foreach (string rawSegment in remainder.Split('/', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (string.Equals(rawSegment, ".", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (string.Equals(rawSegment, "..", StringComparison.Ordinal))
+            {
+                ApplyParentSegment(segments, isRooted);
+                continue;
+            }
+
+            segments.Add(rawSegment);
+        }
+
+        return segments;
+    }
+
+    private static void ApplyParentSegment(List<string> segments, bool isRooted)
+    {
+        if (segments.Count > 0 && !string.Equals(segments[^1], "..", StringComparison.Ordinal))
+        {
+            segments.RemoveAt(segments.Count - 1);
+            return;
+        }
+
+        if (!isRooted)
+        {
+            segments.Add("..");
+        }
+    }
+
+    private static string TrimTrailingSeparators(string path)
+    {
+        int end = path.Length;
+        while (end > 1 && path[end - 1] is '/' or '\\')
+        {
+            if (end == 3 && char.IsAsciiLetter(path[0]) && path[1] == ':')
+            {
+                break;
+            }
+
+            end--;
+        }
+
+        return path[..end];
     }
 
     private static SwitchRefusal? LiveSideRefusal(SwitchPlanningInput input, AccountEmail? liveEmail)
@@ -65,7 +171,7 @@ public static class SwitchPlanner
             return SwitchRefusal.LiveIdentityUnverified;
         }
 
-        if (SameDirectory(input.Target.FolderPath, input.Live.LiveConfigDirectory))
+        if (SameDirectory(input.Target.FolderPath, input.Live.LiveConfigDirectory, input.CaseInsensitivePaths))
         {
             return SwitchRefusal.TargetIsLiveDirectory;
         }

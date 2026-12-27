@@ -3,6 +3,7 @@ using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Endpoints;
@@ -700,7 +701,7 @@ public sealed class RemotePeerSwitchTests
                 new RemotePeerSwitchStorage(Pairs, Profiles, Journal, _gate, Options)
                 {
                     Logins = ActiveLogin,
-                    Recovery = new RecoveryFiles(Options, Pairs, Profiles, quota, NullLogger<RecoveryFiles>.Instance),
+                    Recovery = new RecoveryFiles(Options.AppDataDirectory, Pairs, Profiles, quota, NullLogger<RecoveryFiles>.Instance, remote.Clock),
                     Quota = quota,
                 },
                 remote.Clock);

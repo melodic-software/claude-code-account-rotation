@@ -2,6 +2,7 @@ using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
@@ -104,7 +105,7 @@ public sealed class GhSecretWriterTests : IDisposable
             [typeof(UnavailableCiSecretWriter)] = new UnavailableCiSecretWriter("the GitHub CLI (gh) was not found on PATH"),
             [typeof(SandboxCiSecretWriter)] = new SandboxCiSecretWriter(sandboxRuntime),
         };
-        Type[] found = [.. typeof(ICiSecretWriter).Assembly.GetTypes().Where(static type => typeof(ICiSecretWriter).IsAssignableFrom(type) && !type.IsInterface && !type.IsAbstract)];
+        Type[] found = [.. typeof(GhSecretWriter).Assembly.GetTypes().Where(static type => typeof(ICiSecretWriter).IsAssignableFrom(type) && !type.IsInterface && !type.IsAbstract)];
         found.ShouldBe(writers.Keys, ignoreOrder: true);
         found.SelectMany(static type => type.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly))
             .Where(static method => method.GetParameters().Any(static parameter => parameter.ParameterType == typeof(CiTokenSecret)))

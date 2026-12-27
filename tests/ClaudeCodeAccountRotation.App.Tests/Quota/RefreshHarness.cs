@@ -1,8 +1,10 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Platform;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -31,7 +33,7 @@ internal sealed class RefreshHarness : IDisposable
         Profiles = new ProfileFolderStore(ProfilesRoot, NullLogger<ProfileFolderStore>.Instance);
         Roster = new RosterFile(AppData);
         ClaudeStateFile stateFile = new(StateFilePath);
-        Recovery = new RecoveryFiles(options, Store, Profiles, State, RecoveryLog, Clock);
+        Recovery = new RecoveryFiles(options.AppDataDirectory, Store, Profiles, State, RecoveryLog, Clock);
         Slots = new SharedStoreSlots(ProfilesRoot, sharedStore, Gate, Logins, NullLogger<SharedStoreSlots>.Instance);
         AccountFiles files = new(Profiles, stateFile, Slots, Recovery);
         ManagedLoginPolicyReader policy = new(Path.Combine(Root, "managed-settings.json"), static () => null, static () => null);

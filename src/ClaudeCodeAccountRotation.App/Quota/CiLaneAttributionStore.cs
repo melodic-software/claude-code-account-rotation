@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Quota.State;
+using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -341,7 +343,7 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
                 if (JsonText.Date(item, "day") is DateOnly day && JsonText.NonBlank(item, "role") is string role)
                 {
                     double delta = JsonText.Number(item, "deltaPercent") ?? 0.0;
-                    int runs = JsonText.Int(item, "runs") ?? 0;
+                    int runs = JsonText.ReadInt32(item, "runs") ?? 0;
                     _buckets[(day, NormalizeRole(role))] = new DailyBucket(delta, runs);
                 }
             }

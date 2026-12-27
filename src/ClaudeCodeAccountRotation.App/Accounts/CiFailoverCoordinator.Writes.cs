@@ -1,12 +1,11 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.Process;
-using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
+using ClaudeCodeAccountRotation.Core.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Accounts;
@@ -173,7 +172,7 @@ internal sealed partial class CiFailoverCoordinator
             return Result<Unit, GhApiFailure>.Failure(read.Error with
             {
                 Message = read.Error.RateLimited
-                    ? GhSecretWriter.RateLimitMessage
+                    ? ICiSecretWriter.RateLimitMessage
                     : $"{costGate.Name} could not be read before key write.",
             });
         }

@@ -17,4 +17,5 @@ public sealed record SwitchPlanningInput(
     bool OutgoingSlotInTransit = false,
     bool OutgoingSlotHoldsPair = false,
     bool TargetLoginDead = false,
-    string? OutgoingFolderPathOverride = null);
+    string? OutgoingFolderPathOverride = null,
+    bool CaseInsensitivePaths = false);

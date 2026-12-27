@@ -8,6 +8,7 @@ using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Endpoints;
 using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.AspNetCore.Http;
@@ -213,7 +214,7 @@ public sealed class ParkedFamilyHandoffTests
             desktopPairing: new MeshPairing(Core.Fleet.PeerScope.ReadOnlyTelemetry));
 
         Core.Ports.IPeerTransport laptopTransport = mesh.Laptop.Services.GetRequiredService<Core.Ports.IPeerTransport>();
-        var target = new Core.Fleet.TargetId(InProcessPeerMesh.DesktopId, Core.Switching.SideName.Windows);
+        var target = new Core.Fleet.TargetId(InProcessPeerMesh.DesktopId, Core.Fleet.SideName.Windows);
         Core.Result<Core.Ports.PeerTransportResponse, string> pullResp = await laptopTransport.SendAsync(
             new Core.Ports.PeerTransportRequest(
                 target,

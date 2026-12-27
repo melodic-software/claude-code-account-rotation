@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -87,20 +86,8 @@ internal sealed class SessionFamilyLoginAdmission(
         }
     }
 
-    public static void CleanupStagingFolder(string stagingFolder)
-    {
-        try
-        {
-            if (Directory.Exists(stagingFolder))
-            {
-                Directory.Delete(stagingFolder, recursive: true);
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            _ = exception;
-        }
-    }
+    public static void CleanupStagingFolder(string stagingFolder) =>
+        SessionFamilyStore.CleanupStagingFolder(stagingFolder);
 
     private static async Task<Result<CredentialPair, string>> ReadStagedPairAsync(string folder, CancellationToken cancellationToken)
     {

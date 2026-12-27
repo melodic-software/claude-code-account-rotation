@@ -1,9 +1,8 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Dashboard;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -332,7 +331,7 @@ internal static partial class ApiKeyEndpoints
         services.Marks.Start(batch.Sent.Select(static half => half.Secret.Secret), batch.RateLimited);
 
         return unrecorded is null
-            ? Results.Ok(new ApiKeyPushView(DashboardAssembler.View(updated, keyed), message, batch.Failed.Count))
+            ? Results.Ok(new ApiKeyPushView(DashboardAssembler.View(updated, keyed, services.Clock.GetUtcNow()), message, batch.Failed.Count))
             : Failed(message + " The roster could not record it (" + unrecorded + "), so the card does not show it yet; push again to record it.");
     }
 
@@ -556,7 +555,7 @@ internal static partial class ApiKeyEndpoints
                 + "), so the card still shows a key. Delete it again to clear the badge.");
         }
 
-        return Results.Ok(new ApiKeyDeletionView(DashboardAssembler.View(recorded.Value, services.LaneCatalog.IsKeyedNow)!, removal.Warning));
+        return Results.Ok(new ApiKeyDeletionView(DashboardAssembler.View(recorded.Value, services.LaneCatalog.IsKeyedNow, services.Clock.GetUtcNow())!, removal.Warning));
     }
 
     internal static IReadOnlyList<CiRole> PushTargets(RosterEntry entry, Func<CiRole, bool> keyed) =>

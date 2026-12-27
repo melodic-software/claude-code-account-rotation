@@ -2,11 +2,13 @@ using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Adapters;
 using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -250,7 +252,7 @@ public sealed class SideEndpointTests
 
         using HttpResponseMessage started = await client.PostAsync(new Uri("/api/accounts/" + Incoming + "/refresh", UriKind.Relative), content: null, Token);
         started.StatusCode.ShouldBe(HttpStatusCode.Accepted);
-        await leader.Services.GetRequiredService<App.Quota.QuotaState>().CurrentRun;
+        await leader.Services.GetRequiredService<App.Quota.State.QuotaState>().CurrentRun;
 
         follower.Usage.AccessTokens.ShouldBe(["access-refresh-b"]);
         leader.Outbound.Requests.Count.ShouldBe(outboundBefore);

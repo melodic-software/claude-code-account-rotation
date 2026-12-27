@@ -1,12 +1,11 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Dashboard;
-using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -175,7 +174,7 @@ internal static partial class AssignEndpoints
             return Results.Json(new { error = sent.Message }, statusCode: StatusCodes.Status500InternalServerError);
         }
 
-        return Results.Ok(new AssignView(DashboardAssembler.View(sent.Updated, services.LaneCatalog.IsKeyedNow), sent.Message, sent.Failed));
+        return Results.Ok(new AssignView(DashboardAssembler.View(sent.Updated, services.LaneCatalog.IsKeyedNow, services.Clock.GetUtcNow()), sent.Message, sent.Failed));
     }
 
     internal static async Task<IResult> AssignBatchAsync(

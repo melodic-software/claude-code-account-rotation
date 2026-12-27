@@ -3,10 +3,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
-using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Security;
@@ -603,14 +603,4 @@ internal static class SideEndpoints
     internal sealed record SideSwitchView(string Side, string? Now, string? ParkedAs, DateTimeOffset At, string? QuarantinedAt = null, string? LoggedOut = null);
 
     internal sealed record SideStateView(string Side, bool Online, string? LiveAccount, string Detail, string? VersionDrift = null);
-
-    internal sealed record SideLineView(
-        string Side,
-        bool Online,
-        string? LiveAccount,
-        string Detail,
-        bool CanStart,
-        string? VersionDrift = null,
-        string? MachineLabel = null,
-        string? Version = null);
 }

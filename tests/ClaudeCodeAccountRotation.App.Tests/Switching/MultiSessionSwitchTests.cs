@@ -1,8 +1,11 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Platform;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -198,7 +201,7 @@ public sealed class MultiSessionSwitchTests
         ProfileFolderStore profiles = new(harness.Store, NullLogger<ProfileFolderStore>.Instance);
         SwitchJournal journal = new(harness.AppData);
         NoLoginsRunning logins = new();
-        RecoveryFiles recovery = new(options, pairs, profiles, harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock);
+        RecoveryFiles recovery = new(options.AppDataDirectory, pairs, profiles, harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock);
         SharedStoreSlots slots = new(harness.Store, enabled: true, harness.Gate, logins, NullLogger<SharedStoreSlots>.Instance);
         ManagedLoginPolicyReader policy = new(Path.Combine(harness.Root, "missing-policy.json"), static () => null, static () => null);
         return new LiveDirectorySwitch(

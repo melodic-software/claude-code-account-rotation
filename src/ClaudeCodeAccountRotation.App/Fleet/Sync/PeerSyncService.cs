@@ -5,16 +5,15 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
@@ -439,7 +438,7 @@ internal sealed partial class PeerSyncService : IDisposable
         }
 
         bool drift = !string.IsNullOrWhiteSpace(appVersion)
-            && !string.Equals(appVersion, AppComposition.Version, StringComparison.Ordinal);
+            && !string.Equals(appVersion, AppVersion.Current, StringComparison.Ordinal);
         return (new PeerProbeOutcome(peer.Machine, peer.Label, Reachable: true, StatusCode: statusCode, LatencyMs: stopwatch.ElapsedMilliseconds, AppVersion: appVersion, VersionDrift: drift), telemetryChanged);
     }
 

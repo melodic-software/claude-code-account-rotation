@@ -1,4 +1,4 @@
-using ClaudeCodeAccountRotation.Core.Switching;
+using ClaudeCodeAccountRotation.Core.Fleet;
 
 namespace ClaudeCodeAccountRotation.Core.Configuration;
 

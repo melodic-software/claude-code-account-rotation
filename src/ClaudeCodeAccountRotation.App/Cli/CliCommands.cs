@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
 
@@ -11,8 +12,7 @@ internal static class CliCommands
 {
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(2);
 
-    public static bool IsSubcommand(string arg) => arg is
-        "status" or "refresh" or "plan" or "rotate-ci" or "diagnostics" or "mcp" or CliSnapshotCommand.SubcommandName;
+    public static bool IsSubcommand(string arg) => CliSubcommands.IsSubcommand(arg);
 
     public static async Task<int> ExecuteAsync(
         string command,

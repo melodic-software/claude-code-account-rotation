@@ -4,6 +4,7 @@ using System.Runtime.Versioning;
 using System.Text;
 using System.Threading.Channels;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Win32.SafeHandles;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;

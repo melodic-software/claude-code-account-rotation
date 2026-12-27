@@ -1,28 +1,30 @@
 using System.Net;
-using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
+using ClaudeCodeAccountRotation.App.Adapters.Platform;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Adapters.SecretStore;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Endpoints;
-using ClaudeCodeAccountRotation.App.Fleet.Sync;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Fleet;
+using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.HostFiltering;
 using Microsoft.AspNetCore.Hosting;
@@ -54,10 +56,7 @@ internal static partial class AppComposition
         });
     }
 
-    public static string Version { get; } =
-        typeof(AppComposition).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-        ?? typeof(AppComposition).Assembly.GetName().Version?.ToString()
-        ?? "unknown";
+    public static string Version => AppVersion.Current;
 
     public static async Task<Result<bool, string>> ComposeAsync(WebApplicationBuilder builder, StartupArguments arguments, IReadOnlyList<string> commandLine, CancellationToken cancellationToken)
     {
@@ -387,7 +386,8 @@ internal static partial class AppComposition
         services.AddSingleton<LaneCatalogStore>();
         services.AddSingleton<KeyCreditMarks>();
         services.AddSingleton<AssignJobs>();
-        services.AddSingleton<ApiKeyAutoRotationStateFile>();
+        services.AddSingleton<IAssignAdmissionGate>(static provider => provider.GetRequiredService<AssignJobs>());
+        services.AddSingleton(provider => new ApiKeyAutoRotationStateFile(provider.GetRequiredService<SwitchOptions>().AppDataDirectory));
         services.AddSingleton<CiSecretServices>();
         services.AddSingleton<ApiKeyAutoRotationSettings>();
         services.AddSingleton<ApiKeyAutoRotationCoordinator>();
@@ -430,7 +430,11 @@ internal static partial class AppComposition
         services.AddSingleton(new RemoteSwitchJournal(configuration.AppDataDirectory));
         services.AddSingleton<WslSwitchJournals>();
         services.AddSingleton<WslSwitch>();
-        services.AddSingleton<WslReconciliationScheduler>();
+        services.AddSingleton(provider => new WslReconciliationScheduler(
+            provider.GetRequiredService<WslSwitch>(),
+            banner => provider.GetRequiredService<DashboardState>().Publish(current => current with { HandOffBanner = banner }),
+            provider.GetRequiredService<TimeProvider>(),
+            provider.GetRequiredService<ILogger<WslReconciliationScheduler>>()));
         Result<PeerKeyMaterial, string> peerKeyCheck = ComposeRemotePeerServices(services, configuration, fullConfigPath);
         if (peerKeyCheck.IsFailure)
         {
@@ -739,7 +743,13 @@ internal static partial class AppComposition
     {
         services.AddSingleton<QuotaState>();
         services.AddSingleton<UsageSnapshotCache>();
-        services.AddSingleton<RecoveryFiles>();
+        services.AddSingleton(provider => new RecoveryFiles(
+            provider.GetRequiredService<SwitchOptions>().AppDataDirectory,
+            provider.GetRequiredService<ICredentialPairStore>(),
+            provider.GetRequiredService<ProfileFolderStore>(),
+            provider.GetRequiredService<QuotaState>(),
+            provider.GetRequiredService<ILogger<RecoveryFiles>>(),
+            provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<OldCredentialFiles>();
         services.AddSingleton(provider => new RefreshBudget(provider.GetRequiredService<TimeProvider>()));
         // A singleton that keeps a typed client can stop reacting to DNS changes, so the engine gets factories:

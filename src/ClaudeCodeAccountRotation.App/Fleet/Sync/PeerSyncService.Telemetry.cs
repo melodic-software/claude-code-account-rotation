@@ -1,5 +1,4 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -59,7 +58,7 @@ internal sealed partial class PeerSyncService
             LastSeenAt: now,
             LastSyncedAt: now,
             LastSyncError: null,
-            AppVersion: AppComposition.Version,
+            AppVersion: AppVersion.Current,
             Sides: [LocalSideTelemetry(liveEmail), .. childSides.Select(static side => side.Telemetry)],
             LoggedInAccounts: [.. loggedIn.Order(StringComparer.OrdinalIgnoreCase)],
             StoredSecretAccounts: StoredSecrets(roster),
@@ -75,7 +74,7 @@ internal sealed partial class PeerSyncService
         PeerV2ImportHandler.LocalSideName.Value,
         Online: true,
         LiveAccount: liveEmail?.Value,
-        AppVersion: AppComposition.Version,
+        AppVersion: AppVersion.Current,
         Detail: HoldingDetail(liveEmail),
         CanRelease: false);
 
@@ -158,7 +157,7 @@ internal sealed partial class PeerSyncService
                 continue;
             }
 
-            IReadOnlyList<SessionFamilySlotDetail> slots = await SessionFamilyStore.ReadSlotsAsync(
+            IReadOnlyList<SessionFamilySlotDetail> slots = await TokenFamilySlotReader.ReadSlotsAsync(
                 email,
                 accountFolder,
                 liveHold,

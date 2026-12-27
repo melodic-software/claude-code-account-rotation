@@ -1,18 +1,18 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Peers;
+using ClaudeCodeAccountRotation.App.Adapters.Platform;
 using ClaudeCodeAccountRotation.App.Fleet;
-using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using CommitAnswer = ClaudeCodeAccountRotation.Core.Result<
-    ClaudeCodeAccountRotation.App.Switching.PeerV2Protocol.PeerV2CommitResultView,
+    ClaudeCodeAccountRotation.App.Adapters.Peers.PeerV2Protocol.PeerV2CommitResultView,
     string>;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
@@ -140,7 +140,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         return new PeerV2Protocol.PeerV2DashboardView
         {
             ProtocolVersion = ProtocolVersion.Current.Value,
-            AppVersion = AppComposition.Version,
+            AppVersion = AppVersion.Current,
             MachineId = machine.Id.Value,
             MachineLabel = machineLabel,
             MachineRole = machine.Role.ToString().ToLowerInvariant(),

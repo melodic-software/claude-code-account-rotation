@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using ClaudeCodeAccountRotation.App.Dashboard;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
@@ -9,7 +8,7 @@ internal sealed partial class WslReconciliationScheduler : IDisposable
     public static readonly TimeSpan DefaultDebounceInterval = TimeSpan.FromSeconds(2);
 
     private readonly WslSwitch _coordinator;
-    private readonly DashboardState _state;
+    private readonly Action<string?> _publishHandOffBanner;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<WslReconciliationScheduler> _logger;
     private readonly TimeSpan _debounceInterval;
@@ -24,17 +23,17 @@ internal sealed partial class WslReconciliationScheduler : IDisposable
 
     public WslReconciliationScheduler(
         WslSwitch coordinator,
-        DashboardState state,
+        Action<string?> publishHandOffBanner,
         TimeProvider timeProvider,
         ILogger<WslReconciliationScheduler> logger,
         TimeSpan? debounceInterval = null)
     {
         ArgumentNullException.ThrowIfNull(coordinator);
-        ArgumentNullException.ThrowIfNull(state);
+        ArgumentNullException.ThrowIfNull(publishHandOffBanner);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
         _coordinator = coordinator;
-        _state = state;
+        _publishHandOffBanner = publishHandOffBanner;
         _timeProvider = timeProvider;
         _logger = logger;
         _debounceInterval = debounceInterval ?? DefaultDebounceInterval;
@@ -86,7 +85,7 @@ internal sealed partial class WslReconciliationScheduler : IDisposable
         {
             if (await _coordinator.ReconcileAsync(cancellationToken) is { Decided: true } pass)
             {
-                _state.Publish(current => current with { HandOffBanner = pass.Banner });
+                _publishHandOffBanner(pass.Banner);
             }
         }
         catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)

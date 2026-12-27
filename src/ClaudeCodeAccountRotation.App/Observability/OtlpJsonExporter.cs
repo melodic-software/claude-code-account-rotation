@@ -5,7 +5,6 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -635,14 +634,14 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             new JsonObject
             {
                 ["key"] = "service.version",
-                ["value"] = new JsonObject { ["stringValue"] = AppComposition.Version },
+                ["value"] = new JsonObject { ["stringValue"] = AppVersion.Current },
             }),
     };
 
     private static JsonObject ScopeObject() => new()
     {
         ["name"] = AppTelemetry.SourceName,
-        ["version"] = AppComposition.Version,
+        ["version"] = AppVersion.Current,
     };
 
     private static Uri BuildSignalUri(Uri baseUri, string relativeSignalPath)

@@ -6,6 +6,7 @@ using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Sandbox;
@@ -440,7 +441,7 @@ internal sealed record SandboxScenario(
     public static Result<SandboxScenario, string> ParseObject(JsonObject root)
     {
         ArgumentNullException.ThrowIfNull(root);
-        int version = JsonText.Int(root, "version") ?? CurrentVersion;
+        int version = JsonText.ReadInt32(root, "version") ?? CurrentVersion;
         string organization = JsonText.NonBlank(root, "organization") ?? DefaultOrganization;
         string machineId = JsonText.NonBlank(root, "machineId") ?? DefaultMachineId;
         string machineLabel = JsonText.NonBlank(root, "machineLabel") ?? DefaultMachineLabel;
@@ -737,7 +738,7 @@ internal sealed record SandboxScenario(
             JsonText.Bool(obj, "hasConsoleApiKey") ?? false,
             JsonText.Bool(obj, "hasCiToken") ?? false,
             JsonText.Bool(obj, "costSettingsConfirmed") ?? false,
-            JsonText.Int(obj, "apiCreditResetDay"),
+            JsonText.ReadInt32(obj, "apiCreditResetDay"),
             holders.Value));
     }
 

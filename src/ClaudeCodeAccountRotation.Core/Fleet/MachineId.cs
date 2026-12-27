@@ -1,5 +1,3 @@
-using ClaudeCodeAccountRotation.Core.Accounts;
-
 namespace ClaudeCodeAccountRotation.Core.Fleet;
 
 public readonly record struct MachineId(string Value)
@@ -37,7 +35,7 @@ public readonly record struct MachineId(string Value)
             return Failure("a machine id must not begin or end with a hyphen or underscore");
         }
 
-        return BrowserProfileDirectory.IsReservedDeviceName(value)
+        return SegmentCharacters.IsReservedDeviceName(value)
             ? Failure("a machine id must not be a reserved device name")
             : Result<MachineId, string>.Success(new MachineId(value));
     }

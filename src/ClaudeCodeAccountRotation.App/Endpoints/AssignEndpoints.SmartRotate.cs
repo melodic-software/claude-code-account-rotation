@@ -3,10 +3,11 @@ using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
-using ClaudeCodeAccountRotation.Core.Quota;
+using ClaudeCodeAccountRotation.Core.Routing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -16,8 +17,8 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 
 internal static partial class AssignEndpoints
 {
-    internal const string McpClientHeaderName = "X-CCAR-Client";
-    internal const string McpClientHeaderValue = "mcp";
+    internal const string McpClientHeaderName = AppHeaders.McpClientHeaderName;
+    internal const string McpClientHeaderValue = AppHeaders.McpClientHeaderValue;
 
     private static void MapSmartRotate(RouteGroupBuilder api)
     {

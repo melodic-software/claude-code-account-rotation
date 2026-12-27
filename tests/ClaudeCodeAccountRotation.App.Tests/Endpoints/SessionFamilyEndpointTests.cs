@@ -2,8 +2,10 @@ using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Switching;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -388,7 +390,7 @@ public sealed class SessionFamilyEndpointTests
         DateTimeOffset healthyExpiry = factory.Clock.GetUtcNow().AddDays(28);
         await WritePairAsync(s2Folder, "refresh-alice-s2-healthy", factory.Clock.GetUtcNow().AddHours(6), healthyExpiry);
 
-        ClaudeCodeAccountRotation.App.Quota.QuotaState quotaState = factory.Services.GetRequiredService<ClaudeCodeAccountRotation.App.Quota.QuotaState>();
+        ClaudeCodeAccountRotation.App.Quota.State.QuotaState quotaState = factory.Services.GetRequiredService<ClaudeCodeAccountRotation.App.Quota.State.QuotaState>();
         quotaState.RecordLoginDead(AccountEmail.Parse(Alice).Value, CredentialFiles.Pair("refresh-alice-default-expired").Fingerprint);
 
         using HttpClient client = factory.CreateMutatingClient();

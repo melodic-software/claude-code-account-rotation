@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -25,6 +24,13 @@ internal sealed class ChromiumLocalStateProfileReader : IBrowserProfileReader
         return profiles;
     }
 
+    internal static string WindowsVendorPath(BrowserFamily browser) => browser switch
+    {
+        BrowserFamily.Chrome => Path.Combine("Google", "Chrome"),
+        BrowserFamily.Edge => Path.Combine("Microsoft", "Edge"),
+        _ => Path.Combine("BraveSoftware", "Brave-Browser"),
+    };
+
     internal static string? LocalStatePath(BrowserFamily browser)
     {
         if (OperatingSystem.IsWindows())
@@ -32,7 +38,7 @@ internal sealed class ChromiumLocalStateProfileReader : IBrowserProfileReader
             string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             return string.IsNullOrWhiteSpace(root)
                 ? null
-                : Path.Combine(root, ChromiumFamilyBrowserLauncher.WindowsVendorPath(browser), "User Data", "Local State");
+                : Path.Combine(root, WindowsVendorPath(browser), "User Data", "Local State");
         }
 
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

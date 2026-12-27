@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
-using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Security;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -365,7 +364,7 @@ internal sealed partial class RequestTelemetryMiddleware(
             return OperatorActionRing.NormalizeActor(explicitActor);
         }
 
-        string? clientSource = ReadOptionalHeader(request, AssignEndpoints.McpClientHeaderName);
+        string? clientSource = ReadOptionalHeader(request, AppHeaders.McpClientHeaderName);
         if (!string.IsNullOrWhiteSpace(clientSource))
         {
             return OperatorActionRing.NormalizeActor(clientSource);

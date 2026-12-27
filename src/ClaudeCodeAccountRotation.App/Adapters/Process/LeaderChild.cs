@@ -2,19 +2,9 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
-
-internal interface ILeaderChild : IDisposable
-{
-    int? ExitCode { get; }
-
-    int Id { get; }
-
-    bool Stop(TimeSpan wait);
-}
-
-internal delegate Result<ILeaderChild, string> LeaderChildFactory(IReadOnlyList<string> arguments);
 
 internal sealed partial class ProcessLeaderChild(System.Diagnostics.Process process) : ILeaderChild
 {
@@ -69,7 +59,7 @@ internal sealed partial class ProcessLeaderChild(System.Diagnostics.Process proc
 
     public int Id => process.Id;
 
-    public bool Stop(TimeSpan wait)
+    public bool TryStop(TimeSpan wait)
     {
         ChildProcess.TryKill(process);
         return process.WaitForExit(wait);

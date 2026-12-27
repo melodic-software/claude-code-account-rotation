@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -887,7 +887,7 @@ public sealed class QuotaRefreshTests
         Result<Unit, SwitchRefusal> retried = await harness.Engine.RetryPausedLoginAsync(RefreshHarness.Email("a@example.com"), Token);
 
         retried.Error.ShouldBe(SwitchRefusal.LoginRetryNotSent);
-        SwitchRefusalView.Of(retried.Error).Message.ShouldContain("request budget");
+        App.Dashboard.SwitchRefusalView.Of(retried.Error).Message.ShouldContain("request budget");
         harness.Tokens.Calls.ShouldBe(0);
         IsLoginDead(harness, "a@example.com", marked).ShouldBeTrue();
         harness.State.InProgress.ShouldBeFalse();

@@ -4,7 +4,7 @@ using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Configuration;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core;
@@ -703,7 +703,7 @@ public sealed partial class ApiKeyAutoRotationTests
                 }
                 """,
                 Token);
-            using (ApiKeyAutoRotationStateFile migrated = new(options))
+            using (ApiKeyAutoRotationStateFile migrated = new(options.AppDataDirectory))
             {
                 migrated.Snapshot.IsAutoDisabled("octo").ShouldBeFalse();
                 migrated.Snapshot.IsAutoDisabled("Beta").ShouldBeTrue();
@@ -717,14 +717,14 @@ public sealed partial class ApiKeyAutoRotationTests
             written["costGate"]!.GetValue<string>().ShouldBe("METERED_API_KEYS_ENABLED");
             written.ContainsKey("disabledVariables").ShouldBeFalse();
 
-            using (ApiKeyAutoRotationStateFile reloaded = new(options))
+            using (ApiKeyAutoRotationStateFile reloaded = new(options.AppDataDirectory))
             {
                 reloaded.Snapshot.IsAutoDisabled("octo").ShouldBeTrue();
                 reloaded.Snapshot.IsAutoDisabled("Beta").ShouldBeTrue();
             }
 
             await File.WriteAllTextAsync(statePath, """{ "disabledOrganizations": ["octo"] }""", Token);
-            using ApiKeyAutoRotationStateFile legacyUnversioned = new(options);
+            using ApiKeyAutoRotationStateFile legacyUnversioned = new(options.AppDataDirectory);
             legacyUnversioned.Snapshot.IsAutoDisabled("octo").ShouldBeFalse();
         }
         finally
@@ -887,7 +887,7 @@ public sealed partial class ApiKeyAutoRotationTests
         (string title, string body) = notifier.Shown.ShouldHaveSingleItem();
         title.ShouldBe("API key switch needs fixing");
         body.ShouldBe("octo: exhausted keys were not rotated. Set METERED_API_KEYS_ENABLED to lowercase true or false.");
-        using (ApiKeyAutoRotationStateFile reloaded = new(factory.Services.GetRequiredService<SwitchOptions>()))
+        using (ApiKeyAutoRotationStateFile reloaded = new(factory.Services.GetRequiredService<SwitchOptions>().AppDataDirectory))
         {
             reloaded.Snapshot.IsUnexpectedValueNotified("octo").ShouldBeTrue();
         }
@@ -940,7 +940,7 @@ public sealed partial class ApiKeyAutoRotationTests
         SwitchOptions options = factory.Services.GetRequiredService<SwitchOptions>();
         ApiKeyAutoRotationStateFile stateFile = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
         await stateFile.UpdateAsync(static snapshot => snapshot with { LastSummary = "Skipped." }, Token);
-        using (ApiKeyAutoRotationStateFile beforeThePass = new(options))
+        using (ApiKeyAutoRotationStateFile beforeThePass = new(options.AppDataDirectory))
         {
             beforeThePass.Snapshot.IsRecordDropped("octo").ShouldBeTrue();
         }
@@ -953,7 +953,7 @@ public sealed partial class ApiKeyAutoRotationTests
         notifier.Shown.Count.ShouldBe(notifications);
         secretWriter.Writes.ShouldBeEmpty();
         variableWriter.Writes.ShouldBeEmpty();
-        using ApiKeyAutoRotationStateFile reloaded = new(options);
+        using ApiKeyAutoRotationStateFile reloaded = new(options.AppDataDirectory);
         reloaded.Snapshot.IsRecordDropped("octo").ShouldBeFalse();
     }
 
@@ -1259,7 +1259,7 @@ public sealed partial class ApiKeyAutoRotationTests
         title.ShouldBe("API keys not disabled");
         body.ShouldBe("octo: no credit was left, but METERED_API_KEYS_ENABLED could not be turned off in two checks in a row. The tool keeps trying. If there is still no credit, set it to lowercase false by hand.");
         variableWriter.Writes.ShouldBeEmpty();
-        using ApiKeyAutoRotationStateFile reloaded = new(factory.Services.GetRequiredService<SwitchOptions>());
+        using ApiKeyAutoRotationStateFile reloaded = new(factory.Services.GetRequiredService<SwitchOptions>().AppDataDirectory);
         reloaded.Snapshot.FailedStopPassesFor("octo").ShouldBe(2);
     }
 
@@ -1300,7 +1300,7 @@ public sealed partial class ApiKeyAutoRotationTests
             stateFile: """{ "costGate": "METERED_API_KEYS_ENABLED", "disabledOrganizations": ["octo"], "disabledOrganizations": ["octo"] }""");
         await using AppFactory app = factory;
 
-        using ApiKeyAutoRotationStateFile stateFile = new(factory.Services.GetRequiredService<SwitchOptions>());
+        using ApiKeyAutoRotationStateFile stateFile = new(factory.Services.GetRequiredService<SwitchOptions>().AppDataDirectory);
 
         stateFile.Snapshot.IsAutoDisabled("octo").ShouldBeFalse();
     }

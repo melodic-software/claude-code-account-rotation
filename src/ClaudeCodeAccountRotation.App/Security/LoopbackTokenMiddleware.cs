@@ -1,8 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Encodings.Web;
-using ClaudeCodeAccountRotation.App.Hosting;
-using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using Microsoft.AspNetCore.Http;

@@ -1,10 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
-using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
@@ -25,7 +24,7 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
     private readonly OAuthRefreshLock _refreshLock;
     private readonly Func<string, long?> _deviceId;
     private readonly Func<string, string, int>? _rename;
-    private readonly CliLogoutMonitor? _cliLogout;
+    private readonly ICliLogoutObserver? _cliLogout;
 
     public FileSystemCredentialPairStore(
         string liveConfigDirectory,
@@ -33,7 +32,7 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
         TimeProvider timeProvider,
         Func<string, long?>? deviceId = null,
         Func<string, string, int>? rename = null,
-        CliLogoutMonitor? cliLogout = null)
+        ICliLogoutObserver? cliLogout = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(liveConfigDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(profilesRoot);
@@ -60,7 +59,7 @@ internal sealed class FileSystemCredentialPairStore : ICredentialPairStore
 
             return pair;
         }
-        catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception))
+        catch (InvalidDataException exception) when (CredentialPair.IsTokenAbsence(exception))
         {
             if (_cliLogout is not null)
             {

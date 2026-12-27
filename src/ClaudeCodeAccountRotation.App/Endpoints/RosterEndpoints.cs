@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -11,6 +11,7 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Routing;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -161,7 +162,7 @@ internal static partial class RosterEndpoints
             UsageView.Unread,
             UsageNote: null,
             RefreshStateView.Idle,
-            DashboardAssembler.View(entry, services.LaneCatalog.IsKeyedNow)));
+            DashboardAssembler.View(entry, services.LaneCatalog.IsKeyedNow, services.Clock.GetUtcNow())));
     }
 
     private static async Task<IResult> AdoptLiveAsync(
@@ -210,7 +211,7 @@ internal static partial class RosterEndpoints
             UsageView.Unread,
             UsageNote: null,
             RefreshStateView.Idle,
-            DashboardAssembler.View(entry, services.LaneCatalog.IsKeyedNow)));
+            DashboardAssembler.View(entry, services.LaneCatalog.IsKeyedNow, services.Clock.GetUtcNow())));
     }
 
     internal static async Task<IResult> DeleteAccountAsync(
@@ -487,7 +488,8 @@ internal static partial class RosterEndpoints
         IClaudeCliAuthStatus Cli,
         ClaudeCodeAccountRotationConfiguration Configuration,
         SubscriptionTierPolicy TierPolicy,
-        LaneCatalogStore LaneCatalog);
+        LaneCatalogStore LaneCatalog,
+        TimeProvider Clock);
 
     private sealed record RosterEdit(
         JsonObject Body,

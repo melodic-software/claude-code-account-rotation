@@ -1,15 +1,9 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
-
-internal interface IStaleIdentityRepair
-{
-    Task<IdentityRepair> RepairStaleIdentityAsync(CancellationToken cancellationToken);
-
-    Task<IdentityRepair> RepairStaleIdentityAsync(TimeSpan gateWait, CancellationToken cancellationToken);
-}
 
 internal sealed partial class StaleIdentityRepair
 {

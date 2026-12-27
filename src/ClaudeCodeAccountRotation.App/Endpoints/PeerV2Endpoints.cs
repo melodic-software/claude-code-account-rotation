@@ -1,7 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.Process;
+using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
@@ -504,7 +505,7 @@ internal static partial class PeerV2Endpoints
         [AsParameters] RoleEndpoints.RoleCheckServices services,
         CancellationToken cancellationToken)
     {
-        if (services.Reader is UnavailableGhApiReader)
+        if (!services.Reader.IsAvailable)
         {
             return Results.Json(
                 new { error = "gh CLI is unavailable on this peer" },
@@ -520,7 +521,7 @@ internal static partial class PeerV2Endpoints
         [AsParameters] RoleEndpoints.KillSwitchServices services,
         CancellationToken cancellationToken)
     {
-        if (services.Reader is UnavailableGhApiReader || services.Writer is UnavailableGhVariableWriter)
+        if (!services.Reader.IsAvailable || !services.Writer.IsAvailable)
         {
             return Results.Json(
                 new { error = "gh CLI is unavailable on this peer" },

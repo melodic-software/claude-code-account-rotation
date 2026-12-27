@@ -1,6 +1,9 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Peers;
+using ClaudeCodeAccountRotation.App.Adapters.Platform;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Quota;
@@ -80,7 +83,7 @@ public sealed class PeerV2SlotTrackingTests
                 profiles,
                 laptop.StateFile,
                 slots,
-                new RecoveryFiles(harness.Options, pairs, profiles, harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock)),
+                new RecoveryFiles(harness.Options.AppDataDirectory, pairs, profiles, harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock)),
             new SwitchGuards(harness.Gate, logins, policy, harness.Quota, harness.Options, harness.Clock),
             new SwitchJournal(harness.AppData),
             new CannedIdentity { Email = Incoming },

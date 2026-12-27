@@ -6,14 +6,6 @@ public static class BrowserProfileDirectory
 
     private static readonly System.Buffers.SearchValues<char> _refused = System.Buffers.SearchValues.Create("/\\<>:\"|?*");
 
-    // Superscript digits in Win32 device names: https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
-    private static readonly HashSet<string> _reservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "CON", "PRN", "AUX", "NUL",
-        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "COM¹", "COM²", "COM³",
-        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "LPT¹", "LPT²", "LPT³",
-    };
-
     public static Result<string, string> Parse(string value)
     {
         ArgumentNullException.ThrowIfNull(value);
@@ -50,7 +42,7 @@ public static class BrowserProfileDirectory
             : Result<string, string>.Success(value);
     }
 
-    internal static bool IsReservedDeviceName(string name) => _reservedDeviceNames.Contains(name);
+    internal static bool IsReservedDeviceName(string name) => SegmentCharacters.IsReservedDeviceName(name);
 
     private static Result<string, string> Failure(string reason) =>
         Result<string, string>.Failure("a browser profile directory must be a single directory name such as \"Profile 3\"; this one " + reason);

@@ -3,9 +3,9 @@ using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Adapters.Platform;
 using ClaudeCodeAccountRotation.App.Observability;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -527,9 +527,9 @@ internal sealed partial class WslSwitch : IDisposable
     }
 
     private static string? VersionDrift(PeerDashboard remote) =>
-        string.Equals(remote.Version, Hosting.AppComposition.Version, StringComparison.Ordinal)
+        string.Equals(remote.Version, AppVersion.Current, StringComparison.Ordinal)
             ? null
-            : "the side reports version " + (remote.Version ?? "(none)") + " and this one is " + Hosting.AppComposition.Version;
+            : "the side reports version " + (remote.Version ?? "(none)") + " and this one is " + AppVersion.Current;
 
     private async Task<Result<WslSwitchJournalEntry, SwitchRefusal>> ClaimAsync(
         Peer peer,

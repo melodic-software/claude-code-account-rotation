@@ -1,6 +1,6 @@
-namespace ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Accounts;
 
-public sealed record ListedApiKey(string Id, string Name, string Status, string? PartialKeyHint, DateTimeOffset? ExpiresAt);
+namespace ClaudeCodeAccountRotation.Core.Ports;
 
 public enum AdminApiFailureKind
 {

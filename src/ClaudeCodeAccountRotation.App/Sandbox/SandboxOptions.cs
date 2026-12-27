@@ -12,13 +12,6 @@ internal enum SandboxProviderKind
     Replay,
 }
 
-internal static class SandboxProvider
-{
-    public const string Live = "live";
-    public const string Fake = "fake";
-    public const string Replay = "replay";
-}
-
 internal sealed record SandboxOptions(
     string RootDirectory,
     SandboxProviderKind Provider,
