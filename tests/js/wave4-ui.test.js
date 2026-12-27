@@ -599,3 +599,30 @@ test("open inspector updates after dashboard refresh, preserves focused drawer e
     assert.equal(flyout.open, true);
   });
 });
+
+test("buildDiagnosticPane renders ARIA div cell matching ledger-grid and boot.js re-exports attachAppActions", async () => {
+  await withFakeDom({}, async () => {
+    const [{ buildDiagnosticPane }, bootMod] = await Promise.all([
+      loadMod("ledger-diagnostics.js"),
+      loadMod("boot.js"),
+    ]);
+    assert.equal(typeof bootMod.attachAppActions, "function");
+    const alpha = makeAccount("alpha@example.com", { roster: { alias: "Alpha", ciRoles: [] } });
+    const pane = buildDiagnosticPane({
+      account: alpha,
+      dashboard: makeSampleDashboard([alpha]),
+      at: NOW,
+      api: makeStubApi(),
+      diagId: "diag-alpha",
+      colSpan: 5,
+      onInspect: () => {},
+    });
+    assert.equal(pane.tagName, "DIV");
+    assert.equal(pane.getAttribute("role"), "row");
+    const gridCell = pane.children[0];
+    assert.equal(gridCell.tagName, "DIV");
+    assert.equal(gridCell.className, "diag-grid");
+    assert.equal(gridCell.getAttribute("role"), "cell");
+    assert.equal(gridCell.getAttribute("aria-colspan"), "5");
+  });
+});

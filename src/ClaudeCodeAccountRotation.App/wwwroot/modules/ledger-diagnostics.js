@@ -3,8 +3,10 @@ import { accountDiagnostic, ago, MS_PER_SECOND, usageAge } from "./domain.js";
 import { accountHolders, formatHolderLabel } from "./fleet-domain.js";
 import { buildSmartRotatePayload } from "./ui/usage-alerts.js";
 
-function buildCell(className) {
-  return el("td", className);
+export function buildLedgerCell(className) {
+  const cell = el("div", className);
+  cell.setAttribute("role", "cell");
+  return cell;
 }
 
 function buildDiagLockBtn(opts) {
@@ -86,7 +88,7 @@ export function buildDiagnosticPane(options) {
   pane.id = diagId;
   pane.setAttribute("role", "row");
 
-  const grid = buildCell("diag-grid");
+  const grid = buildLedgerCell("diag-grid");
   grid.setAttribute("aria-colspan", String(colSpan));
 
   const statusCol = el("div");

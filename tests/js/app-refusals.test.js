@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-import { attachAppActions } from "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/app-actions.js";
+import { attachAppActions } from "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/boot.js";
 import { loadMod, WWWROOT, withFakeDom } from "./fleet-test-harness.js";
 
 function jsonRes(body, status = 200) {

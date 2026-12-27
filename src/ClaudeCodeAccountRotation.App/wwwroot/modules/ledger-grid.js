@@ -22,7 +22,7 @@ import {
 } from "./domain.js";
 import { buildFleetMachineGroups, scopeMachineGroups } from "./fleet-domain.js";
 import { icon } from "./icons.js";
-import { buildDiagnosticPane } from "./ledger-diagnostics.js";
+import { buildLedgerCell as buildCell, buildDiagnosticPane } from "./ledger-diagnostics.js";
 import {
   buildRowBadges,
   computeRowTone,
@@ -34,12 +34,6 @@ import { buildMatrixHeaderGroups, buildMatrixRowGroups } from "./matrix-cells.js
 import { meterTicks, rowNotices } from "./roles.js";
 import { FILTER_RESET, VIEW_PAGE_SIZES } from "./store.js";
 import { buildMatrixLegendExplainer, buildThresholdsExplainer } from "./ui/explainer.js";
-
-function buildCell(className) {
-  const cell = el("div", className);
-  cell.setAttribute("role", "cell");
-  return cell;
-}
 
 function buildWeeklyCell(account, dashboard, at, showPaceTick) {
   const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");
