@@ -31,7 +31,16 @@ internal sealed record DashboardView(
     IReadOnlyList<RemotePeerDashboardView>? RemotePeers = null,
     string? LocalSide = null,
     IReadOnlyList<CiLaneAttributionSummary>? CiLaneAttribution = null,
-    IReadOnlyList<SideEndpoints.SideLineView>? Sides = null);
+    IReadOnlyList<SideEndpoints.SideLineView>? Sides = null,
+    CiRecommendationsView? CiRecommendations = null);
+
+internal sealed record CiRolePicksView(
+    string? KeyedAccount,
+    string? TokenOnlyAccount);
+
+internal sealed record CiRecommendationsView(
+    CiRolePicksView AvoidLiveHolders,
+    CiRolePicksView AllowLiveOverlap);
 
 internal sealed record RemotePeerSideView(
     string Side,
@@ -175,7 +184,9 @@ internal sealed record AccountCardView(
     IReadOnlyList<string>? PeerStoredSecrets = null,
     string? PeerPullAvailableFrom = null,
     IReadOnlyList<RemoteSwitchTargetView>? RemoteTargets = null,
-    IReadOnlyList<string>? BrowserProfileSharedWith = null);
+    IReadOnlyList<string>? BrowserProfileSharedWith = null,
+    bool IsBurnNow = false,
+    int? BurnOrderRank = null);
 
 internal sealed record RosterEntryView(
     string Email,

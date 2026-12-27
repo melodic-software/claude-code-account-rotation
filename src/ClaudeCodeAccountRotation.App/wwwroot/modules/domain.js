@@ -1,7 +1,6 @@
 import {
   ago,
   displayName,
-  elapsedWeekPercent,
   formatDiagnostic,
   isAccountWindow,
   isRawEnumCode,
@@ -16,7 +15,6 @@ import {
   relative,
   resetIn,
   resetLine,
-  SECONDS_PER_HOUR,
   sameEmail,
   secondsUntil,
   sideLabel,
@@ -29,9 +27,6 @@ import {
 export * from "./format.js";
 
 export const MAX_SESSION_FAMILIES = 8;
-const BURN_WINDOW_HOURS = 36;
-const BURN_UNUSED_MIN = 25;
-const BURN_GAP_MIN = 30;
 
 const VIEW_SHOWS = ["all", "usable", "attention", "spent", "paused"];
 const REFRESH_ERRORS = [
@@ -746,36 +741,6 @@ function isLiveOnOnlineRemotePeer(email, dashboard) {
 
 export function isLiveOnLocalOrRemoteSide(email, sides, dashboard) {
   return isLiveOnAnySide(email, sides) || isLiveOnOnlineRemotePeer(email, dashboard);
-}
-
-export function isBurnNow(account, at, sides, dashboard, burnWindowHours = BURN_WINDOW_HOURS) {
-  if (!usableNow(account, at, dashboard)) {
-    return false;
-  }
-  if (
-    account.isLive ||
-    account.liveOn ||
-    hasActiveAccountHolder(account, dashboard) ||
-    isLiveOnLocalOrRemoteSide(account.email, sides, dashboard)
-  ) {
-    return false;
-  }
-  const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");
-  if (!weekly?.known || weekly.windowReset || weekly.percent === null) {
-    return false;
-  }
-  const elapsed = elapsedWeekPercent(weekly.resetsAt, at);
-  if (elapsed === null) {
-    return false;
-  }
-  const remainingHours = secondsUntil(weekly.resetsAt, at) / SECONDS_PER_HOUR;
-  const unused = PERCENT_MAX - weekly.percent;
-  const rawWindow = Number(burnWindowHours);
-  const hoursWindow = Number.isFinite(rawWindow) ? rawWindow : BURN_WINDOW_HOURS;
-  return (
-    (remainingHours <= hoursWindow && unused >= BURN_UNUSED_MIN) ||
-    elapsed - weekly.percent >= BURN_GAP_MIN
-  );
 }
 
 export function matchesLocation(account, locationFilter, dashboard) {

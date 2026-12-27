@@ -90,7 +90,8 @@ public sealed record BurnRankedAccount(
     double? HeadroomPercent,
     double? WorstUsedPercent,
     bool IsBurnNow,
-    bool IsHeldLiveOnOnlineSide);
+    bool IsHeldLiveOnOnlineSide,
+    string? LimitedModel = null);
 
 public static class BurnOrderPlanner
 {
@@ -268,7 +269,8 @@ public static class BurnOrderPlanner
             headroom,
             worstUsed,
             burnNow,
-            heldOnline);
+            heldOnline,
+            key.LimitedModel);
     }
 
     private static int CompareRanked(BurnRankedAccount left, BurnRankedAccount right)

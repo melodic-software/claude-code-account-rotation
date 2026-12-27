@@ -388,8 +388,7 @@ test("dynamic labels, unique compact prefixes, pluralization, and offline/paused
     localNativeSideName,
     shortSideLabel,
   } = await import("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/fleet-domain.js");
-  const { fleetSummary, isBurnNow, loginOffered, matchesLocation, sentence } =
-    await loadMod("domain.js");
+  const { fleetSummary, loginOffered, matchesLocation, sentence } = await loadMod("domain.js");
   const { arrange, filterCounts, needsAttention } = await loadMod("roles.js");
   const { liveHoldersMap, refused, smartFillAssignments } = await loadMod("assign-logic.js");
   const { buildQuickActionsSection } = await loadMod("drawer-forms.js");
@@ -544,18 +543,33 @@ test("dynamic labels, unique compact prefixes, pluralization, and offline/paused
   });
   assert.equal(pickedByMachineId?.email, "id-match@example.com");
 
-  assert.equal(isBurnNow(pausedHeld, NOW, [], dash), true);
-  assert.equal(isBurnNow({ ...onlineHeld, hasCredentials: true }, NOW, [], dash), false);
-
   const holdersMap = liveHoldersMap(dash.accounts, [], dash);
   assert.ok(holdersMap["online-held@example.com"]);
   assert.equal(holdersMap["offline-held@example.com"], undefined);
   assert.equal(holdersMap["paused-held@example.com"], undefined);
 
   const roles = [{ name: "CI", keyed: true, where: "org", item: { tokenSecret: "A" } }];
-  assert.deepEqual(smartFillAssignments([onlineHeld, pausedHeld], roles, [], true, dash), [
-    "paused-held@example.com",
-  ]);
+  const dashWithRecommendations = {
+    ...dash,
+    ciRecommendations: {
+      avoidLiveHolders: {
+        keyedAccount: "paused-held@example.com",
+        tokenOnlyAccount: "paused-held@example.com",
+      },
+      allowLiveOverlap: {
+        keyedAccount: "online-held@example.com",
+        tokenOnlyAccount: "online-held@example.com",
+      },
+    },
+  };
+  assert.deepEqual(
+    smartFillAssignments([onlineHeld, pausedHeld], roles, [], true, dashWithRecommendations),
+    ["paused-held@example.com"],
+  );
+  assert.deepEqual(
+    smartFillAssignments([onlineHeld, pausedHeld], roles, [], false, dashWithRecommendations),
+    ["online-held@example.com"],
+  );
 
   await withFakeDom(async () => {
     const offlineSec = buildQuickActionsSection(

@@ -7,6 +7,7 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Cli;
 
@@ -139,7 +140,11 @@ internal static partial class CliSnapshotCommand
                 "GET " + path + " failed with HTTP " + response.Value.StatusCode.ToString(CultureInfo.InvariantCulture));
     }
 
-    internal static SandboxScenario RedactToScenario(JsonObject dashboard, JsonObject status, TimeProvider? clock = null)
+    internal static SandboxScenario RedactToScenario(
+        JsonObject dashboard,
+        JsonObject status,
+        TimeProvider? clock = null,
+        ConfigurationSwitchCatalog? switchCatalog = null)
     {
         ArgumentNullException.ThrowIfNull(dashboard);
         ArgumentNullException.ThrowIfNull(status);
@@ -163,22 +168,10 @@ internal static partial class CliSnapshotCommand
         ];
 
         List<SandboxOrgSecretScenario> orgSecrets = BuildSecretsForAccounts(accounts, capturedAt);
-        List<SandboxKillSwitchScenario> orgSwitches =
-        [
-            new(primaryOrg, "AUTOMATION_LANES_ENABLED", "true"),
-            new(primaryOrg, "METERED_API_KEYS_ENABLED", "false"),
-            new(primaryOrg, "PR_REVIEW_DISABLED", "false"),
-            new(primaryOrg, "SECURITY_REVIEW_DISABLED", "false"),
-            new(primaryOrg, "ANTHROPIC_PROVIDER_DISABLED", "false"),
-            new(primaryOrg, "OPENAI_PROVIDER_DISABLED", "false"),
-        ];
+        List<SandboxKillSwitchScenario> orgSwitches = SandboxScenario.DefaultOrgKillSwitches(primaryOrg, switchCatalog);
 
         IReadOnlyList<string> laneRepos = [primaryOrg + "/repo-01", primaryOrg + "/repo-02"];
-        List<SandboxRepoOverrideScenario> repoOverrides =
-        [
-            new(laneRepos[0], "AUTOMATION_LANES_REPO_ENABLED", "true"),
-            new(laneRepos[1], "PR_REVIEW_DISABLED", "true"),
-        ];
+        List<SandboxRepoOverrideScenario> repoOverrides = SandboxScenario.DefaultRepoOverrides(laneRepos, switchCatalog);
 
         JsonObject laneCatalog = BuildRedactedLaneCatalog(dashboard["laneCatalog"] as JsonObject, accounts, maps.RolePrefixes, primaryOrg);
 

@@ -160,37 +160,18 @@ test("dynamic side labels map windows/wsl/macos/linux/local and eliminate hardco
   }
 });
 
-test("store.js defaults pageSize to all and isBurnNow suppresses active accounts on any lane", async () => {
+test("store.js defaults pageSize to all and domain.js omits client-side isBurnNow duplication", async () => {
   const { DEFAULT_VIEW_V2, parseViewV2 } = await import(
     "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/store.js"
   );
-  const { isBurnNow } = await loadMod("domain.js");
+  const domain = await loadMod("domain.js");
 
   assert.equal(DEFAULT_VIEW_V2.pageSize, "all");
   assert.equal(parseViewV2("{}").pageSize, "all");
   assert.equal(parseViewV2(JSON.stringify({ pageSize: 15 })).pageSize, 15);
   assert.equal(parseViewV2(JSON.stringify({ pageSize: 25 })).pageSize, 25);
   assert.equal(parseViewV2(JSON.stringify({ pageSize: 999 })).pageSize, "all");
-
-  const idleExpiring = makeAccount("idle@example.com");
-  assert.equal(isBurnNow(idleExpiring, NOW, []), true);
-
-  const localLive = makeAccount("local@example.com", { isLive: true });
-  assert.equal(isBurnNow(localLive, NOW, []), false);
-
-  const remoteHeld = makeAccount("remote@example.com", {
-    holders: [makeHolder("laptop-01", "Laptop", "windows", false)],
-  });
-  assert.equal(isBurnNow(remoteHeld, NOW, []), false);
-
-  const activeHolderList = makeAccount("active@example.com", { activeHolders: ["WSL"] });
-  assert.equal(isBurnNow(activeHolderList, NOW, []), false);
-
-  const sideLive = makeAccount("side@example.com");
-  assert.equal(
-    isBurnNow(sideLive, NOW, [{ side: "wsl", online: true, liveAccount: "side@example.com" }]),
-    false,
-  );
+  assert.equal("isBurnNow" in domain, false);
 });
 
 test("fleet-strip renders compact 4-lane strip with neutral idle dot, non-live recommendations, and release actions", async () => {
@@ -473,6 +454,16 @@ test("assign-logic respects all fleet live holders and defaults Fill every row t
   });
   const dashboard = makeFleetDashboard([localLive, remoteLive, spare], {
     localSide: "linux",
+    ciRecommendations: {
+      avoidLiveHolders: {
+        keyedAccount: "spare@example.com",
+        tokenOnlyAccount: "spare@example.com",
+      },
+      allowLiveOverlap: {
+        keyedAccount: "local@example.com",
+        tokenOnlyAccount: "local@example.com",
+      },
+    },
     remotePeers: [
       {
         machineId: "laptop-01",

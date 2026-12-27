@@ -48,16 +48,19 @@ public sealed class SandboxScenarioAndSeedingTests : IDisposable
         scenario.Accounts.Single(static a => a.Alias == "shared-prof-b").BrowserProfileDirectory.ShouldBe("Profile 1");
         scenario.Accounts.Single(static a => a.Alias == "near-limit").UsageWindows.Single(static w => w.Kind == "weekly_all").Percent.ShouldBe(96);
 
-        scenario.OrgKillSwitches.Count.ShouldBe(6);
-        scenario.RepoOverrides.Count.ShouldBe(2);
+        int expectedOrgSwitches = ConfigurationSwitchCatalog.Default.Switches.Count(
+            static entry => entry.CanExistAt(ConfigurationSwitchScope.Organization));
+        int expectedRepoOverrides = SandboxScenario.DefaultRepoOverrides(scenario.LaneRepositories).Count;
+        scenario.OrgKillSwitches.Count.ShouldBe(expectedOrgSwitches);
+        scenario.RepoOverrides.Count.ShouldBe(expectedRepoOverrides);
         scenario.LaneHistory.Count.ShouldBe(35);
 
         string json = scenario.ToJson().ToJsonString();
         Result<SandboxScenario, string> reparsed = SandboxScenario.Parse(json);
         reparsed.IsSuccess.ShouldBeTrue(reparsed.IsFailure ? reparsed.Error : string.Empty);
         reparsed.Value.Accounts.Count.ShouldBe(scenario.Accounts.Count);
-        reparsed.Value.OrgKillSwitches.Count.ShouldBe(6);
-        reparsed.Value.RepoOverrides.Count.ShouldBe(2);
+        reparsed.Value.OrgKillSwitches.Count.ShouldBe(expectedOrgSwitches);
+        reparsed.Value.RepoOverrides.Count.ShouldBe(expectedRepoOverrides);
         reparsed.Value.LaneHistory.Count.ShouldBe(35);
     }
 

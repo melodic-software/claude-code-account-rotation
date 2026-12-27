@@ -574,56 +574,22 @@ export function liveHoldersMap(accounts, sides, dashboard) {
   return holders;
 }
 
-export function smartFillAssignments(accounts, roles, sides, guard, dashboard) {
-  const holders = liveHoldersMap(accounts, sides, dashboard);
+export function smartFillAssignments(_accounts, roles, _sides, guard, dashboard) {
   const roleList = roles || [];
   if (!roleList.length) {
     return [];
   }
-  function isEligible(account, needsKey) {
-    const roster = account.roster || {};
-    if (!roster.ciTokenStoredOn) {
-      return false;
-    }
-    if (needsKey && !roster.consoleApiKeySetOn) {
-      return false;
-    }
-    if (roster.paused || roster.apiCreditExhausted) {
-      return false;
-    }
-    if (guard && holders[account.email]) {
-      return false;
-    }
-    return account.standing === "usable";
-  }
-  function pickBest(needsKey) {
-    const candidates = (accounts || []).filter((account) => isEligible(account, needsKey));
-    if (!candidates.length) {
-      return null;
-    }
-    const ranked = candidates
-      .map((account, index) => ({
-        account,
-        index,
-        room: headroom(account) ?? -1,
-      }))
-      .sort((a, b) => {
-        if (a.room <= 0 && b.room > 0) {
-          return 1;
-        }
-        if (b.room <= 0 && a.room > 0) {
-          return -1;
-        }
-        return a.index - b.index || b.room - a.room;
-      });
-    return ranked[0].account.email;
+  const recommendations = dashboard?.ciRecommendations;
+  const picks = guard ? recommendations?.avoidLiveHolders : recommendations?.allowLiveOverlap;
+  if (!picks) {
+    return roleList.map(() => null);
   }
   const hasKeyed = roleList.some((role) => role.keyed);
-  const singlePack = pickBest(hasKeyed);
+  const singlePack = hasKeyed ? picks.keyedAccount || null : picks.tokenOnlyAccount || null;
   if (singlePack) {
     return roleList.map(() => singlePack);
   }
-  const bestKeyed = hasKeyed ? pickBest(true) : null;
-  const bestToken = pickBest(false);
+  const bestKeyed = hasKeyed ? picks.keyedAccount || null : null;
+  const bestToken = picks.tokenOnlyAccount || null;
   return roleList.map((role) => (role.keyed ? bestKeyed : bestToken));
 }

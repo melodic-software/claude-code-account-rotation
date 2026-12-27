@@ -17,13 +17,11 @@ internal sealed record KillSwitch(
     Func<string?, bool> Running,
     bool Writable,
     bool RunningValue,
-    string Kind)
+    string Kind,
+    bool NeedsExplicitValue = false)
 {
     public bool IsCostGate =>
         string.Equals(Name, KillSwitches.CostGate.Name, StringComparison.Ordinal);
-
-    public bool NeedsExplicitValue =>
-        string.Equals(Name, "AUTOMATION_LANES_REPO_ENABLED", StringComparison.Ordinal);
 
     public GitHubScopeTarget TargetIn(string owner) => Scope switch
     {
@@ -40,7 +38,7 @@ internal static class KillSwitches
 {
     public static ConfigurationSwitchDefinition CostGate => ConfigurationSwitchCatalog.Default.CostGate;
 
-    public static IReadOnlyList<KillSwitch> All { get; } = BuildCatalogSwitches();
+    public static IReadOnlyList<KillSwitch> All { get; } = BuildFrom(ConfigurationSwitchCatalog.Default);
 
     public static IEnumerable<KillSwitch> ForScope(KillSwitchScope scope) =>
         All.Where(kill => kill.Scope == scope);
@@ -48,30 +46,41 @@ internal static class KillSwitches
     public static KillSwitch? Writable(string? name) =>
         All.FirstOrDefault(kill => kill.Writable && kill.Scope == KillSwitchScope.Organization && string.Equals(kill.Name, name, StringComparison.Ordinal));
 
-    private static IReadOnlyList<KillSwitch> BuildCatalogSwitches()
+    internal static IReadOnlyList<KillSwitch> BuildFrom(ConfigurationSwitchCatalog catalog)
     {
-        IReadOnlyList<ConfigurationSwitchDefinition> entries = ConfigurationSwitchCatalog.Default.Switches;
+        ArgumentNullException.ThrowIfNull(catalog);
         List<KillSwitch> organization = [];
         List<KillSwitch> repository = [];
 
-        foreach (ConfigurationSwitchDefinition entry in entries)
+        foreach (ConfigurationSwitchDefinition entry in catalog.Switches)
         {
             if (entry.CanExistAt(ConfigurationSwitchScope.Organization))
             {
-                organization.Add(Create(entry, KillSwitchScope.Organization, writable: true));
+                organization.Add(Create(entry, ConfigurationSwitchScope.Organization, KillSwitchScope.Organization, writable: true));
             }
 
             if (entry.CanExistAt(ConfigurationSwitchScope.Repository))
             {
-                repository.Add(Create(entry, KillSwitchScope.Repository, writable: false));
+                repository.Add(Create(entry, ConfigurationSwitchScope.Repository, KillSwitchScope.Repository, writable: false));
             }
         }
 
         return [.. organization, .. repository];
     }
 
-    private static KillSwitch Create(ConfigurationSwitchDefinition entry, KillSwitchScope scope, bool writable) =>
-        new(entry.Name, scope, entry.IsRunning, writable, entry.RunningValue, entry.Kind);
+    private static KillSwitch Create(
+        ConfigurationSwitchDefinition entry,
+        ConfigurationSwitchScope catalogScope,
+        KillSwitchScope scope,
+        bool writable) =>
+        new(
+            entry.Name,
+            scope,
+            entry.IsRunning,
+            writable,
+            entry.RunningValue,
+            entry.Kind,
+            entry.RequiresExplicitValueAt(catalogScope));
 }
 
 internal sealed record KillSwitchView(
