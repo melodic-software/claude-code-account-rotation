@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- **Linux ARM64 release binary (`linux-arm64`):** `eng/publish-release-binaries.sh` now publishes
+  `claude-code-account-rotation-linux-arm64` alongside `linux-x64` and `win-x64`, and
+  `follower-log` selects the architecture-matching sibling binary automatically.
+
 ### Changed
 
 - **CI role keying defaults (`tokenOnlyRolePrefixes`):** Removed hardcoded built-in token-only role

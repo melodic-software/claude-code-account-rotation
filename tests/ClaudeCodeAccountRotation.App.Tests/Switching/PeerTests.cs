@@ -575,6 +575,29 @@ public sealed class PeerTests
         }
     }
 
+    [UnsupportedOSPlatform("windows")]
+    [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
+    public async Task WrapperPrefersTheLinuxArm64SiblingWhenUnameReportsAarch64()
+    {
+        using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
+        {
+            string arm64Binary = Path.Combine(prepared.Install, "claude-code-account-rotation-linux-arm64");
+            string fakeBin = Path.Combine(prepared.Root, "fake-bin");
+            Directory.CreateDirectory(fakeBin);
+            string fakeUname = Path.Combine(fakeBin, "uname");
+            await WriteScriptAsync(fakeUname, ["printf '%s\\n' aarch64"], TestContext.Current.CancellationToken);
+            await WriteSiblingBinaryAsync(prepared.Binary, "x64-binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
+            await WriteSiblingBinaryAsync(arm64Binary, "arm64-binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
+
+            WrapperRun run = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken, pathPrefix: fakeBin);
+
+            run.ExitCode.ShouldBe(0);
+            string log = await File.ReadAllTextAsync(Path.Combine(prepared.AppData, "follower.log"), TestContext.Current.CancellationToken);
+            log.ShouldContain("arm64-binary");
+            log.ShouldNotContain("x64-binary");
+        }
+    }
+
     private static readonly string[] _logNames = ["follower.log", "follower.log.1", "follower.log.2", "follower.log.3"];
 
     private sealed record PreparedWrapper(

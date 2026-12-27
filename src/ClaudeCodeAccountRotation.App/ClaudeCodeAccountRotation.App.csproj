@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>ClaudeCodeAccountRotation.App</RootNamespace>
     <AssemblyName>claude-code-account-rotation</AssemblyName>
-    <RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
+    <RuntimeIdentifiers>win-x64;linux-x64;linux-arm64</RuntimeIdentifiers>
     <!-- LibraryImport: https://learn.microsoft.com/en-us/dotnet/standard/native-interop/pinvoke-source-generation -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>

@@ -60,8 +60,16 @@ eval "set -- $quoted"
 
 if [ "$explicit_binary" -eq 0 ]; then
   script_dir=$(dirname -- "$0")
-  if [ -f "$script_dir/claude-code-account-rotation-linux-x64" ]; then
+  case "$(uname -m 2>/dev/null || true)" in
+    aarch64 | arm64) arch_binary="$script_dir/claude-code-account-rotation-linux-arm64" ;;
+    *) arch_binary="$script_dir/claude-code-account-rotation-linux-x64" ;;
+  esac
+  if [ -f "$arch_binary" ]; then
+    binary="$arch_binary"
+  elif [ -f "$script_dir/claude-code-account-rotation-linux-x64" ]; then
     binary="$script_dir/claude-code-account-rotation-linux-x64"
+  elif [ -f "$script_dir/claude-code-account-rotation-linux-arm64" ]; then
+    binary="$script_dir/claude-code-account-rotation-linux-arm64"
   else
     binary="$script_dir/claude-code-account-rotation"
   fi

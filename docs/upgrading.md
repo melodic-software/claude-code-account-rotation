@@ -17,10 +17,10 @@ as in step 2, unless the tool does that too.
 Install the two sides in either order. Neither install has to wait for the other, and neither
 has to stop the other side.
 
-1. Download `claude-code-account-rotation-win-x64.exe`,
-   `claude-code-account-rotation-linux-x64`, `claude-code-account-rotation-follower-log`,
-   and `SHA256SUMS`. Check each binary and the wrapper against the digest that
-   file lists for it. Replace nothing until they match. Place
+1. Download `claude-code-account-rotation-win-x64.exe`, the matching Linux binary
+   (`claude-code-account-rotation-linux-x64` or `claude-code-account-rotation-linux-arm64`),
+   `claude-code-account-rotation-follower-log`, and `SHA256SUMS`. Check each binary and the
+   wrapper against the digest that file lists for it. Replace nothing until they match. Place
    `claude-code-account-rotation-follower-log` in the same directory as the Linux binary.
 2. **Windows side.** Stop the leader with `POST /api/shutdown`, sent as in the [Install](../README.md#install)
    example, replace the `.exe`, and start the leader. A 409 means a switch or import is in flight,
