@@ -1,0 +1,64 @@
+name: On Preview Deploy
+
+on:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      lifecycle:
+        description: Preview lifecycle (ephemeral for 30-day aliased Version URLs on shared pools, persistent for 100% production deploy on a dedicated Worker).
+        required: false
+        type: choice
+        options: [ephemeral, persistent]
+        default: ephemeral
+      project_name:
+        description: Optional preview project name override (defaults by repository visibility).
+        required: false
+        type: string
+        default: ""
+      build_dir:
+        description: Relative subdirectory containing built static/prototype assets.
+        required: false
+        type: string
+        default: dist
+      target_number:
+        description: Optional Issue or pull request number for sticky automation-preview:v1 comment upsert.
+        required: false
+        type: string
+        default: ""
+      preview_alias:
+        description: Optional preview alias override (namespaced cleanly for shared hosting).
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  deploy-preview:
+    name: Deploy Preview
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(github.event.pull_request.labels.*.name, 'preview'))
+    cache-mode: none
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    uses: melodic-software/ci-workflows/.github/workflows/release-deploy-preview.yml@main
+    with:
+      provider: cloudflare-workers-assets
+      lifecycle: ${{ inputs.lifecycle || 'ephemeral' }}
+      project-name: ${{ inputs.project_name || '' }}
+      build-dir: ${{ inputs.build_dir || 'dist' }}
+      target-number: ${{ inputs.target_number || format('{0}', github.event.pull_request.number || '') }}
+      commit-sha: ${{ github.event.pull_request.head.sha || github.sha }}
+      options-json: ${{ format('{{"preview-alias":{0}}}', toJSON(inputs.preview_alias)) }}
+    secrets:
+      PREVIEW_DEPLOY_TOKEN: ${{ secrets.PREVIEW_DEPLOY_TOKEN }}
+      PREVIEW_DEPLOY_ACCOUNT_ID: ${{ secrets.PREVIEW_DEPLOY_ACCOUNT_ID }}
