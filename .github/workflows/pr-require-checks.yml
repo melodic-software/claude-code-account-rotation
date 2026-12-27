@@ -24,6 +24,7 @@ jobs:
     name: Detect Changes
     runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
     timeout-minutes: 5
+    cache-mode: none
     permissions:
       actions: read
       contents: read
@@ -109,8 +110,9 @@ jobs:
     name: Check Repository
     needs: detect-changes
     if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"repo-checks":"false"') }}
-    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
     timeout-minutes: 10
+    cache-mode: none
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -155,8 +157,9 @@ jobs:
       - build-and-test
       - check-repository
       - run-checks
-    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-24.04' }}
+    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
     timeout-minutes: 3
+    cache-mode: none
     permissions:
       contents: read
     steps:
