@@ -145,7 +145,7 @@ internal sealed record KillSwitchView(
         }
 
         bool stops = kill.Running(value) || IsUnexpected(value);
-        return stops != kill.RunningValue ? "true" : "false";
+        return stops == kill.RunningValue ? "false" : "true";
     }
 
     private static string StatusOf(KillSwitch kill, string? value)
