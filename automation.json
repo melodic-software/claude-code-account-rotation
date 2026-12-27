@@ -1,10 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/melodic-software/ci-workflows/main/schemas/v1/automation.schema.json",
   "schemaVersion": 1,
-  "workTracking": {
-    "provider": "github-issues",
-    "statusField": "Work status"
-  },
   "checks": {
     "languages": ["dotnet", "javascript", "shell", "markdown", "yaml"],
     "affectedTestCommand": "dotnet run --project tests/ClaudeCodeAccountRotation.Core.Tests -c Release --no-build && dotnet run --project tests/ClaudeCodeAccountRotation.App.Tests -c Release --no-build",
@@ -19,32 +15,20 @@
     }
   },
   "execution": {
-    "defaultHarness": "claude-code",
     "stages": {
       "code-review": {
         "profile": {
           "workType": "review"
-        },
-        "effort": "medium"
+        }
       },
       "security-review": {
         "profile": {
           "workType": "security"
-        },
-        "effort": "high"
+        }
       }
     }
   },
   "stages": {
-    "ad-hoc": {
-      "enabled": true
-    },
-    "code-review": {
-      "enabled": true
-    },
-    "security-review": {
-      "enabled": true
-    },
     "merge-risk": {
       "enabled": true,
       "mode": "tiered",
@@ -55,11 +39,7 @@
       }
     },
     "spec-verify": {
-      "enabled": false,
       "mode": "off"
-    },
-    "pull-request-unblocking": {
-      "enabled": true
     },
     "pull-request-merging": {
       "enabled": true
@@ -114,13 +94,5 @@
       "enabled": true,
       "allowedEffects": ["read-only", "comment", "label", "branch-push", "pull-request-write"]
     }
-  },
-  "telemetry": {
-    "otel": true,
-    "stepSummary": true,
-    "sink": "jsonl-artifact"
-  },
-  "policyCascade": {
-    "enabled": true
   }
 }
