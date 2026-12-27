@@ -8,7 +8,6 @@ import {
   credentialBlocked,
   fiveHourShown,
   formatStaleAge,
-  isBurnNow,
   loginExpired,
   loginOffered,
   loginSoon,
@@ -565,7 +564,6 @@ function buildAccountRow(ctx) {
     item,
     rowIndex,
     dashboard,
-    sides,
     accounts,
     at,
     state,
@@ -581,7 +579,7 @@ function buildAccountRow(ctx) {
   const staleMinutes = policy?.staleThresholdMinutes;
   const say = sentence(account, at, dashboard, staleMinutes);
   const brief = rowStatus(account, at, dashboard, staleMinutes);
-  const burnNow = isBurnNow(account, at, sides, dashboard, policy?.burnNowWindowHours);
+  const burnNow = Boolean(account.isBurnNow);
   const isNext = account.email === nextEmail;
   const isExpanded = state.expandedEmail === account.email;
   const diagId = `diag-row-${rowIndex}`;
@@ -824,7 +822,7 @@ function buildLedgerEmptyRow({ accounts, colSpan, onStateChange, onAddAccount })
 }
 
 function buildLedgerBody(ctx) {
-  const { paged, accounts, dashboard, sides, groups, state, api, show5h, at, onStateChange } = ctx;
+  const { paged, accounts, dashboard, groups, state, api, show5h, at, onStateChange } = ctx;
   const colSpan = show5h ? 6 : 5;
   const body = el("div", "ledger-body");
   body.setAttribute("role", "rowgroup");
@@ -858,7 +856,6 @@ function buildLedgerBody(ctx) {
       rowIndex,
       groups,
       dashboard,
-      sides: sides || [],
       accounts,
       at,
       state,
@@ -951,7 +948,6 @@ export function renderLedgerGrid(options) {
       paged,
       accounts,
       dashboard,
-      sides,
       groups,
       state,
       policy,

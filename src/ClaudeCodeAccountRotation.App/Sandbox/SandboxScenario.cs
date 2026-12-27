@@ -5,6 +5,7 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Sandbox;
@@ -117,7 +118,65 @@ internal sealed record SandboxScenario(
     public static IReadOnlyList<string> DefaultLaneRepositories(string organization = DefaultOrganization) =>
         [organization + "/app-service", organization + "/infra-ops"];
 
-    public static SandboxScenario CreateDefault(DateTimeOffset? now = null)
+    public static List<SandboxKillSwitchScenario> DefaultOrgKillSwitches(
+        string organization,
+        ConfigurationSwitchCatalog? switchCatalog = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(organization);
+        ConfigurationSwitchCatalog catalog = switchCatalog ?? ConfigurationSwitchCatalog.Default;
+        return
+        [
+            .. catalog.Switches
+                .Where(static entry => entry.CanExistAt(ConfigurationSwitchScope.Organization))
+                .Select(entry => new SandboxKillSwitchScenario(organization, entry.Name, DefaultSwitchValueFor(entry))),
+        ];
+    }
+
+    public static List<SandboxRepoOverrideScenario> DefaultRepoOverrides(
+        IReadOnlyList<string> repositories,
+        ConfigurationSwitchCatalog? switchCatalog = null)
+    {
+        ArgumentNullException.ThrowIfNull(repositories);
+        ConfigurationSwitchCatalog catalog = switchCatalog ?? ConfigurationSwitchCatalog.Default;
+        List<SandboxRepoOverrideScenario> overrides = [];
+        if (repositories.Count == 0)
+        {
+            return overrides;
+        }
+
+        foreach (ConfigurationSwitchDefinition entry in catalog.Switches)
+        {
+            if (entry.Scope == ConfigurationSwitchScope.Repository && entry.FailClosed)
+            {
+                overrides.Add(new SandboxRepoOverrideScenario(
+                    repositories[0],
+                    entry.Name,
+                    DefaultSwitchValueFor(entry)));
+            }
+        }
+
+        if (repositories.Count > 1)
+        {
+            ConfigurationSwitchDefinition? firstStageOptOut = catalog.Switches.FirstOrDefault(
+                static entry => entry.Scope == ConfigurationSwitchScope.Repository && !entry.FailClosed);
+            if (firstStageOptOut is not null)
+            {
+                overrides.Add(new SandboxRepoOverrideScenario(
+                    repositories[1],
+                    firstStageOptOut.Name,
+                    firstStageOptOut.StoppedValueText));
+            }
+        }
+
+        return overrides;
+    }
+
+    private static string DefaultSwitchValueFor(ConfigurationSwitchDefinition entry) =>
+        entry.Kind is "cost-gate" or "capability-opt-in"
+            ? entry.StoppedValueText
+            : entry.RunningValueText;
+
+    public static SandboxScenario CreateDefault(DateTimeOffset? now = null, ConfigurationSwitchCatalog? switchCatalog = null)
     {
         DateTimeOffset reference = now ?? TimeProvider.System.GetUtcNow();
         var today = DateOnly.FromDateTime(reference.UtcDateTime);
@@ -284,21 +343,8 @@ internal sealed record SandboxScenario(
                 ApiCreditResetDay: 20),
         ];
 
-        List<SandboxKillSwitchScenario> orgSwitches =
-        [
-            new(org, "AUTOMATION_LANES_ENABLED", "true"),
-            new(org, "METERED_API_KEYS_ENABLED", "false"),
-            new(org, "PR_REVIEW_DISABLED", "false"),
-            new(org, "SECURITY_REVIEW_DISABLED", "false"),
-            new(org, "ANTHROPIC_PROVIDER_DISABLED", "false"),
-            new(org, "OPENAI_PROVIDER_DISABLED", "false"),
-        ];
-
-        List<SandboxRepoOverrideScenario> repoOverrides =
-        [
-            new(repos[0], "AUTOMATION_LANES_REPO_ENABLED", "true"),
-            new(repos[1], "PR_REVIEW_DISABLED", "true"),
-        ];
+        List<SandboxKillSwitchScenario> orgSwitches = DefaultOrgKillSwitches(org, switchCatalog);
+        List<SandboxRepoOverrideScenario> repoOverrides = DefaultRepoOverrides(repos, switchCatalog);
 
         List<SandboxOrgSecretScenario> orgSecrets = [];
         for (int i = 0; i < roleSpecs.Length; i++)

@@ -8,7 +8,6 @@ const { NOW, WWWROOT, createFakeDom, mountShellDom } = require("./wave4-test-har
 const {
   DEFAULT_VIEW_V2,
   creditsValue,
-  isBurnNow,
   isRefreshError,
   needsAttention,
   rowNotices,
@@ -172,17 +171,72 @@ test("cooldown budget-refused skips do not trigger refresh errors, attention, or
   ]);
 });
 
-test("isBurnNow excludes an account live on any machine and accepts it once it is live nowhere", () => {
-  const activeBoth = makeAccount("both@example.com", { isLive: true });
-  const sides = [{ side: "wsl", online: true, liveAccount: "both@example.com" }];
-  assert.equal(isBurnNow(activeBoth, NOW, sides), false);
+test("domain.js omits duplicated client-side isBurnNow and ledger-grid projects server-computed isBurnNow", async () => {
+  const domain = await loadMod("domain.js");
+  assert.equal("isBurnNow" in domain, false);
 
-  const onlyWin = makeAccount("winonly@example.com", { isLive: true });
-  assert.equal(isBurnNow(onlyWin, NOW, sides), false);
+  await withDom(async () => {
+    const { renderLedgerGrid } = await loadMod("ledger-grid.js");
+    const burnAcct = makeAccount("burn@example.com", { isBurnNow: true, burnOrderRank: 1 });
+    const liveAcct = makeAccount("live@example.com", {
+      isLive: true,
+      isBurnNow: false,
+      burnOrderRank: 2,
+    });
+    const dashboard = makeDashboard([burnAcct, liveAcct]);
+    const grid = renderLedgerGrid({
+      items: [
+        { account: burnAcct, hidden: false },
+        { account: liveAcct, hidden: false },
+      ],
+      dashboard,
+      sides: [],
+      state: { ...DEFAULT_VIEW_V2, group: false },
+      api: { isBusy: () => false },
+      onStateChange: () => {},
+      onInspect: () => {},
+    });
+    const rows = grid.findAll((n) => String(n.className).includes("ledger-row"));
+    assert.equal(rows[0].className.includes("is-burn-now"), true);
+    assert.match(rows[0].collectText(), /Burn now/);
+    assert.equal(rows[1].className.includes("is-burn-now"), false);
+    assert.doesNotMatch(rows[1].collectText(), /Burn now/);
+  });
 
-  const noSidesLive = makeAccount("solo@example.com", { isLive: true });
-  assert.equal(isBurnNow(noSidesLive, NOW, []), false);
-  assert.equal(isBurnNow({ ...noSidesLive, isLive: false }, NOW, []), true);
+  const { arrange } = await loadMod("roles.js");
+  const arranged = arrange(
+    [
+      makeAccount("usable@example.com", { standing: "usable", isInUse: false }),
+      makeAccount("mmm-offline@example.com", { standing: "unread", heldAway: true, isInUse: true }),
+      makeAccount("rrr-remote@example.com", {
+        standing: "unread",
+        isLive: false,
+        heldAway: false,
+        isInUse: true,
+      }),
+      makeAccount("zzz-loggedout@example.com", {
+        standing: "unread",
+        isLive: true,
+        cliLoggedOut: "The CLI logged out.",
+        isInUse: true,
+      }),
+      makeAccount("exhausted@example.com", { standing: "exhausted", isInUse: false }),
+      makeAccount("aaa-idle@example.com", { standing: "unread", isInUse: false }),
+    ],
+    { order: "burn", show: "all", group: true },
+    NOW,
+    makeDashboard([]),
+  );
+  const headings = arranged.filter((item) => item.group).map((item) => item.group);
+  assert.deepEqual(
+    headings.map((heading) => [heading.key, heading.count]),
+    [
+      ["usable", 1],
+      ["unread-in-use", 3],
+      ["exhausted", 1],
+      ["unread", 1],
+    ],
+  );
 
   assert.equal(creditsValue({ enabled: false, disabledReason: "disabled_by_user" }), "Off");
   assert.equal(creditsValue({ enabled: true, spendLimitReached: true }), "On; spend limit reached");

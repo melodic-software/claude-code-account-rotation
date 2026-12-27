@@ -709,7 +709,19 @@ test("smartFillAssignments packs all keyed and token-only CI roles onto the sing
     },
     { name: "FALLBACK", keyed: false, where: "org octo", item: { tokenSecret: "F" } },
   ];
-  const picks = smartFillAssignments([burnFirst, second, third], roles, [], true);
+  const dashboard = {
+    ciRecommendations: {
+      avoidLiveHolders: {
+        keyedAccount: "burn-first@example.com",
+        tokenOnlyAccount: "second@example.com",
+      },
+      allowLiveOverlap: {
+        keyedAccount: "burn-first@example.com",
+        tokenOnlyAccount: "burn-first@example.com",
+      },
+    },
+  };
+  const picks = smartFillAssignments([burnFirst, second, third], roles, [], true, dashboard);
   assert.deepEqual(picks, [
     "burn-first@example.com",
     "burn-first@example.com",
@@ -717,6 +729,34 @@ test("smartFillAssignments packs all keyed and token-only CI roles onto the sing
     "burn-first@example.com",
     "burn-first@example.com",
     "burn-first@example.com",
+  ]);
+
+  const splitDashboard = {
+    ciRecommendations: {
+      avoidLiveHolders: {
+        keyedAccount: null,
+        tokenOnlyAccount: "second@example.com",
+      },
+      allowLiveOverlap: {
+        keyedAccount: null,
+        tokenOnlyAccount: "second@example.com",
+      },
+    },
+  };
+  const splitPicks = smartFillAssignments(
+    [burnFirst, second, third],
+    roles,
+    [],
+    true,
+    splitDashboard,
+  );
+  assert.deepEqual(splitPicks, [
+    null,
+    null,
+    null,
+    null,
+    "second@example.com",
+    "second@example.com",
   ]);
 });
 

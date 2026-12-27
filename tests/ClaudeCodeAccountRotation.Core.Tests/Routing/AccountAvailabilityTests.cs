@@ -31,51 +31,17 @@ public sealed class AccountAvailabilityTests
     private static AccountStanding NeverRead(string email) =>
         new(new AccountEmail(email), IsLive: false, IsPaused: false, HasCredentials: true);
 
-    private static IReadOnlyList<string> Order(params AccountStanding[] standings) =>
-        [.. AccountAvailability.Arrange(standings, _now).Select(arranged => arranged.Key.Email.Value)];
-
-    [Fact]
-    public void AUsableAccountComesBeforeAnExhaustedOne()
-    {
-        Order(
-            Read("a@example.com", Session(100, _now.AddHours(3))),
-            Read("b@example.com", Session(10, _now.AddHours(3))))
-            .ShouldBe(["b@example.com", "a@example.com"]);
-    }
-
-    [Fact]
-    public void APausedAccountSortsLast()
-    {
-        Order(
-            Read("a@example.com", Weekly(50, _now.AddDays(2))) with { IsPaused = true },
-            NeverRead("b@example.com"))
-            .ShouldBe(["b@example.com", "a@example.com"]);
-    }
-
-    [Fact]
-    public void AnAccountNeverReadIsGroupedAfterTheExhaustedOnes()
-    {
-        Order(
-            NeverRead("a@example.com"),
-            Read("b@example.com", Session(100, _now.AddHours(3))))
-            .ShouldBe(["b@example.com", "a@example.com"]);
-    }
-
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public void AnUnreadAccountInUseIsListedRightAfterTheUsableOnes(bool live, bool heldElsewhere)
+    public void AnUnreadAccountInUseReportsUnreadWithInUseFlag(bool live, bool heldElsewhere)
     {
         AccountStanding inUse = NeverRead("a@example.com") with { IsLive = live, HeldElsewhere = heldElsewhere };
 
-        Order(
-            NeverRead("b@example.com"),
-            Read("c@example.com", Weekly(100, _now.AddDays(2))),
-            Read("d@example.com", Session(100, _now.AddHours(3))),
-            inUse,
-            Read("e@example.com", Weekly(10, _now.AddDays(2))))
-            .ShouldBe(["e@example.com", "a@example.com", "d@example.com", "c@example.com", "b@example.com"]);
-        AccountAvailability.KeyFor(inUse, _now).Standing.ShouldBe(AvailabilityStanding.Unread);
+        AvailabilityKey key = AccountAvailability.KeyFor(inUse, _now);
+
+        key.Standing.ShouldBe(AvailabilityStanding.Unread);
+        key.InUse.ShouldBeTrue();
     }
 
     [Fact]
@@ -90,33 +56,6 @@ public sealed class AccountAvailabilityTests
     }
 
     [Fact]
-    public void OrdersByEarliestWeeklyResetAmongUsableAccounts()
-    {
-        Order(
-            Read("a@example.com", Weekly(20, _now.AddDays(5))),
-            Read("b@example.com", Weekly(20, _now.AddDays(1))))
-            .ShouldBe(["b@example.com", "a@example.com"]);
-    }
-
-    [Fact]
-    public void AUsableAccountWithNoResetTimeSortsAfterTheOnesThatHaveOne()
-    {
-        Order(
-            Read("a@example.com", Weekly(20)),
-            Read("b@example.com", Weekly(20, _now.AddDays(5))))
-            .ShouldBe(["b@example.com", "a@example.com"]);
-    }
-
-    [Fact]
-    public void ExhaustedAccountsAreOrderedByTheResetThatActuallyFreesThem()
-    {
-        Order(
-            Read("a@example.com", Session(10, _now.AddHours(2)), Weekly(100, _now.AddHours(12))),
-            Read("b@example.com", Session(100, _now.AddHours(6)), Weekly(50, _now.AddHours(20))))
-            .ShouldBe(["b@example.com", "a@example.com"]);
-    }
-
-    [Fact]
     public void AnAccountExhaustedOnBothBucketsKeysOnTheLaterReset()
     {
         AvailabilityKey key = AccountAvailability.KeyFor(
@@ -128,17 +67,12 @@ public sealed class AccountAvailabilityTests
     }
 
     [Fact]
-    public void AnExhaustedAccountWhoseResetCannotBeDatedSortsAfterTheOnesThatCan()
+    public void AnExhaustedAccountWhoseResetCannotBeDatedCarriesNoInstant()
     {
         AvailabilityKey key = AccountAvailability.KeyFor(Read("a@example.com", Weekly(100)), _now);
 
         key.Standing.ShouldBe(AvailabilityStanding.Exhausted);
         key.NextResetAt.ShouldBeNull();
-
-        Order(
-            Read("a@example.com", Weekly(100)),
-            Read("b@example.com", Weekly(100, _now.AddDays(2))))
-            .ShouldBe(["b@example.com", "a@example.com"]);
     }
 
     [Fact]
@@ -150,11 +84,6 @@ public sealed class AccountAvailabilityTests
 
         key.Standing.ShouldBe(AvailabilityStanding.Exhausted);
         key.NextResetAt.ShouldBeNull();
-
-        Order(
-            Read("a@example.com", Session(100), Weekly(100, _now.AddDays(1))),
-            Read("b@example.com", Weekly(100, _now.AddDays(3))))
-            .ShouldBe(["b@example.com", "a@example.com"]);
     }
 
     [Fact]
@@ -166,33 +95,6 @@ public sealed class AccountAvailabilityTests
 
         key.Standing.ShouldBe(AvailabilityStanding.Usable);
         key.NextResetAt.ShouldBeNull();
-    }
-
-    [Fact]
-    public void APausedAccountSortsLastEvenWithHeadroom()
-    {
-        Order(
-            Read("a@example.com", Session(0), Weekly(0, _now.AddDays(6))) with { IsPaused = true },
-            Read("b@example.com", Session(100, _now.AddHours(3))))
-            .ShouldBe(["b@example.com", "a@example.com"]);
-    }
-
-    [Fact]
-    public void APausedAccountThatIsAlsoLiveStillSortsLast()
-    {
-        Order(
-            Read("a@example.com", Weekly(20, _now.AddDays(1))) with { IsLive = true, IsPaused = true },
-            Read("b@example.com", Weekly(20, _now.AddDays(6))))
-            .ShouldBe(["b@example.com", "a@example.com"]);
-    }
-
-    [Fact]
-    public void TheLiveAccountIsNotPinnedToTheTop()
-    {
-        Order(
-            Read("a@example.com", Weekly(20, _now.AddDays(6))) with { IsLive = true },
-            Read("b@example.com", Weekly(20, _now.AddDays(1))))
-            .ShouldBe(["b@example.com", "a@example.com"]);
     }
 
     [Fact]
@@ -213,16 +115,6 @@ public sealed class AccountAvailabilityTests
         AccountAvailability.KeyFor(
             Read("a@example.com", Session(100, _now.AddHours(-1)), Weekly(40, _now.AddDays(4))),
             _now).Standing.ShouldBe(AvailabilityStanding.Usable);
-    }
-
-    [Fact]
-    public void ALimitedAccountSortsAfterTheUsableOnesAndBeforeTheExhaustedOnes()
-    {
-        Order(
-            Read("a@example.com", Weekly(100, _now.AddHours(1))),
-            Read("b@example.com", Session(100, _now.AddHours(3))),
-            Read("c@example.com", Weekly(20, _now.AddDays(6))))
-            .ShouldBe(["c@example.com", "b@example.com", "a@example.com"]);
     }
 
     [Fact]
@@ -266,16 +158,6 @@ public sealed class AccountAvailabilityTests
     }
 
     [Fact]
-    public void AnAccountWithFableHeadroomIsListedAheadOfOneWithoutAndAModelLimitedOneAheadOfALimitedOne()
-    {
-        Order(
-            Read("c@example.com", Session(100, _now.AddHours(2)), Weekly(10, _now.AddDays(1))),
-            Read("b@example.com", Session(0), Weekly(10, _now.AddDays(1)), Scoped("Fable", 100, _now.AddDays(1))),
-            Read("a@example.com", Session(0), Weekly(10, _now.AddDays(6)), Scoped("Fable", 50, _now.AddDays(6))))
-            .ShouldBe(["a@example.com", "b@example.com", "c@example.com"]);
-    }
-
-    [Fact]
     public void ASpentSessionOrWeeklyWindowOutranksASpentFableWindow()
     {
         AccountAvailability.KeyFor(
@@ -287,16 +169,6 @@ public sealed class AccountAvailabilityTests
     }
 
     [Fact]
-    public void AccountsWithTheSameKeyInstantAreOrderedByEmail()
-    {
-        Order(
-            Read("c@example.com", Weekly(20, _now.AddDays(1))),
-            Read("a@example.com", Weekly(20, _now.AddDays(1))),
-            Read("b@example.com", Weekly(20, _now.AddDays(1))))
-            .ShouldBe(["a@example.com", "b@example.com", "c@example.com"]);
-    }
-
-    [Fact]
     public void TheThresholdsAreParametersSoAPolicyCanMoveThem()
     {
         AccountStanding account = Read("a@example.com", Session(60, _now.AddHours(3)), Weekly(70, _now.AddDays(4)));
@@ -305,46 +177,4 @@ public sealed class AccountAvailabilityTests
         AccountAvailability.KeyFor(account, _now, eligibleFiveHourMaxPercent: 50).Standing.ShouldBe(AvailabilityStanding.Limited);
         AccountAvailability.KeyFor(account, _now, eligibleSevenDayMaxPercent: 70).Standing.ShouldBe(AvailabilityStanding.Exhausted);
     }
-
-    [Fact]
-    public void TheOperatorsRosterShapeOrdersAsPresented()
-    {
-        IReadOnlyList<AccountStanding> roster =
-        [
-            Read("a@example.com", Session(0), Weekly(42, At(15, 9, 0))),
-            Read("b@example.com", Session(0), Weekly(84, At(16, 0, 0))),
-            Read("c@example.com", Session(23, At(13, 4, 50)), Weekly(65, At(15, 22, 0))) with { IsLive = true },
-            Read("d@example.com", Session(0), Weekly(3, At(16, 3, 0))),
-            Read("e@example.com", Session(4, At(13, 5, 20)), Weekly(31, At(18, 8, 0))),
-            Read("f@example.com", Session(3, At(13, 5, 20)), Weekly(58, At(16, 7, 0))),
-            Read("g@example.com", Session(0), Weekly(0, At(18, 23, 0))),
-            Read("h@example.com", Session(0, At(13, 5, 30)), Weekly(93, At(13, 16, 0)), Scoped("Fable", 100, At(13, 16, 0))),
-            Read("i@example.com", Session(0), Weekly(30, At(16, 10, 0))),
-            Read("j@example.com", Session(0), Weekly(38, At(17, 23, 59))),
-        ];
-
-        IReadOnlyList<ArrangedAccount> arranged = AccountAvailability.Arrange(roster, _now);
-
-        arranged.Select(account => account.Key.Email.Value).ShouldBe(
-        [
-            "a@example.com",
-            "c@example.com",
-            "b@example.com",
-            "d@example.com",
-            "f@example.com",
-            "i@example.com",
-            "j@example.com",
-            "e@example.com",
-            "g@example.com",
-            "h@example.com",
-        ],
-        customMessage: "the operator approved this order; correct the rule that changed it, not this list");
-
-        ArrangedAccount live = arranged.Single(account => account.Standing.IsLive);
-        live.Key.Email.Value.ShouldBe("c@example.com");
-        arranged[0].Standing.IsLive.ShouldBeFalse();
-    }
-
-    private static DateTimeOffset At(int day, int hour, int minute) =>
-        new(2026, 9, day, hour, minute, 0, TimeSpan.Zero);
 }

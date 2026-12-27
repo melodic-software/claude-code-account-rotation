@@ -61,7 +61,8 @@ public sealed record BurnCandidate(
     bool HasStoredCiToken = false,
     bool HasStoredApiKey = false,
     bool ApiCreditExhausted = false,
-    int RosterOrder = 0)
+    int RosterOrder = 0,
+    bool InUse = false)
 {
     public static BurnCandidate From(
         RosterEntry entry,
@@ -90,7 +91,9 @@ public sealed record BurnRankedAccount(
     double? HeadroomPercent,
     double? WorstUsedPercent,
     bool IsBurnNow,
-    bool IsHeldLiveOnOnlineSide);
+    bool IsHeldLiveOnOnlineSide,
+    string? LimitedModel = null,
+    bool IsInUse = false);
 
 public static class BurnOrderPlanner
 {
@@ -215,7 +218,6 @@ public static class BurnOrderPlanner
 
     private static bool CanBackCi(BurnCandidate candidate, CiSecretNeeds needs) =>
         !candidate.IsPaused
-        && !candidate.CliLoggedOut
         && (!needs.CiToken || candidate.HasStoredCiToken)
         && (!needs.ApiKey || (candidate.HasStoredApiKey && !candidate.ApiCreditExhausted));
 
@@ -229,6 +231,7 @@ public static class BurnOrderPlanner
         BurnPolicy policy)
     {
         bool heldOnline = IsHeldLive(candidate, onlineHolders);
+        bool inUse = heldOnline || candidate.InUse;
         List<UsageLimit> open = [.. UsageAlerts.Open(candidate.Limits, now)];
         UsageLimit? session = open.FirstOrDefault(static limit => limit.Kind == LimitKind.Session);
         UsageLimit? weekly = open.FirstOrDefault(static limit => limit.Kind == LimitKind.WeeklyAll);
@@ -246,7 +249,7 @@ public static class BurnOrderPlanner
                 ? new UsageSnapshot(candidate.Email, now, QuotaSource.Cached, candidate.Limits, ExtraUsage: null)
                 : null,
             LoginExpiresAt: null,
-            HeldElsewhere: heldOnline);
+            HeldElsewhere: inUse);
 
         AvailabilityKey key = AccountAvailability.KeyFor(
             standing,
@@ -268,13 +271,15 @@ public static class BurnOrderPlanner
             headroom,
             worstUsed,
             burnNow,
-            heldOnline);
+            heldOnline,
+            key.LimitedModel,
+            IsInUse: inUse);
     }
 
     private static int CompareRanked(BurnRankedAccount left, BurnRankedAccount right)
     {
-        int byStanding = AccountAvailability.Rank(left.Standing, left.IsHeldLiveOnOnlineSide)
-            .CompareTo(AccountAvailability.Rank(right.Standing, right.IsHeldLiveOnOnlineSide));
+        int byStanding = AccountAvailability.Rank(left.Standing, left.IsInUse)
+            .CompareTo(AccountAvailability.Rank(right.Standing, right.IsInUse));
         if (byStanding != 0)
         {
             return byStanding;

@@ -20,8 +20,6 @@ public sealed record AvailabilityKey(
     bool InUse = false,
     string? LimitedModel = null);
 
-public sealed record ArrangedAccount(AvailabilityKey Key, AccountStanding Standing);
-
 public static class AccountAvailability
 {
     public static AvailabilityKey KeyFor(
@@ -80,38 +78,6 @@ public static class AccountAvailability
 
     private static UsageLimit? Bucket(AccountStanding standing, LimitKind kind) =>
         standing.Latest?.Limits.FirstOrDefault(limit => limit.Kind == kind);
-
-    public static IComparer<AvailabilityKey> Comparer { get; } = System.Collections.Generic.Comparer<AvailabilityKey>.Create(Compare);
-
-    public static IReadOnlyList<ArrangedAccount> Arrange(
-        IReadOnlyList<AccountStanding> standings,
-        DateTimeOffset now,
-        double eligibleFiveHourMaxPercent = 100,
-        double eligibleSevenDayMaxPercent = 100)
-    {
-        ArgumentNullException.ThrowIfNull(standings);
-        return [.. standings
-            .Select(standing => new ArrangedAccount(
-                KeyFor(standing, now, eligibleFiveHourMaxPercent, eligibleSevenDayMaxPercent),
-                standing))
-            .OrderBy(arranged => arranged.Key, Comparer)];
-    }
-
-    private static int Compare(AvailabilityKey? left, AvailabilityKey? right)
-    {
-        ArgumentNullException.ThrowIfNull(left);
-        ArgumentNullException.ThrowIfNull(right);
-        int byStanding = Rank(left.Standing, left.InUse).CompareTo(Rank(right.Standing, right.InUse));
-        if (byStanding != 0)
-        {
-            return byStanding;
-        }
-
-        int byInstant = CompareInstants(left.NextResetAt, right.NextResetAt);
-        return byInstant == 0
-            ? StringComparer.Ordinal.Compare(left.Email.Value, right.Email.Value)
-            : byInstant;
-    }
 
     internal static int Rank(AvailabilityStanding standing, bool inUse) =>
         standing == AvailabilityStanding.Unread && inUse

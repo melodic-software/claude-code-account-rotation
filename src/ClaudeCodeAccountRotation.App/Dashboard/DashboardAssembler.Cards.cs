@@ -3,14 +3,18 @@ using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
-using ClaudeCodeAccountRotation.Core.Routing;
 using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Dashboard;
 
 internal sealed partial class DashboardAssembler
 {
-    private sealed record BuiltCard(AccountCardView Shown, AccountStanding Standing, bool HasUsableParkedFamily);
+    private sealed record BuiltCard(
+        AccountCardView Shown,
+        AccountEmail Email,
+        IReadOnlyList<UsageLimit> Limits,
+        RosterEntry? Roster,
+        bool HasUsableParkedFamily);
 
     private sealed record LiveSeat(
         AccountEmail Email,
@@ -95,29 +99,128 @@ internal sealed partial class DashboardAssembler
         return Card(seat, context, fleet);
     }
 
-    private List<AccountCardView> ArrangeCards(List<BuiltCard> built, CardContext context, FleetDashboardSnapshot fleet)
+    private (List<AccountCardView> Cards, List<FleetHolder> ActiveHolders, CiRecommendationsView CiRecommendations) ArrangeCards(
+        List<BuiltCard> built,
+        CardContext context,
+        FleetDashboardSnapshot fleet,
+        CiSpareRules spareRules)
     {
-        var byStanding = built.ToDictionary(
-            static card => card.Standing,
-            (IEqualityComparer<AccountStanding>)ReferenceEqualityComparer.Instance);
-        return
+        List<(BuiltCard Built, AccountCardView Enriched)> enriched =
         [
-            .. AccountAvailability
-                .Arrange([.. built.Select(static card => card.Standing)], context.CapturedAt)
-                .Select(arranged => EnrichCardWithFleet(
-                    byStanding[arranged.Standing].Shown with
-                    {
-                        Standing = Wire(arranged.Key.Standing),
-                        NextResetAt = arranged.Key.NextResetAt,
-                        LimitedModel = arranged.Key.LimitedModel,
-                    },
-                    arranged.Standing.Email,
+            .. built.Select(card => (
+                card,
+                EnrichCardWithFleet(
+                    card.Shown,
+                    card.Email,
                     context.Sides,
                     fleet,
                     context.CliLoggedOut,
                     _slots.Enabled,
-                    byStanding[arranged.Standing].HasUsableParkedFamily)),
+                    card.HasUsableParkedFamily))),
         ];
+
+        List<FleetHolder> activeHolders = CollectActiveFleetHolders([.. enriched.Select(static item => item.Enriched)], fleet);
+        Dictionary<AccountEmail, int> rosterOrder = [];
+        for (int index = 0; index < context.Roster.Entries.Count; index++)
+        {
+            rosterOrder[context.Roster.Entries[index].Email] = index;
+        }
+
+        List<BurnCandidate> candidates = new(enriched.Count);
+        Dictionary<BurnCandidate, AccountCardView> byCandidate = new(ReferenceEqualityComparer.Instance);
+        foreach ((BuiltCard card, AccountCardView shown) in enriched)
+        {
+            BurnCandidate candidate = ToBurnCandidate(card, shown, context.CapturedAt, rosterOrder);
+            candidates.Add(candidate);
+            byCandidate[candidate] = shown;
+        }
+
+        IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(
+            candidates,
+            activeHolders,
+            context.CapturedAt,
+            spareRules.Burn);
+
+        List<AccountCardView> cards = new(ranked.Count);
+        for (int index = 0; index < ranked.Count; index++)
+        {
+            BurnRankedAccount item = ranked[index];
+            cards.Add(byCandidate[item.Candidate] with
+            {
+                Standing = Wire(item.Standing),
+                NextResetAt = item.NextResetAt,
+                LimitedModel = item.LimitedModel,
+                IsBurnNow = item.IsBurnNow,
+                BurnOrderRank = index + 1,
+                IsInUse = item.IsInUse,
+            });
+        }
+
+        CiRecommendationsView ciRecommendations = BuildCiRecommendations(
+            candidates,
+            activeHolders,
+            context.CapturedAt,
+            spareRules.Burn);
+
+        return (cards, activeHolders, ciRecommendations);
+    }
+
+    private static BurnCandidate ToBurnCandidate(
+        BuiltCard card,
+        AccountCardView shown,
+        DateTimeOffset capturedAt,
+        Dictionary<AccountEmail, int> rosterOrder)
+    {
+        bool loginExpired = shown.LoginExpiresAt is DateTimeOffset expiresAt && expiresAt <= capturedAt;
+        bool stranded = string.Equals(shown.Refresh.State, Kebab(RefreshOutcomeKind.Stranded), StringComparison.Ordinal);
+        bool hasUsableCredentials =
+            (shown.HasCredentials || shown.PeerPullAvailableFrom is not null)
+            && !shown.LoginDead
+            && !loginExpired
+            && !stranded;
+
+        return new BurnCandidate(
+            card.Email,
+            IsPaused: card.Roster?.Paused ?? false,
+            Limits: card.Limits,
+            HasCredentials: hasUsableCredentials,
+            IsLive: shown.IsLive && shown.CliLoggedOut is null,
+            HeldElsewhere: false,
+            CliLoggedOut: shown.CliLoggedOut is not null,
+            HasStoredCiToken: card.Roster?.CiTokenStoredOn is not null,
+            HasStoredApiKey: card.Roster?.ConsoleApiKeySetOn is not null,
+            ApiCreditExhausted: card.Roster is RosterEntry entry && ApiCreditPool.IsExhausted(entry, capturedAt),
+            RosterOrder: rosterOrder.TryGetValue(card.Email, out int order) ? order : int.MaxValue,
+            InUse: shown.IsLive || shown.HeldAway);
+    }
+
+    private static CiRecommendationsView BuildCiRecommendations(
+        IReadOnlyList<BurnCandidate> candidates,
+        IReadOnlyList<FleetHolder> activeHolders,
+        DateTimeOffset capturedAt,
+        BurnPolicy? burnPolicy)
+    {
+        CiRolePicksView PicksFor(ConflictPolicy conflictPolicy) => new(
+            KeyedAccount: BurnOrderPlanner.SelectNextCiAccount(
+                candidates,
+                activeHolders,
+                excluded: null,
+                capturedAt,
+                burnPolicy,
+                conflictPolicy,
+                new CiSecretNeeds(CiToken: true, ApiKey: true))?.Value,
+            TokenOnlyAccount: BurnOrderPlanner.SelectNextCiAccount(
+                candidates,
+                activeHolders,
+                excluded: null,
+                capturedAt,
+                burnPolicy,
+                conflictPolicy,
+                new CiSecretNeeds(CiToken: true, ApiKey: false))?.Value);
+
+        return new CiRecommendationsView(
+            AvoidLiveHolders: PicksFor(ConflictPolicy.AvoidLiveHolders),
+            AllowLiveOverlap: PicksFor(ConflictPolicy.AllowOverlap));
     }
 
     private BuiltCard Card(AccountSeat seat, CardContext context, FleetDashboardSnapshot fleet)
@@ -178,14 +281,9 @@ internal sealed partial class DashboardAssembler
                 IsMultiActive: seat.Sessions.IsMultiActive,
                 SessionFamilies: seat.Sessions.SessionFamilies,
                 BrowserProfileSharedWith: profileSharedWith),
-            new AccountStanding(
-                email,
-                seat.IsLive,
-                entry?.Paused ?? false,
-                seat.HasCredentials,
-                merged?.Merged,
-                loginExpiresAt,
-                HeldElsewhere: heldAway && !hasUsableParkedFamily),
+            email,
+            merged?.Merged.Limits ?? [],
+            entry,
             hasUsableParkedFamily);
     }
 

@@ -34,6 +34,11 @@ public sealed record ConfigurationSwitchDefinition(
     public bool CanExistAt(ConfigurationSwitchScope scope) =>
         Scope == scope || OverrideScopes.Contains(scope);
 
+    public bool RequiresExplicitValueAt(ConfigurationSwitchScope scope) =>
+        scope == ConfigurationSwitchScope.Repository
+        && FailClosed
+        && string.Equals(UnsetState, "disabled", StringComparison.Ordinal);
+
     public bool IsRunning(string? value)
     {
         bool active = string.Equals(value, ActivationValue, StringComparison.Ordinal);

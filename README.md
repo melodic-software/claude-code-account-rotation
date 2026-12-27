@@ -772,16 +772,15 @@ catalog's organization that the catalog no longer lists, is not in `extraTokenSe
 neither its token nor its key secret left in the organization's listing. Both sources must agree,
 so a catalog read alone never removes a role, and the check names each role it removed.
 
-The same click reads the canonical lane kill switches from `switches.json`: the organization
-variables `AUTOMATION_LANES_ENABLED`, `METERED_API_KEYS_ENABLED`, `PR_REVIEW_DISABLED`,
-`SECURITY_REVIEW_DISABLED`, `ANTHROPIC_PROVIDER_DISABLED`, and `OPENAI_PROVIDER_DISABLED` of each
-organization it read, and the repository-scoped variables (`AUTOMATION_LANES_REPO_ENABLED`, plus
-repository overrides for `PR_REVIEW_DISABLED`, `SECURITY_REVIEW_DISABLED`, and the two
-`*_PROVIDER_DISABLED` circuit breakers) of each repository listed in
-`laneRepositories` in `config.json` (`["owner/name", ...]`; absent means none).
-Fail-closed `*_ENABLED` switches show running when `true` and
-stopped when `false` or absent (`AUTOMATION_LANES_REPO_ENABLED` shows `not set, or not visible
-to this sign-in` as a warning when GitHub answers 404; set it to `false` to stop a repository).
+The same click reads the canonical lane kill switches from `switches.json`: every switch allowed
+at organization scope for each organization it read, and every switch allowed at repository scope
+for each repository listed in `laneRepositories` in `config.json` (`["owner/name", ...]`; absent
+means none). Fail-closed `*_ENABLED` switches show running when `true` and stopped when `false`;
+when GitHub answers 404, organization-scoped fail-closed switches show `stopped`, while
+fail-closed switches read at repository scope (such as `AUTOMATION_LANES_REPO_ENABLED`,
+`DEPENDABOT_REVIEW_ENABLED`, and repository overrides of `QUEUE_REUSE_ENABLED`) show `not set, or
+not visible to this sign-in` as a warning (set `AUTOMATION_LANES_REPO_ENABLED` to `false` to stop
+a repository).
 Default-on `*_DISABLED` opt-outs and circuit breakers show running when `false` or absent and
 stopped when `true`. Use lowercase `true` or `false`: any other value shows `unexpected value
 (<value>)`, as a warning. Each organization switch that exists has a Stop or Start button that asks

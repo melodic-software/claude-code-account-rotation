@@ -532,6 +532,7 @@ test("Sentence-case diagnostic dictionary prevents raw PascalCase leakage and le
   await withFakeDom(async () => {
     const { renderLedgerGrid } = await loadMod("ledger-grid.js");
     const staleAcct = makeAccount("stale-ci@example.com", {
+      isBurnNow: true,
       roster: {
         email: "stale-ci@example.com",
         alias: "Stale CI Account",

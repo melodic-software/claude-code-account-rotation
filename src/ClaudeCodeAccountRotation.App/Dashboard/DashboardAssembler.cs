@@ -156,7 +156,9 @@ internal sealed partial class DashboardAssembler(
             built.Add(await FolderlessCardAsync(email, context, fleet, cancellationToken));
         }
 
-        List<AccountCardView> cards = ArrangeCards(built, context, fleet);
+        var spareRules = CiSpareRules.From(_fleetRuntimeConfig?.CiAutomation ?? new CiAutomationOptions());
+        (List<AccountCardView> cards, List<FleetHolder> activeFleetHolders, CiRecommendationsView ciRecommendations) =
+            ArrangeCards(built, context, fleet, spareRules);
         if (liveEmail is null)
         {
             warnings.AddRange(NamelessSeatWarnings(livePair is not null, context.CliLoggedOutSentence));
@@ -172,8 +174,6 @@ internal sealed partial class DashboardAssembler(
             warnings.Add(ExhaustedKeysWarning(autoRotationView.DisabledOrganizations, roster, capturedAt));
         }
 
-        List<FleetHolder> activeFleetHolders = CollectActiveFleetHolders(cards, fleet);
-        var spareRules = CiSpareRules.From(_fleetRuntimeConfig?.CiAutomation ?? new CiAutomationOptions());
         IReadOnlyList<UsageAlert> liveAlerts = UsageAlerts.Evaluate(roster, _quota.MergedLimitsFor, capturedAt);
 
         return new DashboardView(
@@ -211,7 +211,8 @@ internal sealed partial class DashboardAssembler(
                 side.CanStart,
                 side.VersionDrift,
                 fleet.LocalMachineLabel,
-                side.Version))]);
+                side.Version))],
+            CiRecommendations: ciRecommendations);
     }
 
     private async Task RepairLiveNameAsync(CancellationToken cancellationToken)

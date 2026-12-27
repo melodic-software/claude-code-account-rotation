@@ -19,7 +19,6 @@ const {
   DEFAULT_VIEW_V2,
   createStore,
   elapsedWeekPercent,
-  isBurnNow,
   paginateItems,
   matchesLocation,
   matchesSearch,
@@ -214,23 +213,11 @@ test("paginateItems slices pages for 5, 8, 13, and all while clamping out-of-ran
   assert.equal(empty.totalPages, 1);
 });
 
-test("elapsedWeekPercent and isBurnNow identify expiring unused weekly headroom", () => {
+test("elapsedWeekPercent computes weekly pace percentage for valid future resets", () => {
   const halfWeek = new Date(NOW + 3.5 * 24 * 3600000).toISOString();
   assert.equal(elapsedWeekPercent(halfWeek, NOW), 50);
   assert.equal(elapsedWeekPercent(null, NOW), null);
   assert.equal(elapsedWeekPercent(new Date(NOW - 1000).toISOString(), NOW), null);
-
-  const expiring = makeAccount("burn@example.com");
-  assert.equal(isBurnNow(expiring, NOW), true);
-
-  const alreadyUsed = makeAccount("full@example.com");
-  alreadyUsed.usage.limits[1].percent = 90;
-  assert.equal(isBurnNow(alreadyUsed, NOW), false);
-
-  const freshWeek = makeAccount("fresh@example.com");
-  freshWeek.usage.limits[1].resetsAt = new Date(NOW + 6 * 24 * 3600000).toISOString();
-  freshWeek.usage.limits[1].percent = 10;
-  assert.equal(isBurnNow(freshWeek, NOW), false);
 });
 
 test("location and search filters match live, parked, CI, aliases, notes, and role names", () => {
@@ -302,11 +289,26 @@ test("liveHoldersMap and smartFillAssignments detect overlap and guard live hold
   };
   const roles = assignableRoles(accounts, null, catalog);
 
-  const guarded = smartFillAssignments(accounts, roles, sides, true);
+  const dashboard = {
+    ciRecommendations: {
+      avoidLiveHolders: {
+        keyedAccount: "spare-a@example.com",
+        tokenOnlyAccount: "spare-a@example.com",
+      },
+      allowLiveOverlap: {
+        keyedAccount: "win@example.com",
+        tokenOnlyAccount: "win@example.com",
+      },
+    },
+  };
+
+  const guarded = smartFillAssignments(accounts, roles, sides, true, dashboard);
   assert.deepEqual(guarded, ["spare-a@example.com", "spare-a@example.com"]);
 
-  const unguarded = smartFillAssignments([winLive], roles, sides, false);
+  const unguarded = smartFillAssignments([winLive], roles, sides, false, dashboard);
   assert.deepEqual(unguarded, ["win@example.com", "win@example.com"]);
+
+  assert.deepEqual(smartFillAssignments(accounts, roles, sides, true, null), [null, null]);
 });
 
 test("all rendered UI text modules enforce zero em dashes, zero emojis, and zero wire slot words", () => {
