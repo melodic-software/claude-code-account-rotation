@@ -18,7 +18,7 @@ trap cleanup EXIT
 dotnet restore src/ClaudeCodeAccountRotation.App --locked-mode
 
 dotnet publish src/ClaudeCodeAccountRotation.App \
-  -c Release -r linux-x64 --self-contained false --no-restore \
+  -c Release -r linux-x64 --self-contained false --no-restore -p:RunAnalyzers=false \
   -o "$work/publish"
 
 mkdir -p "$work/live" "$work/appdata" "$work/store/.transit/wsl"
@@ -41,7 +41,7 @@ if [[ "$(uname -m)" == "x86_64" ]]; then
     >"$work/follower.log" 2>&1 &
 else
   dotnet publish src/ClaudeCodeAccountRotation.App \
-    -c Release --no-restore \
+    -c Release --no-restore -p:RunAnalyzers=false \
     -o "$work/publish-portable"
   dotnet "$work/publish-portable/claude-code-account-rotation.dll" --config "$work/appdata/config.json" --port "$port" \
     >"$work/follower.log" 2>&1 &

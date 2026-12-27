@@ -458,7 +458,11 @@ public sealed partial class PostureContractTests
     private static (string Relative, int Number, string Text)[] ReadProductionSource()
     {
         string sourceRoot = Path.Combine(LocateRepositoryRoot(), "src");
-        string[] files = Directory.GetFiles(sourceRoot, "*.cs", SearchOption.AllDirectories);
+        string[] files =
+        [
+            .. Directory.EnumerateFiles(sourceRoot, "*.cs", SearchOption.AllDirectories)
+                .Where(file => !IsBuildOutput(Path.GetRelativePath(sourceRoot, file))),
+        ];
         files.ShouldNotBeEmpty();
         return [.. files.SelectMany(file =>
         {
@@ -466,6 +470,13 @@ public sealed partial class PostureContractTests
             return File.ReadAllLines(file).Select((text, index) => (relative, index + 1, text));
         })];
     }
+
+    private static readonly char[] _pathSeparators = ['/', '\\'];
+
+    private static bool IsBuildOutput(string relativePath) =>
+        relativePath.Split(_pathSeparators).Any(static segment =>
+            string.Equals(segment, "obj", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(segment, "bin", StringComparison.OrdinalIgnoreCase));
 
     private static string LocateRepositoryRoot()
     {

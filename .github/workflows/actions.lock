@@ -20,7 +20,10 @@ workflows:
         - 'melodic-software/ci-workflows@main'
     '.github/workflows/pr-require-checks.yml':
         - 'actions/checkout@v7'
+        - 'actions/download-artifact@v8'
+        - 'actions/setup-dotnet@v6'
         - 'actions/setup-node@v7'
+        - 'actions/upload-artifact@v7'
         - 'melodic-software/ci-workflows@main'
     '.github/workflows/release-publish-binaries.yml':
         - 'actions/checkout@v7'
@@ -37,6 +40,11 @@ dependencies:
         commit: 'sha1-acaece7d8da19e4b5d04e168913c70a76932682e'
         owner_id: 44036562
         repo_id: 642580244
+    'actions/download-artifact@v8':
+        ref: 'v8'
+        commit: 'sha1-9000827ccba6bdab643e8b6fd33ac0654aef8333'
+        owner_id: 44036562
+        repo_id: 192626254
     'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3':
         ref: 'v9.0.0'
         commit: 'sha1-3a2844b7e9c422d3c10d287c895573f7108da1b3'
@@ -57,6 +65,11 @@ dependencies:
         commit: 'sha1-8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce'
         owner_id: 44036562
         repo_id: 189476904
+    'actions/upload-artifact@v7':
+        ref: 'v7'
+        commit: 'sha1-cf430e030ddbb5b0abf93d22962f4752f3646cd9'
+        owner_id: 44036562
+        repo_id: 192625955
     'melodic-software/ci-workflows@main':
         ref: 'main'
         commit: 'sha1-58d80685bb1e431947ffa075982b7ae6bda3b4d2'

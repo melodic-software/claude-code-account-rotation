@@ -10,10 +10,12 @@ public sealed partial class ConfigurationSwitchCatalogTests
     public void EverySwitchNamedInTheSourceIsInTheCatalog()
     {
         string root = LocateRepositoryRoot();
+        string sourceRoot = Path.Combine(root, "src");
         string[] files =
         [
-            .. Directory.EnumerateFiles(Path.Combine(root, "src"), "*", SearchOption.AllDirectories)
-                .Where(static file => Path.GetExtension(file) is ".cs" or ".js"),
+            .. Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories)
+                .Where(file => !IsBuildOutput(Path.GetRelativePath(sourceRoot, file))
+                    && Path.GetExtension(file) is ".cs" or ".js"),
         ];
 
         files.ShouldNotBeEmpty("src holds no .cs or .js file, so this test checks nothing. Point it at the folder that holds the source; deleting this assertion is not a fix.");
@@ -39,6 +41,13 @@ public sealed partial class ConfigurationSwitchCatalogTests
     [InlineData("Environment.SetEnvironmentVariable(\"OTEL_SDK_DISABLED\", \"true\")", null)]
     public void SwitchNamesAreFoundExceptInEnvironmentVariableAccess(string source, string? expected) =>
         SwitchNamesIn(source).ShouldBe(expected is null ? [] : [expected]);
+
+    private static readonly char[] _pathSeparators = ['/', '\\'];
+
+    private static bool IsBuildOutput(string relativePath) =>
+        relativePath.Split(_pathSeparators).Any(static segment =>
+            string.Equals(segment, "obj", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(segment, "bin", StringComparison.OrdinalIgnoreCase));
 
     private static IEnumerable<string> SwitchNamesIn(string source) =>
         SwitchName().Matches(source).Select(static match => match.Value);
