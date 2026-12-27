@@ -1,12 +1,9 @@
 import {
   actionButton,
-  appendFact,
   captureFocusState,
   captureScrollState,
   confirmAction,
   el,
-  labeled,
-  profileCardLabel,
   restoreFocus,
   restoreFocusState,
   restoreScrollState,
@@ -14,471 +11,19 @@ import {
   trapDrawerTab,
   wrappableEmail,
 } from "./dom.js";
+import { localPart, uniqueName } from "./domain.js";
+import { buildEditForm } from "./drawer-edit-form.js";
 import {
-  asOfParts,
-  browserLine,
-  capitalizeBrowser,
-  creditsValue,
-  isAccountWindow,
-  localPart,
-  loginLine,
-  loginSoon,
-  reading,
-  refreshState,
-  resetLine,
-  resetTitle,
-  roleWhere,
-  sentence,
-  stale,
-  unbroken,
-  uniqueName,
-} from "./domain.js";
-import {
-  buildAccountRosterFields,
   buildAcrossFleetSection,
   buildAddAccountBody,
   buildCiSecretsSection,
   buildDangerZoneSection,
   buildQuickActionsSection,
 } from "./drawer-forms.js";
-import {
-  buildApiKeyPanel,
-  buildGenerateCiTokenPanel,
-  buildLoginCodePanel,
-  buildQuickAssignPanel,
-  buildStoreCiTokenPanel,
-} from "./drawer-secrets.js";
 import { buildSessionsSection, cancelActiveDrawerSessions } from "./drawer-sessions.js";
+import { buildActiveSubpanel, buildTelemetrySection } from "./drawer-telemetry.js";
 import { icon } from "./icons.js";
-import {
-  apiCreditNotice,
-  apiKeyBadge,
-  changedApiCreditResetDay,
-  changedCiTokenDate,
-  ciExpirySentence,
-  ciRoleBadges,
-  ciSecretBody,
-  ciTokenBadge,
-  ciTokenExpiries,
-  removedCiRoles,
-  repairOffers,
-  repairSecrets,
-  toastResult,
-} from "./roles.js";
-import { buildSharedProfileExplainer } from "./ui/explainer.js";
-
-function capitalizeFirst(text) {
-  const raw = String(text || "");
-  if (!raw) {
-    return raw;
-  }
-  return raw.charAt(0).toUpperCase() + raw.slice(1);
-}
-
-function buildCiRolesCheckboxes(form, ciRoles) {
-  const ciKeep = [];
-  if (!ciRoles.length) {
-    return ciKeep;
-  }
-  const places = [...new Set(ciRoles.map(roleWhere))];
-  const roleBox = form.appendChild(el("div", "fields role-list"));
-  roleBox.appendChild(
-    el(
-      "span",
-      "group-label",
-      places.length === 1 ? `Backs these roles in ${places[0]}` : "Backs these roles",
-    ),
-  );
-  for (const role of ciRoles) {
-    const box = el("input");
-    box.type = "checkbox";
-    box.checked = true;
-    const roleName = role.prefix ? role.name.toLowerCase() : role.name;
-    labeled(roleBox, places.length === 1 ? roleName : `${roleName} in ${roleWhere(role)}`, box);
-    ciKeep.push(box);
-  }
-  return ciKeep;
-}
-
-function buildEditForm(account, dashboard, api, onSaved, onDirty) {
-  const form = el("form", "roster-form edit-form");
-  let dirty = false;
-  let dirtyBadge = null;
-  let resetBtn = null;
-
-  function setDirty(nextDirty) {
-    dirty = Boolean(nextDirty);
-    if (dirtyBadge) {
-      dirtyBadge.hidden = !dirty;
-    }
-    if (resetBtn) {
-      resetBtn.disabled = !dirty;
-    }
-    onDirty?.(dirty);
-  }
-
-  const markDirty = () => setDirty(true);
-  form.addEventListener("input", markDirty);
-  form.addEventListener("change", markDirty);
-
-  const fields = buildAccountRosterFields({
-    container: form,
-    entry: account.roster,
-    currentEmail: account.email,
-    accounts: dashboard?.accounts || [],
-    api,
-  });
-
-  const NOTES_TEXTAREA_ROWS = 3;
-  const notes = el("textarea");
-  notes.rows = NOTES_TEXTAREA_ROWS;
-  notes.value = account.roster?.notes || "";
-  notes.placeholder = "Warnings and notes belong here";
-  labeled(form, "Notes", notes);
-
-  const ciToken = el("input");
-  ciToken.type = "date";
-  ciToken.value = account.roster?.ciTokenGeneratedOn || "";
-  labeled(form, "CI token generated on", ciToken);
-
-  const resetDay = el("input");
-  resetDay.type = "number";
-  resetDay.inputMode = "numeric";
-  resetDay.min = "1";
-  resetDay.max = "31";
-  resetDay.step = "1";
-  resetDay.placeholder = "Billing day of month (1-31)";
-  resetDay.value = account.roster?.apiCreditResetDay
-    ? String(account.roster.apiCreditResetDay)
-    : "";
-  const resetDayRow = labeled(form, "API credit reset day", resetDay);
-  const resetDayError = el("span", "field-error");
-  resetDayError.id = "edit-reset-day-error";
-  resetDayError.setAttribute("role", "alert");
-  resetDayError.hidden = true;
-  resetDayRow.appendChild(resetDayError);
-  resetDay.addEventListener("input", () => {
-    resetDayError.hidden = true;
-    resetDayError.textContent = "";
-    resetDay.removeAttribute("aria-invalid");
-    resetDay.removeAttribute("aria-describedby");
-  });
-
-  const ciRoles = account.roster?.ciRoles || [];
-  const ciKeep = buildCiRolesCheckboxes(form, ciRoles);
-
-  const repair = el("details", "repair");
-  repair.dataset.disclosureKey = "drawer-repair-role";
-  repair.appendChild(el("summary", null, "Repair a role record"));
-  repair.appendChild(
-    el(
-      "p",
-      "muted",
-      "Tick each unclaimed role this account backs, or name a secret below, then save.",
-    ),
-  );
-  const offered = el("div", "fields");
-  let offerBoxes = [];
-  repair.appendChild(offered);
-  repair.addEventListener("toggle", () => {
-    if (!repair.open) {
-      return;
-    }
-    const kept = offerBoxes
-      .filter((offer) => offer.box.checked)
-      .map((offer) => `${offer.secret.name}@${offer.secret.organization}`);
-    offered.replaceChildren();
-    const offers = repairOffers(api.getLastRoleCheck(), dashboard.accounts);
-    if (!offers.length) {
-      offered.appendChild(
-        el(
-          "p",
-          "muted",
-          api.getLastRoleCheck()
-            ? "The last role check found no unclaimed token."
-            : "Run Check roles in Assign roles to list unclaimed roles here.",
-        ),
-      );
-    }
-    offerBoxes = offers.map((offer) => {
-      const box = el("input");
-      box.type = "checkbox";
-      box.checked = kept.includes(`${offer.secret.name}@${offer.secret.organization}`);
-      labeled(offered, offer.label, box);
-      return { box, secret: offer.secret };
-    });
-  });
-
-  const ciSecretName = el("input", "mono");
-  ciSecretName.type = "text";
-  ciSecretName.placeholder = "CLAUDE_CODE_OAUTH_TOKEN";
-  labeled(repair, "CI secret name", ciSecretName);
-  const ciSecretWhere = el("input");
-  ciSecretWhere.type = "text";
-  ciSecretWhere.placeholder = "owner/repository, or an organization";
-  labeled(repair, "CI secret in", ciSecretWhere);
-  form.appendChild(repair);
-
-  const actions = form.appendChild(el("div", "form-actions"));
-  const save = el("button", "btn primary sm", "Save changes");
-  save.type = "submit";
-  actions.appendChild(save);
-
-  resetBtn = actionButton("Reset", "btn quiet sm", () => {
-    fields.reset();
-    notes.value = account.roster?.notes || "";
-    ciToken.value = account.roster?.ciTokenGeneratedOn || "";
-    resetDay.value = account.roster?.apiCreditResetDay
-      ? String(account.roster.apiCreditResetDay)
-      : "";
-    resetDayError.hidden = true;
-    resetDayError.textContent = "";
-    resetDay.removeAttribute("aria-invalid");
-    resetDay.removeAttribute("aria-describedby");
-    for (const box of ciKeep) {
-      box.checked = true;
-    }
-    for (const offer of offerBoxes) {
-      offer.box.checked = false;
-    }
-    ciSecretName.value = "";
-    ciSecretWhere.value = "";
-    setDirty(false);
-  });
-  resetBtn.disabled = true;
-  actions.appendChild(resetBtn);
-
-  dirtyBadge = el("span", "badge warn", "Unsaved changes");
-  dirtyBadge.hidden = true;
-  actions.appendChild(dirtyBadge);
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const body = fields.read();
-    body.notes = notes.value.trim() || null;
-    const date = changedCiTokenDate(account.roster, ciToken.value);
-    if (date !== undefined) {
-      body.ciTokenGeneratedOn = date;
-    }
-    const dayChange = changedApiCreditResetDay(account.roster, resetDay.value);
-    if ("error" in dayChange) {
-      resetDayError.textContent = dayChange.error;
-      resetDayError.hidden = false;
-      resetDay.setAttribute("aria-invalid", "true");
-      resetDay.setAttribute("aria-describedby", resetDayError.id);
-      resetDay.focus();
-      api.showToast(dayChange.error, "error");
-      return;
-    }
-    if (dayChange.changed) {
-      body.apiCreditResetDay = dayChange.value;
-    }
-    const removed = removedCiRoles(
-      ciRoles,
-      ciKeep.map((box) => box.checked),
-    );
-    if (removed) {
-      body.removeCiRoles = removed;
-    }
-    const ticked = offerBoxes.filter((offer) => offer.box.checked).map((offer) => offer.secret);
-    const secrets = repairSecrets(ticked, ciSecretBody(ciSecretName.value, ciSecretWhere.value));
-    if (secrets) {
-      body.ciTokenSecrets = secrets;
-    }
-    save.disabled = true;
-    save.setAttribute("aria-busy", "true");
-    const spin = el("span", "spinner");
-    spin.setAttribute("aria-hidden", "true");
-    save.replaceChildren(spin, el("span", null, "Saving..."));
-    try {
-      await api.mutate(
-        `/api/accounts/${encodeURIComponent(account.email)}`,
-        "PATCH",
-        body,
-        (res) => {
-          toastResult(api, res, `${account.email} updated`);
-          if (res.ok) {
-            setDirty(false);
-            onSaved?.();
-          }
-        },
-      );
-    } finally {
-      save.disabled = false;
-      save.removeAttribute("aria-busy");
-      save.replaceChildren(document.createTextNode("Save changes"));
-    }
-  });
-
-  return form;
-}
-
-function appendUsageLimitRows(list, limits, at) {
-  for (const limit of limits) {
-    if (!limit.known && !isAccountWindow(limit)) {
-      continue;
-    }
-    const reset = resetLine(limit, at);
-    const rawVal = `${reading(limit)}${reset ? ` (${reset})` : ""}`;
-    const dd = appendFact(list, limit.label, unbroken(capitalizeFirst(rawVal)));
-    if (limit.resetsAt) {
-      dd.title = resetTitle(limit.resetsAt);
-    }
-  }
-}
-
-function appendAccountMetaRows({ list, account, dashboard, at, profiles, policy }) {
-  if (account.usage.credits) {
-    appendFact(list, "Extra usage", creditsValue(account.usage.credits));
-  }
-  if (account.usage.source) {
-    const staleMinutes = policy?.staleThresholdMinutes;
-    const parts = asOfParts(account.usage.capturedAt, account.usage.source, at, staleMinutes);
-    const prefix = capitalizeFirst(parts.prefix);
-    const fresh = `${prefix}${parts.ageText}${parts.suffix}`;
-    const tone = stale(account.usage.capturedAt, at, staleMinutes) ? "stale" : "";
-    const dd = appendFact(list, "Usage read", unbroken(fresh), tone);
-    if (account.usage.capturedAt) {
-      dd.dataset.liveAgo = account.usage.capturedAt;
-      dd.dataset.liveAgoPrefix = prefix;
-      dd.dataset.liveAgoSuffix = parts.suffix;
-    }
-  }
-  const login = loginLine(account, at);
-  if (login) {
-    const dd = appendFact(
-      list,
-      "Login",
-      unbroken(capitalizeFirst(login)),
-      loginSoon(account, at) ? "warn" : "",
-    );
-    if (account.loginExpiresAt) {
-      dd.title = new Date(account.loginExpiresAt).toLocaleString();
-    }
-  }
-  appendRosterMetaRows(list, account, dashboard, profiles);
-}
-
-function appendRosterMetaRows(list, account, dashboard, profiles) {
-  const roster = account.roster;
-  if (roster?.browser) {
-    const profileName = roster.browserProfileDirectory
-      ? profileCardLabel(profiles, roster.browser, roster.browserProfileDirectory)
-      : null;
-    appendFact(list, "Browser", browserLine(capitalizeBrowser(roster.browser), profileName));
-  }
-  const rState = refreshState(account, dashboard);
-  if (rState) {
-    appendFact(list, "Refresh", rState);
-  }
-  if (roster?.notes) {
-    appendFact(list, "Notes", roster.notes);
-  }
-}
-
-function appendTelemetryBadges(sec, account, dashboard, at) {
-  const roster = account.roster;
-  const badges = el("div", "drawer-badges");
-  for (const b of ciRoleBadges(roster, at, dashboard.accounts, account.email)) {
-    const pill = badges.appendChild(el("span", `badge ci ${b.kind}`, b.text));
-    pill.title = b.title;
-  }
-  for (const storedBadge of [ciTokenBadge(roster), apiKeyBadge(roster)]) {
-    if (storedBadge) {
-      const pill = badges.appendChild(el("span", "badge stored", storedBadge.text));
-      pill.title = storedBadge.title;
-    }
-  }
-  if (badges.children.length) {
-    sec.appendChild(badges);
-  }
-}
-
-function buildTelemetrySection(account, dashboard, at, profiles, policy) {
-  const sec = el("section", "drawer-section");
-  sec.appendChild(el("h3", "section-label", "Usage and status"));
-
-  const say = sentence(account, at, dashboard, policy?.staleThresholdMinutes);
-  sec.appendChild(el("p", `say ${say.kind}`, unbroken(say.text)));
-  if (account.cliLoggedOut) {
-    sec.appendChild(el("p", "cli-logout", account.cliLoggedOut));
-  }
-
-  const list = el("dl", "kv-list");
-  appendUsageLimitRows(list, account.usage.limits, at);
-  appendAccountMetaRows({ list, account, dashboard, at, profiles, policy });
-  sec.appendChild(list);
-
-  if (account.browserProfileWarning) {
-    const warnRow = el("div", "say-with-explainer");
-    warnRow.appendChild(el("p", "say warn", account.browserProfileWarning));
-    warnRow.appendChild(buildSharedProfileExplainer());
-    sec.appendChild(warnRow);
-  }
-  const creditNotice = apiCreditNotice(account.roster);
-  if (creditNotice) {
-    sec.appendChild(el("p", "say warn", creditNotice));
-  }
-  for (const expiry of ciTokenExpiries(account.roster, at, dashboard.accounts, account.email)) {
-    sec.appendChild(el("p", `say ${expiry.tone}`, ciExpirySentence(expiry)));
-  }
-  appendTelemetryBadges(sec, account, dashboard, at);
-  return sec;
-}
-
-function buildActiveSubpanel(options) {
-  const {
-    subpanel,
-    loginSession,
-    ciGenSession,
-    ctx,
-    onSessionStarted,
-    onCloseSubpanel,
-    onRerender,
-    onSwitchToAdmin,
-    signal,
-  } = options;
-  const { account, dashboard, api } = ctx;
-  if (subpanel === "login" && loginSession?.email === account.email) {
-    return buildLoginCodePanel(account.email, loginSession.session, api, onCloseSubpanel);
-  }
-  if (subpanel === "generate-ci") {
-    return buildGenerateCiTokenPanel({
-      account,
-      dashboard,
-      api,
-      activeSession: ciGenSession?.email === account.email ? ciGenSession.session : null,
-      onSessionStarted,
-      onClose: onCloseSubpanel,
-      onRerender,
-      signal,
-    });
-  }
-  if (subpanel === "store-ci") {
-    return buildStoreCiTokenPanel(account, api, onCloseSubpanel);
-  }
-  if (subpanel === "api-key" || subpanel === "admin-key") {
-    return buildApiKeyPanel({
-      account,
-      admin: subpanel === "admin-key",
-      dashboard,
-      api,
-      onClose: onCloseSubpanel,
-      onRerender,
-      onSwitchToAdmin,
-    });
-  }
-  if (subpanel === "quick-assign") {
-    return buildQuickAssignPanel({
-      account,
-      dashboard,
-      api,
-      onClose: onCloseSubpanel,
-      onRerender,
-    });
-  }
-  return null;
-}
+import { toastResult } from "./roles.js";
 
 function applyRenameResult(account, alias, showName, api, res) {
   if (res.ok && account.roster) {
@@ -512,17 +57,27 @@ function buildAddDrawerHeader(onClose) {
 }
 
 export function createInspectorDrawer(host) {
+  /** @type {any} */
   let currentSubpanel = null;
+  /** @type {any} */
   let activeLoginSession = null;
+  /** @type {any} */
   let activeCiGenSession = null;
   let editDirty = false;
   let renaming = false;
+  /** @type {any} */
   let lastCtx = null;
+  /** @type {any} */
   let lastRenderedKey = null;
+  /** @type {any} */
   let panelNode = null;
+  /** @type {any} */
   let backdropNode = null;
+  /** @type {any} */
   let openerEl = null;
+  /** @type {any} */
   let openerLocator = null;
+  /** @type {AbortController | null} */
   let subpanelController = null;
   const lifecycle = typeof AbortController === "function" ? new AbortController() : null;
 

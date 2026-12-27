@@ -207,6 +207,7 @@ export function createClientTelemetry(options = {}) {
   const queue = [];
   const lastToasts = [];
   const jsErrors = [];
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
   let started = false;
   let lastStateKey = "";
@@ -296,7 +297,7 @@ export function createClientTelemetry(options = {}) {
 
   function flush(flushOptions = {}) {
     if (timer !== null) {
-      clearTimeout(timer);
+      clearTimeout(timer ?? undefined);
       timer = null;
     }
     if (!queue.length || typeof sendBatch !== "function") {
@@ -375,7 +376,7 @@ export function createClientTelemetry(options = {}) {
     }
     started = false;
     if (timer !== null) {
-      clearTimeout(timer);
+      clearTimeout(timer ?? undefined);
       timer = null;
     }
     win?.removeEventListener?.("error", handleWindowError);

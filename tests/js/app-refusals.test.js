@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { attachAppActions } from "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/boot.js";
 import { loadMod, WWWROOT, withFakeDom } from "./fleet-test-harness.js";
 
 function jsonRes(body, status = 200) {
@@ -23,7 +24,10 @@ const BOOT_RESPONSES = {
 
 const APP_SOURCE = fs
   .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
-  .replace('import("/modules/boot.js")', "Promise.resolve({ startApp(rt) { __capture(rt); } })");
+  .replace(
+    'import("/modules/boot.js")',
+    "Promise.resolve({ attachAppActions: __attachAppActions, startApp(rt) { __capture(rt); } })",
+  );
 const runApp = new Function(
   "document",
   "window",
@@ -33,6 +37,7 @@ const runApp = new Function(
   "setTimeout",
   "clearTimeout",
   "__capture",
+  "__attachAppActions",
   APP_SOURCE,
 );
 
@@ -106,6 +111,7 @@ function makeAppHarness(fetchHandler, confirmAnswers = []) {
         onDashboard: () => {},
       });
     },
+    attachAppActions,
   );
   return {
     state,

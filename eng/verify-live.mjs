@@ -481,7 +481,7 @@ async function timedFetch(fetchImpl, url, options, timeoutMs) {
       latencyMs,
     };
   } finally {
-    clearTimeout(timer);
+    clearTimeout(timer ?? undefined);
   }
 }
 
@@ -547,6 +547,7 @@ export async function verifyLiveInstance({
   hostProbeImpl = probeInvalidHost,
 } = {}) {
   let baseUrl = explicitUrl;
+  /** @type {string | null} */
   let resolvedToken = token;
 
   if (instanceFile) {

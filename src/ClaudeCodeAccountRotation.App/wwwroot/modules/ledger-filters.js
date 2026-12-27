@@ -61,10 +61,11 @@ export function buildSearchBox(state, onStateChange, { focusKey, placeholder, la
   search.placeholder = placeholder;
   search.setAttribute("aria-label", label);
   search.value = state.search || "";
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
   search.addEventListener("input", () => {
     const value = search.value;
-    clearTimeout(timer);
+    clearTimeout(timer ?? undefined);
     timer = setTimeout(() => {
       if (typeof document === "undefined") {
         return;
@@ -251,6 +252,7 @@ export function buildArrangedItems(accounts, state, at, dashboard, policy) {
     policy,
   );
   const items = [];
+  /** @type {any} */
   let currentGroup = null;
   for (const entry of arranged) {
     if (entry.group) {

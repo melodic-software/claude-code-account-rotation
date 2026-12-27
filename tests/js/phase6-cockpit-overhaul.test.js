@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
+import { attachAppActions } from "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/boot.js";
 import { FakeNode, loadMod, WWWROOT, withFakeDom } from "./fleet-test-harness.js";
 
 const NOW = Date.parse("2026-12-23T12:00:00Z");
@@ -142,7 +143,10 @@ function bootAppHarness(fetchHandler, options = {}) {
   };
   const appSource = fs
     .readFileSync(path.join(WWWROOT, "app.js"), "utf8")
-    .replace('import("/modules/boot.js")', "Promise.resolve({ startApp(rt) { __capture(rt); } })");
+    .replace(
+      'import("/modules/boot.js")',
+      "Promise.resolve({ attachAppActions: __attachAppActions, startApp(rt) { __capture(rt); } })",
+    );
   const runApp = new Function(
     "document",
     "window",
@@ -152,6 +156,7 @@ function bootAppHarness(fetchHandler, options = {}) {
     "setTimeout",
     "clearTimeout",
     "__capture",
+    "__attachAppActions",
     appSource,
   );
   let booted = false;
@@ -206,6 +211,7 @@ function bootAppHarness(fetchHandler, options = {}) {
         onConnectionState: () => {},
       });
     },
+    attachAppActions,
   );
 
   return {

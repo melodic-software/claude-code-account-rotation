@@ -355,8 +355,9 @@ public sealed class SideEndpointTests
         JsonArray sides = (await client.GetFromJsonAsync<JsonArray>(new Uri("/api/sides", UriKind.Relative), Token))!;
         JsonArray none = (await aloneClient.GetFromJsonAsync<JsonArray>(new Uri("/api/sides", UriKind.Relative), Token))!;
         string script = await client.GetStringAsync(new Uri("/app.js", UriKind.Relative), Token);
+        string appActions = await client.GetStringAsync(new Uri("/modules/app-actions.js", UriKind.Relative), Token);
         string eventStream = await client.GetStringAsync(new Uri("/modules/event-stream.js", UriKind.Relative), Token);
-        string combined = script + "\n" + eventStream;
+        string combined = script + "\n" + appActions + "\n" + eventStream;
 
         JsonObject wsl = sides.ShouldHaveSingleItem()!.AsObject();
         wsl["side"]!.GetValue<string>().ShouldBe("wsl");

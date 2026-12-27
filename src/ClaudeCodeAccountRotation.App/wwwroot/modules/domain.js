@@ -57,6 +57,7 @@ export function headroom(account) {
 }
 
 export function usageAge(account, from) {
+  /** @type {any} */
   let oldest = null;
   for (const limit of account.usage.limits) {
     const trackedKind = isAccountWindow(limit) || limit.kind === "weekly_scoped";
@@ -122,7 +123,7 @@ function unverified(accounts, takes, at, staleThresholdMinutes) {
   );
 }
 
-export function switchPrompts(accounts, sides, at, staleThresholdMinutes, options = undefined) {
+export function switchPrompts(accounts, sides, at, staleThresholdMinutes, options) {
   const excludeCandidate = options?.excludeCandidate || null;
   const candidates = excludeCandidate
     ? accounts.filter((account) => !excludeCandidate(account))
@@ -408,7 +409,10 @@ export function sentence(account, at, dashboard, staleThresholdMinutes) {
 export function rowStatus(account, at, dashboard, staleThresholdMinutes) {
   const say = sentence(account, at, dashboard, staleThresholdMinutes);
   const chip = stateChip(account, at, dashboard);
-  if (account.cliLoggedOut || ["login expired", "error", "needs login"].includes(chip)) {
+  if (
+    account.cliLoggedOut ||
+    (chip !== null && ["login expired", "error", "needs login"].includes(chip))
+  ) {
     return say;
   }
   if (account.standing === "exhausted") {
@@ -631,15 +635,18 @@ export function figuresAsOf(accounts) {
       counts[taken] = (counts[taken] || 0) + 1;
     }
   }
-  return Object.keys(counts).reduce((best, taken) => {
-    if (!best || counts[taken] > counts[best]) {
-      return taken;
-    }
-    if (counts[taken] === counts[best] && Date.parse(taken) > Date.parse(best)) {
-      return taken;
-    }
-    return best;
-  }, null);
+  return Object.keys(counts).reduce(
+    (best, taken) => {
+      if (!best || counts[taken] > counts[best]) {
+        return taken;
+      }
+      if (counts[taken] === counts[best] && Date.parse(taken) > Date.parse(best)) {
+        return taken;
+      }
+      return best;
+    },
+    /** @type {string | null} */ (null),
+  );
 }
 
 export function resetWindowOf(order, account) {
@@ -666,6 +673,7 @@ export function fiveHourShown(accounts) {
 
 export function fleetSummary(accounts, at, dashboard) {
   const usable = accounts.filter((account) => usableNow(account, at, dashboard));
+  /** @type {any} */
   let left = null;
   for (const account of usable) {
     const weekly = account.usage.limits.find((limit) => limit.kind === "weekly_all");

@@ -3,7 +3,6 @@ import {
   captureScrollState,
   confirmAction,
   el,
-  iconTextButton,
   isEditableControl,
   keepOpenDisclosures,
   observeStickyNavHeight,
@@ -18,8 +17,12 @@ import {
 } from "./dom.js";
 import { remoteControlQuestion, switchedToast, uniqueName, viewAnnouncement } from "./domain.js";
 import { attachViewApi, classifyInvalidationEvents, createEventStream } from "./event-stream.js";
-import { fleetSyncSummary, resolveSelectedMachine } from "./fleet-domain.js";
-import { icon } from "./icons.js";
+import { resolveSelectedMachine } from "./fleet-domain.js";
+
+export { attachAppActions } from "./app-actions.js";
+
+import { createNavRenderer } from "./boot-nav.js";
+import { bindBootShortcuts } from "./boot-shortcuts.js";
 import { createInspectorDrawer } from "./inspector-drawer.js";
 import { resolveEffectiveMachineFilter } from "./ledger-filters.js";
 import { apiKeyCheckToast, filterCounts, keptKeyToast, refused } from "./roles.js";
@@ -32,20 +35,12 @@ import {
 import { attachStudioApi, saveServerSettings } from "./studio-api.js";
 import {
   applyUiPreferences,
-  buildNavLink,
-  buildViewSettingsPopover,
   createStudioDrawer,
-  formatPassCaption,
   NAV_TABS,
   renderServiceBanner,
-  syncActionButtons,
 } from "./studio-drawer.js";
 import { createChangeTracker } from "./ui/change-tracker.js";
-import {
-  createClientTelemetry,
-  createInspectBridge,
-  mintTraceContext,
-} from "./ui/client-telemetry.js";
+import { createClientTelemetry, mintTraceContext } from "./ui/client-telemetry.js";
 import { createAccountsView } from "./views/accounts-view.js";
 import { createAssignView } from "./views/assign-view.js";
 import { renderBurnView } from "./views/burn-view.js";
@@ -93,20 +88,30 @@ export function startApp(runtime) {
   });
   telemetry.start();
 
-  const shellRoot = document.getElementById("app-shell");
-  const navHost = document.getElementById("primary-nav");
+  /** @param {string} id @returns {HTMLElement} */
+  function requireElement(id) {
+    const node = document.getElementById(id);
+    if (!node) {
+      throw new Error(`Missing required mount element #${id}`);
+    }
+    return node;
+  }
+
+  const shellRoot = requireElement("app-shell");
+  const navHost = requireElement("primary-nav");
   const stickyNav = observeStickyNavHeight(navHost);
   const bottomNavHost = document.getElementById("bottom-tabs");
-  const viewRoot = document.getElementById("view-root");
+  const viewRoot = requireElement("view-root");
   const banner = document.getElementById("banner");
   const viewStatus = document.getElementById("view-status");
-  const inspectorHost = document.getElementById("inspector-host");
+  const inspectorHost = requireElement("inspector-host");
   const drawer = createInspectorDrawer(inspectorHost);
   let studioHost = document.getElementById("studio-host");
   if (!studioHost) {
-    studioHost = el("div", "studio-host");
-    studioHost.id = "studio-host";
-    document.body.appendChild(studioHost);
+    const createdStudioHost = el("div", "studio-host");
+    createdStudioHost.id = "studio-host";
+    document.body.appendChild(createdStudioHost);
+    studioHost = createdStudioHost;
   }
   const studio = createStudioDrawer(studioHost, {
     api,
@@ -114,7 +119,7 @@ export function startApp(runtime) {
     onPolicyChange: () => renderAll(true, { skipStudio: true }),
     onSaveServer: (uiPrefs, policyPatch) => {
       if (uiPrefs != null) {
-        clearTimeout(uiSyncTimer);
+        clearTimeout(uiSyncTimer ?? undefined);
         uiSyncTimer = null;
       }
       return saveServerSettings(api, uiPrefs, policyPatch);
@@ -124,12 +129,17 @@ export function startApp(runtime) {
   let dashboard = initialDashboard;
   let sides = initialSides || [];
   let remoteControl = initialRemoteControl || null;
+  /** @type {any} */
   let drawerMode = null;
   let drawerFocusLanes = false;
   let connectionError = "";
+  /** @type {any} */
   let renderedTab = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let uiSyncTimer = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let announceTimer = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let focusFlushTimer = null;
   let uiDirty = false;
   let pendingViewRender = false;
@@ -255,10 +265,10 @@ export function startApp(runtime) {
     onBootstrapSuccess: () => eventStream.start(),
     onStopCleanup: () => {
       lifecycle?.abort();
-      clearInterval(liveAgoTimer);
-      clearTimeout(uiSyncTimer);
-      clearTimeout(announceTimer);
-      clearTimeout(focusFlushTimer);
+      clearInterval(liveAgoTimer ?? undefined);
+      clearTimeout(uiSyncTimer ?? undefined);
+      clearTimeout(announceTimer ?? undefined);
+      clearTimeout(focusFlushTimer ?? undefined);
       drawer.destroy?.();
       studio.destroy?.();
       changeTracker.destroy?.();
@@ -322,7 +332,7 @@ export function startApp(runtime) {
     if (!viewStatus) {
       return;
     }
-    clearTimeout(announceTimer);
+    clearTimeout(announceTimer ?? undefined);
     viewStatus.textContent = "";
     announceTimer = setTimeout(() => {
       announceTimer = null;
@@ -352,7 +362,7 @@ export function startApp(runtime) {
     if (typeof api.saveUiSettings !== "function") {
       return;
     }
-    clearTimeout(uiSyncTimer);
+    clearTimeout(uiSyncTimer ?? undefined);
     uiSyncTimer = setTimeout(() => {
       void api.saveUiSettings(uiPreferencesFromState(state)).catch(() => null);
     }, UI_SYNC_DEBOUNCE_MS);
@@ -437,199 +447,23 @@ export function startApp(runtime) {
     restore();
   }
 
-  function attentionBadges() {
-    if (!dashboard) {
-      return {};
-    }
-    const at = new Date(dashboard.capturedAt).getTime();
-    const counts = filterCounts(dashboard.accounts || [], at, dashboard, studio.getPolicy());
-    const remotePeerIssues = dashboard.syncPaused
-      ? 0
-      : (dashboard.remotePeers || []).filter(
-          (peer) => !peer.paused && (!peer.online || peer.versionDrift),
-        ).length;
-    const fleetIssues =
-      (dashboard.warnings || []).length +
-      (sides || []).filter((side) => !side.online || side.versionDrift).length +
-      remotePeerIssues;
-    return {
-      burn: counts.attention || 0,
-      fleet: fleetIssues,
-    };
-  }
-
-  function isNavActionBusy(key) {
-    return Boolean(
-      api.isActionInFlight?.(key) || (api.isActionInFlight === undefined && api.isBusy()),
-    );
-  }
-
-  function computeNavBusyState(isBusy, activeActions) {
-    const keyed = typeof activeActions?.has === "function";
-    const refreshInFlight = keyed ? activeActions.has("refresh:all") : Boolean(isBusy);
-    const stopInFlight = keyed ? activeActions.has("stop-service") : Boolean(isBusy);
-    return {
-      keyed,
-      refreshBusy: String(refreshInFlight || Boolean(dashboard?.refresh?.inProgress)),
-      disabledByKey: {
-        "refresh:all": refreshInFlight || isRefreshLocked(dashboard),
-        "stop-service": stopInFlight,
-      },
-    };
-  }
-
-  function updateNavBusyButtons(isBusy, activeActions) {
-    const { keyed, refreshBusy, disabledByKey } = computeNavBusyState(isBusy, activeActions);
-    /** @type {NodeListOf<HTMLButtonElement>} */
-    const busyTargets = navHost.querySelectorAll("button.nav-busy-target");
-    for (const btn of busyTargets) {
-      const key = btn.dataset?.actionKey || btn.getAttribute?.("data-action-key");
-      btn.disabled = disabledByKey[key] ?? Boolean(isBusy);
-    }
-    for (const btn of navHost.querySelectorAll("button.nav-refresh-btn")) {
-      btn.setAttribute("aria-busy", refreshBusy);
-    }
-    if (keyed) {
-      syncActionButtons(activeActions);
-    }
-  }
-
-  const mkTool = (label, ico, cls, fn, tip = label) => {
-    const btn = iconTextButton(label, ico, cls, fn);
-    btn.setAttribute("aria-label", tip);
-    btn.title = tip;
-    return btn;
-  };
-
-  function buildNavTools(state, settingsWasOpen) {
-    const tools = el("div", "nav-tools");
-    const refreshLocked = isRefreshLocked(dashboard);
-    const refreshBusy = Boolean(isNavActionBusy("refresh:all") || dashboard?.refresh?.inProgress);
-    const refreshBtn = mkTool(
-      "Refresh",
-      "refresh",
-      "btn secondary sm icon-inline nav-busy-target nav-refresh-btn",
-      () => {
-        if (!refreshBtn.disabled) {
-          api.refreshAll();
-        }
-      },
-      "Refresh all accounts",
-    );
-    refreshBtn.dataset.actionKey = "refresh:all";
-    if (refreshLocked) {
-      refreshBtn.setAttribute("data-base-disabled", "true");
-    }
-    refreshBtn.disabled = refreshBusy || refreshLocked;
-    refreshBtn.setAttribute("aria-busy", String(refreshBusy));
-    refreshBtn.title = refreshLocked
-      ? formatPassCaption(dashboard)
-      : "Refresh all accounts (press r)";
-    tools.appendChild(refreshBtn);
-    tools.appendChild(mkTool("Add an account", "plus", "btn quiet sm icon-inline", openAddAccount));
-    tools.appendChild(
-      mkTool(
-        "Studio",
-        "sparkles",
-        "btn quiet sm icon-inline studio-open-btn",
-        () => studio.open(store.getState()),
-        "Theme & policy studio",
-      ),
-    );
-    tools.appendChild(
-      buildViewSettingsPopover(state, onStateChange, settingsWasOpen, () =>
-        studio.open(store.getState()),
-      ),
-    );
-    const stopBtn = mkTool(
-      "Stop",
-      "power",
-      "btn quiet sm icon-inline stop-btn nav-busy-target",
-      () => api.stopService(),
-      "Stop service",
-    );
-    stopBtn.dataset.actionKey = "stop-service";
-    stopBtn.disabled = isNavActionBusy("stop-service");
-    tools.appendChild(stopBtn);
-    return tools;
-  }
-
-  const selectTab = (id) => onStateChange({ tab: id });
-
-  function populatePrimaryNav(state, badges, settingsWasOpen) {
-    navHost.replaceChildren();
-    const inner = el("div", "primary-nav-inner");
-    const brand = el("div", "nav-brand");
-    const mark = el("span", "brand-mark");
-    mark.appendChild(icon("flame", { size: 16 }));
-    brand.appendChild(mark);
-    const brandText = el("div", "brand-text");
-    brandText.appendChild(el("span", "brand-title", "Account rotation"));
-    if (dashboard) {
-      brandText.appendChild(el("span", "brand-sub", formatPassCaption(dashboard)));
-    }
-    brand.appendChild(brandText);
-    inner.appendChild(brand);
-
-    const syncInfo = dashboard
-      ? fleetSyncSummary(dashboard, new Date(dashboard.capturedAt).getTime())
-      : null;
-    if (syncInfo) {
-      const syncPill = el("button", `nav-sync-pill ${syncInfo.tone}`);
-      syncPill.type = "button";
-      syncPill.title = syncInfo.title;
-      syncPill.setAttribute("aria-label", `${syncInfo.label}. Open Fleet settings`);
-      const syncDot = el("span", `dot ${syncInfo.tone === "muted" ? "paused" : syncInfo.tone}`);
-      syncDot.setAttribute("aria-hidden", "true");
-      syncPill.appendChild(syncDot);
-      syncPill.appendChild(el("span", "nav-sync-label", syncInfo.label));
-      syncPill.addEventListener("click", () => selectTab("fleet"));
-      inner.appendChild(syncPill);
-    }
-
-    const links = el("div", "nav-links");
-    links.setAttribute("role", "navigation");
-    links.setAttribute("aria-label", "Primary navigation");
-    for (const tab of NAV_TABS) {
-      links.appendChild(
-        buildNavLink(tab, state.tab === tab.id, badges[tab.id] || 0, false, selectTab),
-      );
-    }
-    inner.appendChild(links);
-    inner.appendChild(buildNavTools(state, settingsWasOpen));
-    navHost.appendChild(inner);
-  }
-
-  function renderNav(force) {
-    const state = store.getState();
-    shellRoot.dataset.shell = state.shell;
-    applyUiPreferences(state);
-    const activeEl = document.activeElement;
-    const settingsWasOpen = Boolean(navHost.querySelector("details.settings-flyout[open]"));
-    const navBusy =
-      !force && (settingsWasOpen || (Boolean(activeEl) && navHost.contains(activeEl)));
-    const badges = attentionBadges();
-
-    if (navBusy) {
-      pendingNavRender = true;
-    } else {
-      pendingNavRender = false;
-      const savedNavFocus = captureFocusState(navHost);
-      populatePrimaryNav(state, badges, settingsWasOpen);
-      stickyNav.sync();
-      restoreFocusState(navHost, savedNavFocus);
-    }
-
-    const bottomBusy = !force && Boolean(activeEl) && bottomNavHost.contains(activeEl);
-    if (!bottomBusy) {
-      bottomNavHost.replaceChildren();
-      for (const tab of NAV_TABS) {
-        bottomNavHost.appendChild(
-          buildNavLink(tab, state.tab === tab.id, badges[tab.id] || 0, true, selectTab),
-        );
-      }
-    }
-  }
+  const { renderNav, updateNavBusyButtons } = createNavRenderer({
+    navHost,
+    bottomNavHost,
+    shellRoot,
+    store,
+    api,
+    studio,
+    stickyNav,
+    getDashboard: () => dashboard,
+    getSides: () => sides,
+    isRefreshLocked,
+    openAddAccount,
+    onStateChange,
+    setPendingNavRender: (next) => {
+      pendingNavRender = next;
+    },
+  });
 
   function hasOpenExplainer(root) {
     try {
@@ -858,7 +692,7 @@ export function startApp(runtime) {
       if (inInteractiveHost(event?.relatedTarget)) {
         return;
       }
-      clearTimeout(focusFlushTimer);
+      clearTimeout(focusFlushTimer ?? undefined);
       focusFlushTimer = setTimeout(() => {
         focusFlushTimer = null;
         if (!inInteractiveHost(document.activeElement)) {
@@ -874,116 +708,25 @@ export function startApp(runtime) {
     lifecycle ? { capture: true, signal: lifecycle.signal } : true,
   );
 
-  function closeOpenFlyouts() {
-    for (const flyout of openFlyouts()) {
-      flyout.open = false;
-      const summary = flyout.querySelector("summary");
-      summary?.focus?.({ preventScroll: true });
-    }
-    flushPendingRenders();
-  }
-
-  function isShortcutBlocked(event) {
-    return (
-      !(store.getState().keyboardShortcuts ?? true) ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.altKey ||
-      shellRoot.hidden ||
-      !inspectorHost.hidden ||
-      studio.isOpen() ||
-      hasOpenDialog() ||
-      openFlyouts().length > 0 ||
-      isEditableControl(document.activeElement)
-    );
-  }
-
-  function focusActiveSearch(event) {
-    /** @type {HTMLInputElement | null} */
-    const search =
-      viewRoot.querySelector('[data-focus-key="burn-search"]') ||
-      viewRoot.querySelector('[data-focus-key="assign-search"]') ||
-      viewRoot.querySelector('[data-focus-key="accounts-search"]');
-    if (search) {
-      event.preventDefault();
-      search.focus();
-    }
-  }
-
-  document.addEventListener(
-    "keydown",
-    (event) => {
-      if (event.key === "Escape") {
-        if (!hasOpenDialog()) {
-          closeOpenFlyouts();
-        }
-        return;
-      }
-      if (isShortcutBlocked(event)) {
-        return;
-      }
-      if (event.key === "/") {
-        focusActiveSearch(event);
-        return;
-      }
-      const tab = NAV_TABS.find((candidate) => candidate.shortcut === event.key);
-      if (tab) {
-        event.preventDefault();
-        onStateChange({ tab: tab.id });
-        return;
-      }
-      if (event.key === "r" && !api.isBusy() && !isRefreshLocked(dashboard)) {
-        event.preventDefault();
-        api.refreshAll();
-      }
-    },
+  bindBootShortcuts({
+    shellRoot,
+    inspectorHost,
+    viewRoot,
+    banner,
+    store,
+    api,
+    studio,
+    telemetry,
+    eventStream,
+    getDashboard: () => dashboard,
+    getDrawerMode: () => drawerMode,
+    isRefreshLocked,
+    hasOpenDialog,
+    openFlyouts,
+    flushPendingRenders,
+    onStateChange,
     listenerOpts,
-  );
-
-  if (typeof window.addEventListener === "function") {
-    window.addEventListener(
-      "hashchange",
-      () => {
-        const next = readTabFromHash(TAB_IDS);
-        if (next && next !== store.getState().tab) {
-          onStateChange({ tab: next });
-        }
-      },
-      listenerOpts,
-    );
-    window.addEventListener("resize", () => syncMatrixScrollHints(viewRoot), listenerOpts);
-  }
-
-  globalThis.__CCAR_INSPECT__ = createInspectBridge({
-    getStateSnapshot: () => {
-      const st = store.getState();
-      return {
-        tab: st.tab,
-        filters: {
-          statusFilter: st.statusFilter,
-          locationFilter: st.locationFilter,
-          machineFilter: st.machineFilter,
-          sort: st.sort,
-          search: st.search || "",
-          group: st.group,
-        },
-        drawerMode,
-        inspectorEmail: st.inspector || null,
-        busyActions: api.getInFlightActions?.() || [],
-        lastDashboardCapturedAt: dashboard?.capturedAt || null,
-        renderedAlerts: (dashboard?.alerts || []).map(
-          (alert) =>
-            `${alert.account || ""}:${alert.window || ""}:${alert.level || ""}:${alert.percent ?? ""}`,
-        ),
-        lastToasts: telemetry.getLastToasts(),
-        sseConnected: Boolean(api.isSseConnected?.() || eventStream.isConnected()),
-        jsErrors: telemetry.getJsErrors(),
-      };
-    },
-    getDomRoot: () => viewRoot,
-    getInspectorRoot: () => inspectorHost,
-    getBannerRoot: () => banner,
-    getToastRoot: () => document.getElementById("toast"),
+    tabIds: TAB_IDS,
   });
 
   shellRoot.hidden = false;
