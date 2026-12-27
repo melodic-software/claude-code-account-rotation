@@ -182,7 +182,6 @@ internal static class ConfigurationFile
                 ["burnNowWindowHours"] = ci.BurnNowWindowHours,
                 ["webhookUrl"] = ci.WebhookEndpoint,
                 ["allowMcpSmartRotate"] = ci.AllowMcpSmartRotate,
-                ["creditStopArtifactPrefix"] = ci.CreditStopArtifactPrefix,
             }
             : null,
         ["ui"] = configuration.Ui is UiPreferencesOptions ui
@@ -362,8 +361,7 @@ internal static class ConfigurationFile
             || !TryOptionalInt32(settings, "staleThresholdMinutes", CiAutomationOptions.DefaultStaleThresholdMinutes, out int staleMinutes)
             || !TryOptionalInt32(settings, "burnNowWindowHours", CiAutomationOptions.DefaultBurnNowWindowHours, out int burnHours)
             || !TryOptionalNullableString(settings, "webhookUrl", defaultValue: null, out string? webhookUrl)
-            || !TryOptionalBool(settings, "allowMcpSmartRotate", defaultValue: false, out bool allowMcpSmartRotate)
-            || !TryOptionalNullableString(settings, "creditStopArtifactPrefix", defaultValue: null, out string? creditStopArtifactPrefix))
+            || !TryOptionalBool(settings, "allowMcpSmartRotate", defaultValue: false, out bool allowMcpSmartRotate))
         {
             return null;
         }
@@ -377,8 +375,7 @@ internal static class ConfigurationFile
             staleMinutes,
             burnHours,
             string.IsNullOrWhiteSpace(webhookUrl) ? null : webhookUrl.Trim(),
-            allowMcpSmartRotate,
-            string.IsNullOrWhiteSpace(creditStopArtifactPrefix) ? null : creditStopArtifactPrefix.Trim());
+            allowMcpSmartRotate);
     }
 
     private static UiPreferencesOptions? ParseUiPreferences(JsonNode node)

@@ -159,7 +159,7 @@ internal sealed partial class GhActionsRequeueService(
     {
         if (await HasKeyCreditStopAsync(pass, run, cancellationToken))
         {
-            return configuration.EffectiveCiAutomation.EffectiveCreditStopReason;
+            return CiAutomationOptions.DefaultCreditStopReason;
         }
 
         if (pass.RateLimited || pass.AllowedWorkflows is null)
@@ -249,11 +249,11 @@ internal sealed partial class GhActionsRequeueService(
         MatchLimitIndicator(annotation["message"]?.GetValue<string>())
         ?? MatchLimitIndicator(annotation["title"]?.GetValue<string>());
 
-    private bool IsLiveKeyCreditStop(JsonObject artifact)
+    private static bool IsLiveKeyCreditStop(JsonObject artifact)
     {
         bool expired = artifact["expired"] is JsonValue value && value.TryGetValue(out bool isExpired) && isExpired;
         string? name = artifact["name"]?.GetValue<string>();
-        return !expired && configuration.EffectiveCiAutomation.IsCreditStopMarker(name);
+        return !expired && CiAutomationOptions.IsCreditStopMarker(name);
     }
 
     private static bool TryReadRunCandidate(

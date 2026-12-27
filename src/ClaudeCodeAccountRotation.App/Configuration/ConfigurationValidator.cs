@@ -457,12 +457,6 @@ internal static class ConfigurationValidator
             return "ciAutomation.webhookUrl must be an https URL (or http on loopback) without embedded credentials";
         }
 
-        if (options.CreditStopArtifactPrefix is not null
-            && !CiAutomationOptions.IsValidCreditStopArtifactPrefix(options.CreditStopArtifactPrefix))
-        {
-            return "ciAutomation.creditStopArtifactPrefix must be 2 to 64 ASCII letters, digits, '.', '_' or '-' characters";
-        }
-
         return null;
     }
 

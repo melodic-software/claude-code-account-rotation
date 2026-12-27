@@ -204,7 +204,7 @@ test("wwwroot JS and CSS files forbid rejected glossary identifiers", () => {
   const assetFiles = collectFiles(WWWROOT, new Set([".js", ".css"]));
   const forbidden = [
     /\blineage\b/i,
-    /\bsessionLogin\b/i,
+    /sessionLogin/i,
     /\bsession-login\b/i,
     /\blaneTitleOf\b/,
     /\breleaseLane\b/,

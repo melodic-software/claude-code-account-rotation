@@ -210,7 +210,8 @@ internal sealed partial class ApiKeyAutoRotationCoordinator
             return;
         }
 
-        List<CiRole> rolesToPush = [.. check.Roles.Where(role => roster.HolderOf(role, keyHalf: true)?.Email != account.Email)];
+        List<CiRole> rolesToPush = [.. check.Roles.Where(role =>
+            roster.HolderOf(role, keyHalf: true) is RosterEntry holder && holder.Email != account.Email)];
         bool everyRoleHoldsTheKey = await PushFreshKeyAsync(
             pass,
             check,

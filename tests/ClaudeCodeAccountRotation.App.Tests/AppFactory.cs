@@ -51,6 +51,7 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
             ["appDataDirectory"] = AppData,
             ["refreshLockWaitSeconds"] = 0.3,
             ["claudeExecutable"] = null,
+            ["tokenOnlyRolePrefixes"] = new JsonArray(),
             ["store"] = new JsonObject { ["shared"] = sharedStore },
         };
         if (peerStorePath is not null)

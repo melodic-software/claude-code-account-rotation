@@ -206,12 +206,11 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         List<string> errors,
         CancellationToken cancellationToken)
     {
-        string artifactPrefix = settings.Configuration.EffectiveCiAutomation.EffectiveCreditStopArtifactPrefix;
         foreach ((CiRoleAssignment assignment, string repository) in heldKeyed.SelectMany(_ => repositories, static (assignment, repository) => (assignment, repository)))
         {
             string secretName = assignment.Role.KeySecretName!;
             Result<IReadOnlyList<CreditStopArtifact>, GhApiFailure> artifacts =
-                await ci.Reader.ListRepositoryCreditStopArtifactsAsync(repository, secretName, cancellationToken, artifactPrefix);
+                await ci.Reader.ListRepositoryCreditStopArtifactsAsync(repository, secretName, cancellationToken);
             if (artifacts.IsFailure)
             {
                 errors.Add($"{repository} ({secretName}): {artifacts.Error.Message}");
@@ -310,7 +309,10 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 continue;
             }
 
-            Result<SecretTarget, GhApiFailure> access = await ci.Reader.ReadAccessAsync(keySecret, cancellationToken);
+            Result<SecretTarget, GhApiFailure> access = await ci.Reader.ReadAccessAsync(
+                keySecret,
+                cancellationToken,
+                allowCreateOrgSecret: false);
             if (access.IsSuccess)
             {
                 writes.Add((role, access.Value, transfer.ApiKey));

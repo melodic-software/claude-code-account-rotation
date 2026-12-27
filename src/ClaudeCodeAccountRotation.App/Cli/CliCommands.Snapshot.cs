@@ -135,8 +135,7 @@ internal static partial class CliSnapshotCommand
         JsonObject dashboard,
         JsonObject status,
         TimeProvider? clock = null,
-        ConfigurationSwitchCatalog? switchCatalog = null,
-        IReadOnlySet<string>? allowedRolePrefixes = null)
+        ConfigurationSwitchCatalog? switchCatalog = null)
     {
         ArgumentNullException.ThrowIfNull(dashboard);
         ArgumentNullException.ThrowIfNull(status);
@@ -151,7 +150,7 @@ internal static partial class CliSnapshotCommand
         RedactionMaps maps = new(
             BuildEmailMap(dashboard, status),
             orgMap,
-            BuildRolePrefixMap(dashboard, allowedRolePrefixes),
+            BuildRolePrefixMap(dashboard),
             primaryOrg,
             CollectSecondaryHolders(status, localSide));
         List<SandboxAccountScenario> accounts =
@@ -316,7 +315,7 @@ internal static partial class CliSnapshotCommand
         return map;
     }
 
-    private static Dictionary<string, string> BuildRolePrefixMap(JsonObject dashboard, IReadOnlySet<string>? allowedRolePrefixes)
+    private static Dictionary<string, string> BuildRolePrefixMap(JsonObject dashboard)
     {
         SortedSet<string> prefixes = new(
             JsonText.Objects((dashboard["laneCatalog"] as JsonObject)?["roles"])
@@ -329,15 +328,8 @@ internal static partial class CliSnapshotCommand
         int sequence = 1;
         foreach (string raw in prefixes)
         {
-            if (allowedRolePrefixes is not null && allowedRolePrefixes.Contains(raw))
-            {
-                map[raw] = raw.ToUpperInvariant();
-            }
-            else
-            {
-                map[raw] = "ROLE_" + sequence.ToString("D2", CultureInfo.InvariantCulture);
-                sequence++;
-            }
+            map[raw] = "ROLE_" + sequence.ToString("D2", CultureInfo.InvariantCulture);
+            sequence++;
         }
 
         return map;

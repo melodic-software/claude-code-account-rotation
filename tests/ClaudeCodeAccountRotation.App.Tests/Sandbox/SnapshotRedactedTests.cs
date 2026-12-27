@@ -359,6 +359,9 @@ public sealed class SnapshotRedactedTests : IDisposable
 
         redacted.Accounts[0].CiRoles.Select(static r => r.Prefix).ShouldBe(["ROLE_02", "ROLE_01"]);
         redacted.Accounts[1].CiRoles.Select(static r => r.Prefix).ShouldBe(["ROLE_03"]);
+        redacted.LaneCatalog["roles"]!.AsArray()
+            .Select(static role => (role!["secretPrefix"]!.GetValue<string>(), role["category"]!.GetValue<string>()))
+            .ShouldBe([("ROLE_02", "category-01"), ("ROLE_01", "category-03"), ("ROLE_03", "category-02")]);
         redacted.OrgSecrets.ShouldContain(static s => s.Name == "ROLE_01_CLAUDE_CODE_OAUTH_TOKEN");
         redacted.OrgSecrets.ShouldContain(static s => s.Name == "ROLE_01_CLAUDE_API_KEY");
         redacted.OrgSecrets.ShouldContain(static s => s.Name == "ROLE_02_CLAUDE_CODE_OAUTH_TOKEN");

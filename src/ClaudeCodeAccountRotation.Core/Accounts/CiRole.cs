@@ -10,10 +10,10 @@ public sealed record CiRole(string Prefix, CiSecretScope Scope, string Owner, st
 
     public bool HasKeyHalf => TokenSecretOverride is null && Prefix.Length > 0;
 
-    public bool Keyed => HasKeyHalf;
-
     public bool IsKeyed(IReadOnlyCollection<string>? tokenOnlyPrefixes) =>
-        HasKeyHalf && !(tokenOnlyPrefixes?.Contains(Prefix, StringComparer.OrdinalIgnoreCase) ?? false);
+        tokenOnlyPrefixes is not null
+        && HasKeyHalf
+        && !tokenOnlyPrefixes.Contains(Prefix, StringComparer.OrdinalIgnoreCase);
 
     public string TokenSecretName => TokenSecretOverride ?? (Prefix.Length == 0 ? TokenSuffix : Prefix + "_" + TokenSuffix);
 

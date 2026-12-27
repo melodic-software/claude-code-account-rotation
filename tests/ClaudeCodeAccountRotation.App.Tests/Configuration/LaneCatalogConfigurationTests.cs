@@ -102,20 +102,22 @@ public sealed class LaneCatalogConfigurationTests : IDisposable
     }
 
     [Fact]
-    public async Task TokenOnlyRolePrefixesAndCreditStopArtifactPrefixRoundTripAndValidate()
+    public async Task TokenOnlyRolePrefixesRoundTripAndValidate()
     {
         Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(
-            """{"tokenOnlyRolePrefixes": [" REVIEWS ", "ISSUE_LANE"], "ciAutomation": {"creditStopArtifactPrefix": "custom-stop-"}}""");
+            """{"tokenOnlyRolePrefixes": [" REVIEWS ", "ISSUE_LANE"]}""");
 
         loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : string.Empty);
         loaded.Value.TokenOnlyRolePrefixes.ShouldBe(["REVIEWS", "ISSUE_LANE"]);
-        loaded.Value.EffectiveCiAutomation.EffectiveCreditStopArtifactPrefix.ShouldBe("custom-stop-");
-        loaded.Value.EffectiveCiAutomation.EffectiveCreditStopReason.ShouldBe("custom-stop");
         _workspace.Validate(loaded.Value).IsSuccess.ShouldBeTrue();
+
+        Result<ClaudeCodeAccountRotationConfiguration, string> allKeyed = await _workspace.LoadAsync(
+            """{"tokenOnlyRolePrefixes": []}""");
+        allKeyed.IsSuccess.ShouldBeTrue(allKeyed.IsFailure ? allKeyed.Error : string.Empty);
+        allKeyed.Value.TokenOnlyRolePrefixes.ShouldBeEmpty();
+        _workspace.Validate(allKeyed.Value).IsSuccess.ShouldBeTrue();
 
         _workspace.Validate(_workspace.Defaults() with { TokenOnlyRolePrefixes = ["9INVALID"] })
             .Error.ShouldContain("tokenOnlyRolePrefixes");
-        _workspace.Validate(_workspace.Defaults() with { CiAutomation = new CiAutomationOptions(CreditStopArtifactPrefix: "bad/prefix-") })
-            .Error.ShouldContain("creditStopArtifactPrefix");
     }
 }

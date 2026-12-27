@@ -569,12 +569,12 @@ organization: its token secret is `<PREFIX>_CLAUDE_CODE_OAUTH_TOKEN` and its key
 `<PREFIX>_CLAUDE_API_KEY`. The bare `CLAUDE_CODE_OAUTH_TOKEN` is the `legacy (review lanes)` role,
 with a token secret only, and any other name the roster kept from an earlier release is a role
 with a token secret only. A role is keyed (its key half is written and pushed) as the lane
-catalog says, below; with no catalog configured, every role with a key half is keyed except
-`REVIEWS`, `REVIEWS_SECURITY` and `ISSUE_LANE`, whose lanes run on claude-code-action and read no
-key, so the tool neither asks for nor writes a key for them. The lane launcher spends a role's API
-key first and falls back to its token
-([run-claude-cli](https://github.com/melodic-software/ci-workflows/blob/main/.github/actions/run-claude-cli/action.yml)). An organization role's new secrets are created visible to
-all repositories, on purpose; existing ones keep their visibility.
+catalog says, below; with no catalog configured, roles fail closed as token-only unless
+`tokenOnlyRolePrefixes` is explicitly configured in `config.json` (an empty array `[]` opts into
+treating all prefixed roles as keyed without a catalog, while listing prefixes marks those roles
+token-only). The lane launcher spends a role's API key first and falls back to its token. An
+organization role's new secrets are created visible to all repositories, on purpose; existing ones
+keep their visibility.
 
 The tool never writes a secret to one repository, whatever its name, and no option or setting
 changes that: every secret it sets is a CI credential, set on an organization. A role in a

@@ -398,13 +398,21 @@ public sealed class RosterCiRoleEndpointTests
     }
 
     [Fact]
-    public async Task TheDashboardHasNoHardcodedTokenOnlyRolePrefixesWithoutCatalogOrConfigOverride()
+    public async Task TheDashboardFailsClosedWithoutCatalogOrTokenOnlyRolePrefixesConfig()
     {
-        await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
+        await using AppFactory factory = new();
+        factory.EditConfiguration(static configuration => configuration["tokenOnlyRolePrefixes"] = null);
+        await factory.MakeLiveAsync(LiveEmail, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
+        await AddThenClaimAsync(factory, client, static entry => entry
+            .ClaimingToken(_automations, new DateOnly(2026, 10, 6), null)
+            .ClaimingKey(_automations, new DateOnly(2026, 10, 2), null));
 
         JsonObject dashboard = await DashboardAsync(client);
+        JsonNode role = RosterOf(dashboard)["ciRoles"]!.AsArray().Single()!;
 
         dashboard["tokenOnlyRolePrefixes"]!.AsArray().ShouldBeEmpty();
+        role["keySecret"].ShouldBeNull();
+        role["keySetOn"].ShouldBeNull();
     }
 }
