@@ -518,18 +518,18 @@ public sealed class BackendDxObservabilityRegressionTests
         McpStdioServer mcp = McpToolCalls.ServerFor(factory, client);
         JsonObject? listResp = await mcp.HandleLineAsync("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", Token);
         JsonArray tools = listResp!["result"]!["tools"]!.AsArray();
-        foreach (string readOnlyTool in new[] { "get_status", "get_diagnostics", "get_burn_plan" })
+        foreach (string readOnlyTool in new[] { "get_status", "get_burn_plan", "get_telemetry" })
         {
             JsonObject def = tools.OfType<JsonObject>().Single(t => t["name"]!.GetValue<string>() == readOnlyTool);
             def["annotations"]!["readOnlyHint"]!.GetValue<bool>().ShouldBeTrue();
             def["annotations"]!["destructiveHint"]!.GetValue<bool>().ShouldBeFalse();
         }
 
-        JsonObject logsTool = tools.OfType<JsonObject>().Single(static t => t["name"]!.GetValue<string>() == "get_recent_logs");
-        logsTool["inputSchema"]!["properties"]!["minLevel"].ShouldNotBeNull();
+        JsonObject telemetryTool = tools.OfType<JsonObject>().Single(static t => t["name"]!.GetValue<string>() == "get_telemetry");
+        telemetryTool["inputSchema"]!["properties"]!["minLevel"].ShouldNotBeNull();
 
         JsonObject? logsCall = await mcp.HandleLineAsync(
-            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_logs\",\"arguments\":{\"minLevel\":\"Warning\",\"category\":\"MinLevelFilterTest\",\"limit\":10}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"get_telemetry\",\"arguments\":{\"stream\":\"logs\",\"minLevel\":\"Warning\",\"category\":\"MinLevelFilterTest\",\"limit\":10}}}",
             Token);
         JsonNode mcpLogs = McpToolCalls.ToolBody(logsCall);
         mcpLogs["entries"]!.AsArray().Select(static e => e!["level"]!.GetValue<string>()).ShouldBe(["critical", "error", "warning"]);

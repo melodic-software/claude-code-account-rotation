@@ -37,8 +37,8 @@ public sealed class PeerAutomationMcpParityTests
         JsonObject statusTool = tools.OfType<JsonObject>().Single(static t => t["name"]!.GetValue<string>() == "get_status");
         statusTool["inputSchema"]!["properties"]!["machine"].ShouldNotBeNull();
 
-        JsonObject diagTool = tools.OfType<JsonObject>().Single(static t => t["name"]!.GetValue<string>() == "get_diagnostics");
-        diagTool["inputSchema"]!["properties"]!["machine"].ShouldNotBeNull();
+        JsonObject telemetryTool = tools.OfType<JsonObject>().Single(static t => t["name"]!.GetValue<string>() == "get_telemetry");
+        telemetryTool["inputSchema"]!["properties"]!["machine"].ShouldNotBeNull();
     }
 
     [Fact]
@@ -107,7 +107,7 @@ public sealed class PeerAutomationMcpParityTests
         cachedJson["notModified"]!.GetValue<bool>().ShouldBeTrue();
 
         JsonObject? diagResp = await mcp.HandleLineAsync(
-            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"get_diagnostics\",\"arguments\":{\"machine\":\"laptop-01\",\"limit\":5}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"get_telemetry\",\"arguments\":{\"stream\":\"diagnostics\",\"machine\":\"laptop-01\",\"limit\":5}}}",
             Token);
         JsonNode diagJson = McpToolCalls.ToolBody(diagResp);
         diagJson["machineId"]!.GetValue<string>().ShouldBe("laptop-01");

@@ -9,7 +9,25 @@ internal sealed class McpStdioServer(
     HttpClient client,
     Func<(string Url, string Token)?> instanceResolver)
 {
-    public const string ProtocolVersion = "2024-11-05";
+    public const string ProtocolVersion = "2025-11-25";
+
+    internal static readonly IReadOnlyList<string> SupportedProtocolVersions =
+    [
+        ProtocolVersion,
+        "2025-06-18",
+        "2025-03-26",
+        "2024-11-05",
+    ];
+
+    private static readonly string[] _telemetryStreams =
+    [
+        "diagnostics",
+        "actions",
+        "traces",
+        "logs",
+        "events",
+        "ui_snapshot",
+    ];
 
     private const int ParseErrorCode = -32700;
     private const int InvalidRequestCode = -32600;
@@ -75,7 +93,7 @@ internal sealed class McpStdioServer(
         JsonObject parameters = request["params"] as JsonObject ?? [];
         return method switch
         {
-            "initialize" => SuccessResponse(id, BuildInitializeResult()),
+            "initialize" => SuccessResponse(id, BuildInitializeResult(parameters)),
             "ping" => SuccessResponse(id, []),
             "tools/list" => SuccessResponse(id, new JsonObject { ["tools"] = BuildToolsList() }),
             "tools/call" => await HandleToolCallAsync(id, parameters, cancellationToken),
@@ -128,23 +146,40 @@ internal sealed class McpStdioServer(
         toolName switch
         {
             "get_status" => ReadRequest(CliCommands.BuildStatusPath(JsonText.ReadString(args, "machine")), JsonText.ReadString(args, "ifNoneMatch")),
-            "get_diagnostics" => ReadRequest(CliCommands.BuildDiagnosticsPath(JsonText.ReadString(args, "machine"), JsonText.ReadInt32(args, "limit"))),
             "get_burn_plan" => ReadRequest("/api/recommendations"),
-            "get_recent_actions" => ReadRequest(CliCommands.BuildQueryPath("/api/actions", LimitOf(args), ("traceId", JsonText.ReadString(args, "traceId")))),
-            "get_traces" => ReadRequest(CliCommands.BuildQueryPath("/api/traces", LimitOf(args), ("traceId", JsonText.ReadString(args, "traceId")))),
-            "get_recent_logs" => ReadRequest(CliCommands.BuildQueryPath(
+            "get_telemetry" => BuildTelemetryToolRequest(args),
+            "refresh_account" => BuildRefreshToolRequest(args),
+            "smart_rotate_ci" => BuildSmartRotateToolRequest(args),
+            _ => Result<CliCommands.CliRequest, string>.Failure("Unknown tool: " + toolName),
+        };
+
+    private static Result<CliCommands.CliRequest, string> BuildTelemetryToolRequest(JsonObject args)
+    {
+        string? stream = JsonText.ReadString(args, "stream");
+        if (string.IsNullOrWhiteSpace(stream))
+        {
+            return Result<CliCommands.CliRequest, string>.Failure(
+                "get_telemetry requires stream (" + string.Join(", ", _telemetryStreams) + ")");
+        }
+
+        return stream switch
+        {
+            "diagnostics" => ReadRequest(CliCommands.BuildDiagnosticsPath(JsonText.ReadString(args, "machine"), JsonText.ReadInt32(args, "limit"))),
+            "actions" => ReadRequest(CliCommands.BuildQueryPath("/api/actions", LimitOf(args), ("traceId", JsonText.ReadString(args, "traceId")))),
+            "traces" => ReadRequest(CliCommands.BuildQueryPath("/api/traces", LimitOf(args), ("traceId", JsonText.ReadString(args, "traceId")))),
+            "logs" => ReadRequest(CliCommands.BuildQueryPath(
                 "/api/logs/recent",
                 LimitOf(args),
                 ("level", JsonText.ReadString(args, "level")),
                 ("minLevel", JsonText.ReadString(args, "minLevel")),
                 ("traceId", JsonText.ReadString(args, "traceId")),
                 ("category", JsonText.ReadString(args, "category")))),
-            "get_recent_events" => ReadRequest(CliCommands.BuildQueryPath("/api/events/recent", LimitOf(args))),
-            "get_ui_snapshot" => ReadRequest("/api/ui/state"),
-            "refresh_account" => BuildRefreshToolRequest(args),
-            "smart_rotate_ci" => BuildSmartRotateToolRequest(args),
-            _ => Result<CliCommands.CliRequest, string>.Failure("Unknown tool: " + toolName),
+            "events" => ReadRequest(CliCommands.BuildQueryPath("/api/events/recent", LimitOf(args))),
+            "ui_snapshot" => ReadRequest("/api/ui/state"),
+            _ => Result<CliCommands.CliRequest, string>.Failure(
+                "Unknown telemetry stream: " + stream + ". Expected one of: " + string.Join(", ", _telemetryStreams) + "."),
         };
+    }
 
     private static Result<CliCommands.CliRequest, string> ReadRequest(string path, string? ifNoneMatch = null) =>
         Result<CliCommands.CliRequest, string>.Success(new CliCommands.CliRequest(HttpMethod.Get, path, null, ifNoneMatch));
@@ -199,9 +234,18 @@ internal sealed class McpStdioServer(
         return Result<CliCommands.CliRequest, string>.Success(new CliCommands.CliRequest(HttpMethod.Post, path, null));
     }
 
-    private static JsonObject BuildInitializeResult() => new()
+    private static string NegotiateProtocolVersion(JsonObject parameters)
     {
-        ["protocolVersion"] = ProtocolVersion,
+        string? requested = JsonText.ReadString(parameters, "protocolVersion");
+        return !string.IsNullOrWhiteSpace(requested)
+            && SupportedProtocolVersions.Contains(requested, StringComparer.Ordinal)
+                ? requested
+                : ProtocolVersion;
+    }
+
+    private static JsonObject BuildInitializeResult(JsonObject parameters) => new()
+    {
+        ["protocolVersion"] = NegotiateProtocolVersion(parameters),
         ["capabilities"] = new JsonObject
         {
             ["tools"] = new JsonObject(),
@@ -229,25 +273,36 @@ internal sealed class McpStdioServer(
             },
             annotations: ReadOnlyAnnotations()),
         ToolDef(
-            "get_diagnostics",
-            "Returns recent warning/error/409 refusal ring-buffer entries, rolling JSONL log retention stats, and health status. Pass machine to query a remote peer on demand.",
-            new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = new JsonObject
-                {
-                    ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Optional machine id (local or peer id) to query on demand." },
-                    ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum diagnostic entries to return." },
-                },
-            },
-            annotations: ReadOnlyAnnotations()),
-        ToolDef(
             "get_burn_plan",
             "Returns the authoritative burn-order queue plus disjoint local and CI account recommendations.",
             new JsonObject
             {
                 ["type"] = "object",
                 ["properties"] = new JsonObject(),
+            },
+            annotations: ReadOnlyAnnotations()),
+        ToolDef(
+            "get_telemetry",
+            "Reads one loopback observability stream: diagnostics (warnings/errors/409 refusals, log retention, health; optional machine), actions (operator action ring buffer), traces (in-process OTel spans), logs (rolling JSONL log entries), events (SSE event ring buffer), or ui_snapshot (latest browser UI telemetry).",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["required"] = new JsonArray("stream"),
+                ["properties"] = new JsonObject
+                {
+                    ["stream"] = new JsonObject
+                    {
+                        ["type"] = "string",
+                        ["enum"] = new JsonArray([.. _telemetryStreams.Select(static s => (JsonNode)s)]),
+                        ["description"] = "Telemetry stream to read: diagnostics, actions, traces, logs, events, or ui_snapshot.",
+                    },
+                    ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum entries to return (applies to diagnostics, actions, traces, logs, events)." },
+                    ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Optional machine id (local or peer id) to query on demand (diagnostics stream)." },
+                    ["traceId"] = new JsonObject { ["type"] = "string", ["description"] = "Optional W3C traceId filter (actions, traces, logs streams)." },
+                    ["level"] = new JsonObject { ["type"] = "string", ["description"] = "Optional exact log level filter: trace, debug, info, warning, error, critical (logs stream)." },
+                    ["minLevel"] = new JsonObject { ["type"] = "string", ["description"] = "Optional minimum log severity threshold: trace, debug, info, warning, error, critical (logs stream)." },
+                    ["category"] = new JsonObject { ["type"] = "string", ["description"] = "Optional logger category substring filter (logs stream)." },
+                },
             },
             annotations: ReadOnlyAnnotations()),
         ToolDef(
@@ -262,6 +317,13 @@ internal sealed class McpStdioServer(
                     ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Optional machine id (local or peer id)." },
                     ["wait"] = new JsonObject { ["type"] = "boolean", ["description"] = "Wait up to 45s for the refresh pass to finish." },
                 },
+            },
+            annotations: new JsonObject
+            {
+                ["readOnlyHint"] = false,
+                ["destructiveHint"] = false,
+                ["idempotentHint"] = false,
+                ["openWorldHint"] = true,
             }),
         ToolDef(
             "smart_rotate_ci",
@@ -287,70 +349,11 @@ internal sealed class McpStdioServer(
             {
                 ["destructiveHint"] = true,
                 ["readOnlyHint"] = false,
+            },
+            meta: new JsonObject
+            {
+                ["anthropic/requiresUserInteraction"] = true,
             }),
-        ToolDef(
-            "get_recent_actions",
-            "Returns the recent operator action ring buffer (mutations and failures across UI, CLI, MCP, peer, and automation) with optional traceId correlation.",
-            new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = new JsonObject
-                {
-                    ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum action entries to return." },
-                    ["traceId"] = new JsonObject { ["type"] = "string", ["description"] = "Optional W3C traceId filter." },
-                },
-            },
-            annotations: ReadOnlyAnnotations()),
-        ToolDef(
-            "get_traces",
-            "Returns recent in-process OpenTelemetry spans recorded by the local span ring buffer, optionally filtered by traceId.",
-            new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = new JsonObject
-                {
-                    ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum span records to return." },
-                    ["traceId"] = new JsonObject { ["type"] = "string", ["description"] = "Optional W3C traceId filter." },
-                },
-            },
-            annotations: ReadOnlyAnnotations()),
-        ToolDef(
-            "get_recent_logs",
-            "Returns recent structured JSONL log entries from the rolling log store with optional level, minLevel, traceId, and category filters.",
-            new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = new JsonObject
-                {
-                    ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum log entries to return." },
-                    ["level"] = new JsonObject { ["type"] = "string", ["description"] = "Optional exact log level filter (trace, debug, info, warning, error, critical)." },
-                    ["minLevel"] = new JsonObject { ["type"] = "string", ["description"] = "Optional minimum log severity threshold (trace, debug, info, warning, error, critical)." },
-                    ["traceId"] = new JsonObject { ["type"] = "string", ["description"] = "Optional W3C traceId filter." },
-                    ["category"] = new JsonObject { ["type"] = "string", ["description"] = "Optional logger category substring filter." },
-                },
-            },
-            annotations: ReadOnlyAnnotations()),
-        ToolDef(
-            "get_recent_events",
-            "Returns recent events from the in-memory SSE event bus ring buffer.",
-            new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = new JsonObject
-                {
-                    ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum SSE events to return." },
-                },
-            },
-            annotations: ReadOnlyAnnotations()),
-        ToolDef(
-            "get_ui_snapshot",
-            "Returns the latest browser UI telemetry snapshot (active view, open overlays, recent UI errors, and recent user actions).",
-            new JsonObject
-            {
-                ["type"] = "object",
-                ["properties"] = new JsonObject(),
-            },
-            annotations: ReadOnlyAnnotations()),
     ];
 
     private static JsonObject ReadOnlyAnnotations() => new()
@@ -359,7 +362,12 @@ internal sealed class McpStdioServer(
         ["destructiveHint"] = false,
     };
 
-    private static JsonObject ToolDef(string name, string description, JsonObject inputSchema, JsonObject? annotations = null)
+    private static JsonObject ToolDef(
+        string name,
+        string description,
+        JsonObject inputSchema,
+        JsonObject? annotations = null,
+        JsonObject? meta = null)
     {
         JsonObject def = new()
         {
@@ -370,6 +378,11 @@ internal sealed class McpStdioServer(
         if (annotations is not null)
         {
             def["annotations"] = annotations;
+        }
+
+        if (meta is not null)
+        {
+            def["_meta"] = meta;
         }
 
         return def;

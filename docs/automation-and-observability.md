@@ -23,19 +23,18 @@ and migration notices also go to `stderr` so `stdout` stays clean for `jq` and s
   `GET /api/diagnostics` (optionally proxying on demand to a paired peer via `?machine=<id>`) from
   the in-memory structured ring buffer.
 - `claude-code-account-rotation mcp [--config <path>]` — runs an embedded stdio JSON-RPC 2.0 MCP
-  server exposing:
+  server (negotiating MCP protocol versions up to `2025-11-25`) exposing 5 tools:
   - Read-only tools (annotated `readOnlyHint: true`, `destructiveHint: false`):
     - `get_status` (optional `machine`, `ifNoneMatch` for `304`)
-    - `get_diagnostics` (optional `machine`, `limit`)
     - `get_burn_plan`
-    - `get_recent_actions` (optional `limit`, `traceId`)
-    - `get_traces` (optional `limit`, `traceId`)
-    - `get_recent_logs` (optional `limit`, exact `level`, threshold `minLevel`, `traceId`, `category`)
-    - `get_recent_events` (optional `limit`)
-    - `get_ui_snapshot`
+    - `get_telemetry` (required `stream`: `diagnostics`, `actions`, `traces`, `logs`, `events`, or
+      `ui_snapshot`; optional `limit`, `machine` for `diagnostics`, `traceId` for
+      `actions`/`traces`/`logs`, and `level`/`minLevel`/`category` for `logs`)
   - Action tools:
-    - `refresh_account` (optional `email`, `machine`, `wait`)
-    - `smart_rotate_ci` (`dryRun: true` by default; `destructiveHint: true`, `readOnlyHint: false`)
+    - `refresh_account` (optional `email`, `machine`, `wait`; annotated `readOnlyHint: false`,
+      `destructiveHint: false`, `idempotentHint: false`, `openWorldHint: true`)
+    - `smart_rotate_ci` (`dryRun: true` by default; `destructiveHint: true`, `readOnlyHint: false`,
+      `_meta: { "anthropic/requiresUserInteraction": true }`)
 
 ## HTTP endpoints
 
@@ -72,7 +71,8 @@ guard):
   missed events cannot be replayed.
 - `POST /api/refresh?wait=true`, `POST /api/accounts/{email}/refresh?wait=true`,
   `POST /api/machines/{machine}/refresh` — bounded on-demand usage refresh passes locally or via
-  paired-peer proxy.
+  paired-peer proxy; bounded wait responses include `elapsedMs` and `waitLimitSeconds` (HTTP `200`
+  when completed within the bound, `202` when capped).
 - `GET` / `PUT /api/settings/ui` and `GET` / `PUT /api/settings/automation` — reads or persists
   `ui` (including `configured: false` until explicitly saved) and `ciAutomation` settings in
   `config.json`.

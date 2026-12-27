@@ -146,6 +146,12 @@ public sealed class AutomationApiAndCliMcpTests
         await using var factory = new AppFactory();
         using HttpClient client = factory.CreateMutatingClient();
 
+        using HttpResponseMessage addAccount = await client.PostAsJsonAsync(
+            new Uri("/api/accounts", UriKind.Relative),
+            new { email = "wait-target@example.com" },
+            TestContext.Current.CancellationToken);
+        addAccount.StatusCode.ShouldBe(HttpStatusCode.OK);
+
         using HttpResponseMessage refreshAll = await client.PostAsync(
             new Uri("/api/refresh?wait=true", UriKind.Relative),
             content: null,
@@ -153,6 +159,28 @@ public sealed class AutomationApiAndCliMcpTests
         refreshAll.StatusCode.ShouldBe(HttpStatusCode.OK);
         JsonNode allJson = JsonNode.Parse(await refreshAll.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
         allJson["finished"]!.GetValue<bool>().ShouldBeTrue();
+        allJson["elapsedMs"]!.GetValue<long>().ShouldBeGreaterThanOrEqualTo(0);
+        allJson["waitLimitSeconds"]!.GetValue<int>().ShouldBe(45);
+
+        using HttpResponseMessage refreshOne = await client.PostAsync(
+            new Uri("/api/accounts/wait-target%40example.com/refresh?wait=true", UriKind.Relative),
+            content: null,
+            TestContext.Current.CancellationToken);
+        refreshOne.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonNode oneJson = JsonNode.Parse(await refreshOne.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        oneJson["finished"]!.GetValue<bool>().ShouldBeTrue();
+        oneJson["elapsedMs"]!.GetValue<long>().ShouldBeGreaterThanOrEqualTo(0);
+        oneJson["waitLimitSeconds"]!.GetValue<int>().ShouldBe(45);
+
+        using HttpResponseMessage refreshCiRoles = await client.PostAsync(
+            new Uri("/api/refresh/ci-roles?wait=true", UriKind.Relative),
+            content: null,
+            TestContext.Current.CancellationToken);
+        refreshCiRoles.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonNode ciRolesJson = JsonNode.Parse(await refreshCiRoles.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        ciRolesJson["finished"]!.GetValue<bool>().ShouldBeTrue();
+        ciRolesJson["elapsedMs"]!.GetValue<long>().ShouldBeGreaterThanOrEqualTo(0);
+        ciRolesJson["waitLimitSeconds"]!.GetValue<int>().ShouldBe(180);
 
         using HttpResponseMessage unknownMachine = await client.PostAsync(
             new Uri("/api/machines/nonexistent-peer/refresh", UriKind.Relative),
@@ -165,6 +193,9 @@ public sealed class AutomationApiAndCliMcpTests
             content: null,
             TestContext.Current.CancellationToken);
         localMachine.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonNode localJson = JsonNode.Parse(await localMachine.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!;
+        localJson["elapsedMs"]!.GetValue<long>().ShouldBeGreaterThanOrEqualTo(0);
+        localJson["waitLimitSeconds"]!.GetValue<int>().ShouldBe(45);
     }
 
     [Fact]
@@ -207,13 +238,13 @@ public sealed class AutomationApiAndCliMcpTests
             "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}",
             "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"get_status\",\"arguments\":{}}}",
             "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"get_burn_plan\",\"arguments\":{}}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"get_diagnostics\",\"arguments\":{\"limit\":5}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"get_telemetry\",\"arguments\":{\"stream\":\"diagnostics\",\"limit\":5}}}",
             "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"smart_rotate_ci\",\"arguments\":{\"dryRun\":true}}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_actions\",\"arguments\":{\"limit\":10}}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"get_traces\",\"arguments\":{\"limit\":5}}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_logs\",\"arguments\":{\"limit\":5}}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"get_recent_events\",\"arguments\":{\"limit\":5}}}",
-            "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"get_ui_snapshot\",\"arguments\":{}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"get_telemetry\",\"arguments\":{\"stream\":\"actions\",\"limit\":10}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"get_telemetry\",\"arguments\":{\"stream\":\"traces\",\"limit\":5}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"tools/call\",\"params\":{\"name\":\"get_telemetry\",\"arguments\":{\"stream\":\"logs\",\"limit\":5}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"get_telemetry\",\"arguments\":{\"stream\":\"events\",\"limit\":5}}}",
+            "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\",\"params\":{\"name\":\"get_telemetry\",\"arguments\":{\"stream\":\"ui_snapshot\"}}}",
             "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"unknown/method\"}");
 
         using var reader = new StringReader(inputScript);
@@ -228,13 +259,28 @@ public sealed class AutomationApiAndCliMcpTests
 
         JsonNode listResp = JsonNode.Parse(responses[1])!;
         JsonArray tools = listResp["result"]!["tools"]!.AsArray();
-        tools.Count.ShouldBe(10);
-        foreach (string obsTool in new[] { "get_recent_actions", "get_traces", "get_recent_logs", "get_recent_events", "get_ui_snapshot" })
+        tools.Count.ShouldBe(5);
+        tools.OfType<JsonObject>()
+            .Select(static t => t["name"]!.GetValue<string>())
+            .ShouldBe(["get_status", "get_burn_plan", "get_telemetry", "refresh_account", "smart_rotate_ci"]);
+
+        foreach (string readOnlyTool in new[] { "get_status", "get_burn_plan", "get_telemetry" })
         {
-            JsonObject toolDef = tools.OfType<JsonObject>().Single(t => t["name"]!.GetValue<string>() == obsTool);
+            JsonObject toolDef = tools.OfType<JsonObject>().Single(t => t["name"]!.GetValue<string>() == readOnlyTool);
             toolDef["annotations"]!["readOnlyHint"]!.GetValue<bool>().ShouldBeTrue();
             toolDef["annotations"]!["destructiveHint"]!.GetValue<bool>().ShouldBeFalse();
         }
+
+        JsonObject refreshDef = tools.OfType<JsonObject>().Single(static t => t["name"]!.GetValue<string>() == "refresh_account");
+        refreshDef["annotations"]!["readOnlyHint"]!.GetValue<bool>().ShouldBeFalse();
+        refreshDef["annotations"]!["destructiveHint"]!.GetValue<bool>().ShouldBeFalse();
+        refreshDef["annotations"]!["idempotentHint"]!.GetValue<bool>().ShouldBeFalse();
+        refreshDef["annotations"]!["openWorldHint"]!.GetValue<bool>().ShouldBeTrue();
+
+        JsonObject rotateDef = tools.OfType<JsonObject>().Single(static t => t["name"]!.GetValue<string>() == "smart_rotate_ci");
+        rotateDef["annotations"]!["destructiveHint"]!.GetValue<bool>().ShouldBeTrue();
+        rotateDef["annotations"]!["readOnlyHint"]!.GetValue<bool>().ShouldBeFalse();
+        rotateDef["_meta"]!["anthropic/requiresUserInteraction"]!.GetValue<bool>().ShouldBeTrue();
 
         McpToolCalls.ToolBody(JsonNode.Parse(responses[2]))["activeSides"].ShouldNotBeNull();
 
@@ -263,5 +309,54 @@ public sealed class AutomationApiAndCliMcpTests
 
         JsonNode unknownResp = JsonNode.Parse(responses[11])!;
         unknownResp["error"]!["code"]!.GetValue<int>().ShouldBe(-32601);
+    }
+
+    [Fact]
+    public async Task McpNegotiatesProtocolVersionsAndRejectsLegacyTelemetryAliases()
+    {
+        await using var factory = new AppFactory();
+        using HttpClient client = factory.CreateClient();
+        McpStdioServer mcp = McpToolCalls.ServerFor(factory, client);
+
+        JsonObject? legacyClient = await mcp.HandleLineAsync(
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\"}}",
+            TestContext.Current.CancellationToken);
+        legacyClient!["result"]!["protocolVersion"]!.GetValue<string>().ShouldBe("2024-11-05");
+
+        JsonObject? midClient = await mcp.HandleLineAsync(
+            "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}",
+            TestContext.Current.CancellationToken);
+        midClient!["result"]!["protocolVersion"]!.GetValue<string>().ShouldBe("2025-06-18");
+
+        JsonObject? unknownClient = await mcp.HandleLineAsync(
+            "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2099-01-01\"}}",
+            TestContext.Current.CancellationToken);
+        unknownClient!["result"]!["protocolVersion"]!.GetValue<string>().ShouldBe(McpStdioServer.ProtocolVersion);
+
+        foreach (string removedTool in new[]
+        {
+            "get_diagnostics",
+            "get_recent_actions",
+            "get_traces",
+            "get_recent_logs",
+            "get_recent_events",
+            "get_ui_snapshot",
+        })
+        {
+            JsonObject? removed = await mcp.HandleLineAsync(
+                "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"" + removedTool + "\",\"arguments\":{}}}",
+                TestContext.Current.CancellationToken);
+            removed!["error"]!["code"]!.GetValue<int>().ShouldBe(-32602);
+        }
+
+        JsonObject? missingStream = await mcp.HandleLineAsync(
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"get_telemetry\",\"arguments\":{}}}",
+            TestContext.Current.CancellationToken);
+        missingStream!["error"]!["code"]!.GetValue<int>().ShouldBe(-32602);
+
+        JsonObject? invalidStream = await mcp.HandleLineAsync(
+            "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"get_telemetry\",\"arguments\":{\"stream\":\"bogus\"}}}",
+            TestContext.Current.CancellationToken);
+        invalidStream!["error"]!["code"]!.GetValue<int>().ShouldBe(-32602);
     }
 }

@@ -392,6 +392,7 @@ public sealed class Pr770Round2RegressionTests
             .Select(static n => n!.AsObject())
             .Single(static t => t["name"]!.GetValue<string>() == "smart_rotate_ci");
         smartRotateDef["annotations"]!["destructiveHint"]!.GetValue<bool>().ShouldBeTrue();
+        smartRotateDef["_meta"]!["anthropic/requiresUserInteraction"]!.GetValue<bool>().ShouldBeTrue();
 
         JsonObject? defaultCall = await mcp.HandleLineAsync(
             """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"smart_rotate_ci","arguments":{"targetAccount":"sneaky@example.com","allowLiveOverlap":true,"sourceAccount":"hot@example.com"}}}""",
