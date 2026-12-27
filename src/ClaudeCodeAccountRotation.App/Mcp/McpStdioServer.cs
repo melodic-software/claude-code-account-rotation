@@ -217,7 +217,7 @@ internal sealed class McpStdioServer(
     [
         ToolDef(
             "get_status",
-            "Returns compact high-signal fleet status (active lanes, peers, alerts, burnNow, stale accounts, nextCiPick, 7d attribution). Pass machine to query a remote peer on demand.",
+            "Returns compact high-signal fleet status (active sides, peers, alerts, burnNow, stale accounts, nextCiPick, 7d attribution). Pass machine to query a remote peer on demand.",
             new JsonObject
             {
                 ["type"] = "object",

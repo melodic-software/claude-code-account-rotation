@@ -29,7 +29,17 @@ public sealed record CiAutomationOptions(
 
     public const int MaxBurnNowWindowHours = 168;
 
+    public const string DefaultCreditStopReason = "key-credit-stop";
+
+    public const string DefaultCreditStopArtifactPrefix = DefaultCreditStopReason + "-";
+
     public static CiAutomationOptions Default { get; } = new();
+
+    public static string CreditStopMarkerNameFor(string secretName) => DefaultCreditStopArtifactPrefix + secretName;
+
+    public static bool IsCreditStopMarker(string? artifactName) =>
+        !string.IsNullOrWhiteSpace(artifactName)
+        && artifactName.StartsWith(DefaultCreditStopArtifactPrefix, StringComparison.Ordinal);
 
     public static bool TryParseWebhookUrl(string? raw, out Uri? uri)
     {

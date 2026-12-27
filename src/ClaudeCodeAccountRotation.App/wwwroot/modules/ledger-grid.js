@@ -901,7 +901,7 @@ function buildPaceLegend(state, dashboard, accounts, policy) {
   }
   const explainerItem = el("span", "legend-item legend-explainer");
   explainerItem.appendChild(el("span", null, "How thresholds work"));
-  explainerItem.appendChild(buildThresholdsExplainer(policy));
+  explainerItem.appendChild(buildThresholdsExplainer(policy, { dashboard }));
   legend.appendChild(explainerItem);
   return legend;
 }

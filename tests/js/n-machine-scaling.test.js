@@ -382,7 +382,7 @@ test("dynamic labels, unique compact prefixes, pluralization, and offline/paused
     compactHolderLabel,
     fleetSyncSummary,
     formatHolderLabel,
-    isActiveOnAnyLane,
+    isActiveOnAnySide,
     isOnlineHolder,
     localMachineLabel,
     localNativeSideName,
@@ -483,9 +483,9 @@ test("dynamic labels, unique compact prefixes, pluralization, and offline/paused
   assert.equal(isOnlineHolder(offlineHeld.holders[0], dash), false);
   assert.equal(isOnlineHolder(pausedHeld.holders[0], dash), false);
 
-  assert.equal(isActiveOnAnyLane(onlineHeld, dash, []), true);
-  assert.equal(isActiveOnAnyLane(offlineHeld, dash, []), false);
-  assert.equal(isActiveOnAnyLane(pausedHeld, dash, []), false);
+  assert.equal(isActiveOnAnySide(onlineHeld, dash, []), true);
+  assert.equal(isActiveOnAnySide(offlineHeld, dash, []), false);
+  assert.equal(isActiveOnAnySide(pausedHeld, dash, []), false);
 
   assert.equal(matchesLocation(onlineHeld, "live", dash), true);
   assert.equal(matchesLocation(onlineHeld, "parked", dash), false);

@@ -390,7 +390,7 @@ test("fleet-strip renders remote peer chips with one-click remote switch and res
       api,
       onInspect: () => {},
     });
-    const remoteChips = strip.findAll((n) => n.className.includes("lane-chip remote"));
+    const remoteChips = strip.findAll((n) => n.className.includes("side-chip remote"));
     assert.equal(remoteChips.length, 2);
     assert.match(remoteChips[0].collectText(), /Desktop · Win/);
     assert.match(remoteChips[1].collectText(), /Desktop · WSL/);
@@ -412,7 +412,7 @@ test("fleet-strip renders remote peer chips with one-click remote switch and res
       api,
       onInspect: () => {},
     });
-    assert.equal(hiddenStrip.findAll((n) => n.className.includes("lane-chip remote")).length, 0);
+    assert.equal(hiddenStrip.findAll((n) => n.className.includes("side-chip remote")).length, 0);
   });
 });
 

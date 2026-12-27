@@ -345,6 +345,7 @@ public sealed class SnapshotRedactedTests : IDisposable
 
         json.ShouldNotContain("AliceCorp", Case.Insensitive);
         json.ShouldNotContain("BobPersonal", Case.Insensitive);
+        json.ShouldNotContain("INTAKE", Case.Insensitive);
         json.ShouldNotContain("ACME_PAYROLL", Case.Insensitive);
         json.ShouldNotContain("ZETA_OPS", Case.Insensitive);
         json.ShouldNotContain("secret-billing-team", Case.Insensitive);
@@ -356,11 +357,16 @@ public sealed class SnapshotRedactedTests : IDisposable
         redacted.Accounts[2].BrowserProfileDirectory.ShouldBe("Profile 01");
         redacted.Accounts[3].BrowserProfileDirectory.ShouldBe("Profile 02");
 
-        redacted.Accounts[0].CiRoles.Select(static r => r.Prefix).ShouldBe(["INTAKE", "ROLE_01"]);
-        redacted.Accounts[1].CiRoles.Select(static r => r.Prefix).ShouldBe(["ROLE_02"]);
+        redacted.Accounts[0].CiRoles.Select(static r => r.Prefix).ShouldBe(["ROLE_02", "ROLE_01"]);
+        redacted.Accounts[1].CiRoles.Select(static r => r.Prefix).ShouldBe(["ROLE_03"]);
+        redacted.LaneCatalog["roles"]!.AsArray()
+            .Select(static role => (role!["secretPrefix"]!.GetValue<string>(), role["category"]!.GetValue<string>()))
+            .ShouldBe([("ROLE_02", "category-01"), ("ROLE_01", "category-03"), ("ROLE_03", "category-02")]);
         redacted.OrgSecrets.ShouldContain(static s => s.Name == "ROLE_01_CLAUDE_CODE_OAUTH_TOKEN");
         redacted.OrgSecrets.ShouldContain(static s => s.Name == "ROLE_01_CLAUDE_API_KEY");
         redacted.OrgSecrets.ShouldContain(static s => s.Name == "ROLE_02_CLAUDE_CODE_OAUTH_TOKEN");
+        redacted.OrgSecrets.ShouldContain(static s => s.Name == "ROLE_02_CLAUDE_API_KEY");
+        redacted.OrgSecrets.ShouldContain(static s => s.Name == "ROLE_03_CLAUDE_CODE_OAUTH_TOKEN");
 
         redacted.Accounts[0].SecondaryHolders.ShouldBe(["wsl"]);
         redacted.Accounts[1].SecondaryHolders.ShouldBeNull();
@@ -423,8 +429,8 @@ public sealed class SnapshotRedactedTests : IDisposable
         redacted.LaneCatalog["org"]!.GetValue<string>().ShouldBe("sandbox-org-02");
         redacted.LaneRepositories.ShouldAllBe(static r => r.StartsWith("sandbox-org-02/", StringComparison.Ordinal));
         redacted.OrgKillSwitches.ShouldAllBe(static sw => sw.Organization == "sandbox-org-02");
-        redacted.Accounts[0].CiRoles.Single(static r => r.Prefix == "REVIEWS").Organization.ShouldBe("sandbox-org");
-        redacted.Accounts[0].CiRoles.Single(static r => r.Prefix == "INTAKE").Organization.ShouldBe("sandbox-org-02");
+        redacted.Accounts[0].CiRoles.Single(static r => r.Prefix == "ROLE_02").Organization.ShouldBe("sandbox-org");
+        redacted.Accounts[0].CiRoles.Single(static r => r.Prefix == "ROLE_01").Organization.ShouldBe("sandbox-org-02");
     }
 
     [Fact]

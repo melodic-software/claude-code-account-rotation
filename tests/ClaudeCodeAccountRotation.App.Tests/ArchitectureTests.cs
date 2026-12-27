@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using ArchUnitNET.Domain;
 using ArchUnitNET.Domain.Dependencies;
 using ArchUnitNET.Fluent;
@@ -6,7 +7,7 @@ using ArchUnitNET.xUnitV3;
 
 namespace ClaudeCodeAccountRotation.App.Tests;
 
-public sealed class ArchitectureTests
+public sealed partial class ArchitectureTests
 {
     private const string AppNamespacePrefix = "ClaudeCodeAccountRotation.App";
 
@@ -78,6 +79,37 @@ public sealed class ArchitectureTests
 
         rule.Check(_appArchitecture);
     }
+
+    [Fact]
+    public void AppSourceFilesForbidRejectedGlossaryTerms()
+    {
+        string appSource = Path.Combine(LocateRepositoryRoot(), "src", "ClaudeCodeAccountRotation.App");
+        List<string> violations = [];
+        foreach (string file in Directory.EnumerateFiles(appSource, "*.cs", SearchOption.AllDirectories))
+        {
+            string text = File.ReadAllText(file);
+            foreach (Match match in RejectedGlossaryPattern().Matches(text))
+            {
+                violations.Add($"{Path.GetRelativePath(appSource, file)}: {match.Value}");
+            }
+        }
+
+        violations.ShouldBeEmpty();
+    }
+
+    private static string LocateRepositoryRoot()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "ClaudeCodeAccountRotation.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory.ShouldNotBeNull().FullName;
+    }
+
+    [GeneratedRegex(@"\b(?:lineage|active\s+lanes)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex RejectedGlossaryPattern();
 
     private static List<string> FindNamespaceCycles(Architecture architecture, string namespacePrefix)
     {

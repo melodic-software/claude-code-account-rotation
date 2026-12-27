@@ -1,5 +1,5 @@
 import { confirmAction, el } from "./dom.js";
-import { canOfferSessionLoginForSide, switchBlocked, uniqueName } from "./domain.js";
+import { canOfferTokenFamilyLoginForSide, switchBlocked, uniqueName } from "./domain.js";
 import { releaseRemotePeerSide, switchRemotePeerSide } from "./fleet-api.js";
 import {
   buildFleetMachineGroups,
@@ -12,7 +12,7 @@ import {
 import { icon } from "./icons.js";
 import { toastResult } from "./roles.js";
 
-export const laneTitleOf = (lane) => `${lane.machineLabel} \u00b7 ${lane.label}`;
+export const sideTitleOf = (lane) => `${lane.machineLabel} \u00b7 ${lane.label}`;
 
 export async function confirmAndReleaseRemoteSide(options) {
   const { machineId, machineLabel, side, accountName, api, onDone } = options;
@@ -35,19 +35,19 @@ export async function confirmAndReleaseRemoteSide(options) {
   return true;
 }
 
-export function switchLane(api, lane, email, accountName) {
+export function switchSide(api, lane, email, accountName) {
   if (lane.isLocal && lane.isNative) {
     api.switchTo(email);
   } else if (lane.isLocal) {
     api.switchSide(lane.side, email);
   } else {
     void switchRemotePeerSide(api, lane.machineId, lane.side, email, (res) =>
-      toastResult(api, res, `Switched ${laneTitleOf(lane)} to ${accountName}`),
+      toastResult(api, res, `Switched ${sideTitleOf(lane)} to ${accountName}`),
     );
   }
 }
 
-export function releaseLane(api, lane, email, accountName) {
+export function releaseSide(api, lane, email, accountName) {
   if (lane.isLocal) {
     api.releaseSide(lane.side, email);
     return;
@@ -111,7 +111,7 @@ function readyLocalCell(account, laneTitle, name, action) {
 }
 
 function resolveLocalNativeCell(account, lane, dashboard, name, isBusy) {
-  const laneTitle = laneTitleOf(lane);
+  const laneTitle = sideTitleOf(lane);
   const isActive = Boolean(account.isLive && !account.cliLoggedOut);
   if (isActive) {
     return {
@@ -124,7 +124,7 @@ function resolveLocalNativeCell(account, lane, dashboard, name, isBusy) {
       action: null,
     };
   }
-  if (!account.canSwitchHere && canOfferSessionLoginForSide(account, true)) {
+  if (!account.canSwitchHere && canOfferTokenFamilyLoginForSide(account, true)) {
     return addSessionCell(laneTitle, name, dashboard, isBusy);
   }
   if (!switchBlocked(account, dashboard, isBusy)) {
@@ -152,12 +152,12 @@ function resolveActiveSecondaryCell(side, laneTitle, name, dashboard, isBusy) {
 
 function resolveLocalSecondaryCell(account, lane, dashboard, name, isBusy) {
   const side = lane.sideObj;
-  const laneTitle = laneTitleOf(lane);
+  const laneTitle = sideTitleOf(lane);
   if (sameEmail(side?.liveAccount, account.email)) {
     return resolveActiveSecondaryCell(side, laneTitle, name, dashboard, isBusy);
   }
   const refusedSide = !(account.offeredTo || []).includes(side.side);
-  if (refusedSide && canOfferSessionLoginForSide(account, side.online)) {
+  if (refusedSide && canOfferTokenFamilyLoginForSide(account, side.online)) {
     return addSessionCell(laneTitle, name, dashboard, isBusy);
   }
   if (!refusedSide && !dashboard.banner && !isBusy) {
@@ -178,7 +178,7 @@ function disabledTarget(reason) {
 function fallbackRemoteTarget(account, lane, dashboard) {
   const peer = lane.peer;
   const side = lane.sideObj;
-  const laneTitle = laneTitleOf(lane);
+  const laneTitle = sideTitleOf(lane);
   if (sameEmail(side?.liveAccount, account.email)) {
     const canRel = Boolean(
       side.canRelease && lane.online && !dashboard.syncPaused && (peer?.canRemoteSwitch ?? true),
@@ -231,7 +231,7 @@ function findRemoteTarget(account, lane, dashboard) {
 }
 
 function resolveActiveRemoteCell(target, lane, name, dashboard, isBusy) {
-  const laneTitle = laneTitleOf(lane);
+  const laneTitle = sideTitleOf(lane);
   const canRelease = Boolean(target.canRelease);
   return {
     state: "active",
@@ -266,7 +266,7 @@ function resolveSwitchableRemoteCell(target, laneTitle, name, dashboard, isBusy)
 function resolveRemoteCell(ctx) {
   const { account, lane, dashboard, name, isBusy, inDrawer } = ctx;
   const target = findRemoteTarget(account, lane, dashboard);
-  const laneTitle = laneTitleOf(lane);
+  const laneTitle = sideTitleOf(lane);
   if (target.state === "active") {
     return resolveActiveRemoteCell(target, lane, name, dashboard, isBusy);
   }
@@ -304,7 +304,7 @@ function actionKeyForCell(action, account, lane) {
     return `release:${lane.side}`;
   }
   if (action === "add-session" || action === "inspect-or-add-session") {
-    return `session-login:${account.email}`;
+    return `token-family-login:${account.email}`;
   }
   if (action === "switch-remote") {
     return `switch:${lane.machineId}:${lane.side}:${account.email}`;
@@ -353,27 +353,29 @@ function appendCellPrefix(btn, prefix) {
   }
 }
 
-function startSessionLoginAction(account, api, onLoginSession) {
+function startTokenFamilyLoginAction(account, api, onLoginSession) {
   if (onLoginSession) {
-    api.startSessionLogin(account.email, (session) => onLoginSession(account.email, session));
+    api.startTokenFamilyLogin(account.email, (session) => onLoginSession(account.email, session));
   } else {
-    api.startSessionLogin(account.email);
+    api.startTokenFamilyLogin(account.email);
   }
 }
 
 function runCellAction(spec, options) {
   const { account, lane, name, api, onInspect, onLoginSession } = options;
-  const switchHere = () => switchLane(api, lane, account.email, name);
-  const release = () => releaseLane(api, lane, account.email, name);
+  const switchHere = () => switchSide(api, lane, account.email, name);
+  const release = () => releaseSide(api, lane, account.email, name);
   const handlers = {
     "switch-local": switchHere,
     "switch-local-side": switchHere,
     "switch-remote": switchHere,
     "release-local": release,
     "release-remote": release,
-    "add-session": () => startSessionLoginAction(account, api, onLoginSession),
+    "add-session": () => startTokenFamilyLoginAction(account, api, onLoginSession),
     "inspect-or-add-session": () =>
-      onInspect ? onInspect(account.email) : startSessionLoginAction(account, api, onLoginSession),
+      onInspect
+        ? onInspect(account.email)
+        : startTokenFamilyLoginAction(account, api, onLoginSession),
   };
   handlers[spec.action]?.();
 }
@@ -494,7 +496,7 @@ export function buildDrawerFleetLanes(options) {
   sec.setAttribute("data-drawer-lanes", "true");
   sec.appendChild(el("h3", "section-label", "Assign across fleet"));
 
-  const list = el("div", "drawer-lane-groups");
+  const list = el("div", "drawer-side-groups");
   for (const group of groups) {
     const row = el("div", "drawer-lane-row");
     const labelWrap = el("div", "drawer-lane-host");

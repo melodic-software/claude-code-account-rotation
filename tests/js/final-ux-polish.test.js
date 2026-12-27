@@ -643,7 +643,7 @@ test("fleet strip renders compact single-lane and multi-lane chips cleanly witho
     assert.equal(single.findAll((n) => n.tagName === "DETAILS").length, 0);
     assert.equal(single.dataset.layout, "grid");
     assert.equal(single.dataset.laneCount, "1");
-    assert.equal(single.findAll((n) => n.className.includes("lane-chip ")).length, 1);
+    assert.equal(single.findAll((n) => n.className.includes("side-chip ")).length, 1);
 
     const dual = renderFleetStrip({
       dashboard: makeDashboard([
@@ -657,7 +657,7 @@ test("fleet strip renders compact single-lane and multi-lane chips cleanly witho
     });
     assert.equal(dual.dataset.layout, "grid");
     assert.equal(dual.dataset.laneCount, "2");
-    assert.equal(dual.findAll((n) => n.className.includes("lane-chip ")).length, 2);
+    assert.equal(dual.findAll((n) => n.className.includes("side-chip ")).length, 2);
   });
 });
 

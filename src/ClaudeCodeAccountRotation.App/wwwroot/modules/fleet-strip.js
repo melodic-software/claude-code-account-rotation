@@ -31,7 +31,7 @@ import {
   scopeMachineGroups,
 } from "./fleet-domain.js";
 import { icon } from "./icons.js";
-import { laneTitleOf, releaseLane, switchLane } from "./matrix-cells.js";
+import { releaseSide, sideTitleOf, switchSide } from "./matrix-cells.js";
 import { meterTicks } from "./roles.js";
 
 function bestLocalCandidate(options) {
@@ -63,11 +63,11 @@ function resolveLaneBeaconClass(lane, account, say, hasPrompt) {
 }
 
 function buildChipWhere(beaconClass, label, versionDrift) {
-  const where = el("div", "lane-chip-where");
+  const where = el("div", "side-chip-where");
   const beacon = el("span", beaconClass);
   beacon.setAttribute("aria-hidden", "true");
   where.appendChild(beacon);
-  const title = el("span", "lane-chip-title", label);
+  const title = el("span", "side-chip-title", label);
   title.title = label;
   where.appendChild(title);
   if (versionDrift) {
@@ -79,32 +79,32 @@ function buildChipWhere(beaconClass, label, versionDrift) {
 }
 
 function buildChipHead(lane, account, say, hasPrompt) {
-  const head = el("div", "lane-chip-head");
+  const head = el("div", "side-chip-head");
   head.appendChild(
     buildChipWhere(
       resolveLaneBeaconClass(lane, account, say, hasPrompt),
-      laneTitleOf(lane),
+      sideTitleOf(lane),
       lane.versionDrift,
     ),
   );
 
-  const stat = el("span", "lane-chip-stat");
+  const stat = el("span", "side-chip-stat");
   if (lane.paused) {
-    stat.className = "lane-chip-stat muted";
+    stat.className = "side-chip-stat muted";
     stat.textContent = "Paused";
   } else if (!lane.online) {
-    stat.className = "lane-chip-stat muted";
+    stat.className = "side-chip-stat muted";
     stat.textContent = "Offline";
   } else if (!account && !lane.liveAccount) {
-    stat.className = "lane-chip-stat muted";
+    stat.className = "side-chip-stat muted";
     stat.textContent = "Idle";
   } else {
     const room = account ? headroom(account) : null;
     if (room === null) {
-      stat.className = "lane-chip-stat muted";
+      stat.className = "side-chip-stat muted";
       stat.textContent = "Live";
     } else {
-      stat.className = `lane-chip-stat pct ${tier(PERCENT_MAX - room)}`;
+      stat.className = `side-chip-stat pct ${tier(PERCENT_MAX - room)}`;
       stat.textContent = `${room}%`;
       stat.title = `${room}% headroom left`;
     }
@@ -154,7 +154,7 @@ function buildLaneSwitchButton({
 }) {
   const isRotate = variant === "rotate";
   const targetName = uniqueName(candidate, accounts);
-  const laneTitle = laneTitleOf(lane);
+  const laneTitle = sideTitleOf(lane);
   const label = isRotate ? "Rotate" : labelOverride || `Switch to ${targetName}`;
   const cls = isRotate
     ? "btn quiet sm lane-action-btn side-rotate-btn"
@@ -181,7 +181,7 @@ function buildLaneSwitchButton({
     if (btn.disabled) {
       return;
     }
-    switchLane(api, lane, candidate.email, targetName);
+    switchSide(api, lane, candidate.email, targetName);
   });
   const tip = `${isRotate ? "Rotate" : "Switch"} ${laneTitle} to ${targetName}`;
   btn.title = tip;
@@ -196,12 +196,12 @@ function buildLaneSwitchButton({
 }
 
 function buildReleaseIconButton(lane, accountName, dashboard, api) {
-  const laneTitle = laneTitleOf(lane);
+  const laneTitle = sideTitleOf(lane);
   const actionKey = lane.isLocal
     ? `release:${lane.side}`
     : `release:${lane.machineId}:${lane.side}`;
   const inFlight = isLaneActionBusy(api, actionKey);
-  const btn = el("button", "btn quiet lane-release-btn");
+  const btn = el("button", "btn quiet side-release-btn");
   btn.type = "button";
   btn.dataset.actionKey = actionKey;
   btn.dataset.sideKey = sideKeyOf(lane);
@@ -221,7 +221,7 @@ function buildReleaseIconButton(lane, accountName, dashboard, api) {
     if (btn.disabled) {
       return;
     }
-    releaseLane(api, lane, lane.liveAccount, accountName);
+    releaseSide(api, lane, lane.liveAccount, accountName);
   });
   return btn;
 }
@@ -357,7 +357,7 @@ function buildActiveChipMain(main, options) {
 
   appendMultiActiveBadge(main, account, dashboard);
 
-  const actions = el("div", "lane-chip-actions");
+  const actions = el("div", "side-chip-actions");
   const primaryAction = buildActiveChipPrimaryAction(options);
   if (primaryAction) {
     actions.appendChild(primaryAction);
@@ -430,7 +430,7 @@ function buildIdleChipMain(main, options) {
 }
 
 function buildChipMain(options) {
-  const main = el("div", "lane-chip-main");
+  const main = el("div", "side-chip-main");
   if (options.account) {
     buildActiveChipMain(main, options);
   } else {
@@ -458,7 +458,7 @@ function resolveIdleCaption(lane, at) {
 }
 
 function buildChipFoot(lane, account, dashboard, at, showPaceTick) {
-  const foot = el("div", "lane-chip-foot");
+  const foot = el("div", "side-chip-foot");
   const weekly = account
     ? account.usage.limits.find((limit) => limit.kind === "weekly_all") ||
       account.usage.limits[0] ||
@@ -514,7 +514,7 @@ function buildLaneChip(lane, ctx) {
   const needsSwitch = Boolean(hasPrompt || say?.kind === "crit" || (account && spent(account)));
   const isIdle = !account && !lane.liveAccount && lane.online;
   const cls = [
-    "lane-chip",
+    "side-chip",
     lane.isLocal ? "local" : "remote",
     lane.online ? "" : "offline",
     isIdle ? "idle" : "",
@@ -526,7 +526,7 @@ function buildLaneChip(lane, ctx) {
   chip.dataset.machine = lane.machineId;
   chip.dataset.side = lane.side;
   chip.dataset.sideKey = sideKeyOf(lane);
-  chip.setAttribute("aria-label", laneTitleOf(lane));
+  chip.setAttribute("aria-label", sideTitleOf(lane));
   chip.appendChild(buildChipHead(lane, account, say, hasPrompt));
   chip.appendChild(
     buildChipMain({
@@ -550,24 +550,24 @@ function buildLaneChip(lane, ctx) {
 
 function buildEmptyPeerChip(group, at) {
   const peer = group.peer || {};
-  const chip = el("article", `lane-chip remote empty-peer${group.online ? "" : " offline"}`);
+  const chip = el("article", `side-chip remote empty-peer${group.online ? "" : " offline"}`);
   chip.dataset.machine = group.machineId;
   chip.dataset.emptyPeer = "true";
   chip.setAttribute("aria-label", group.machineLabel);
 
-  const head = el("div", "lane-chip-head");
+  const head = el("div", "side-chip-head");
   const beaconCls =
     group.paused || peer.lastSyncError ? "dot warn" : group.online ? "dot idle" : "dot offline";
   head.appendChild(buildChipWhere(beaconCls, group.machineLabel, group.versionDrift));
   const statText = group.paused ? "Paused" : group.online ? "Unsynced" : "Offline";
-  head.appendChild(el("span", "lane-chip-stat muted", statText));
+  head.appendChild(el("span", "side-chip-stat muted", statText));
   chip.appendChild(head);
 
-  const main = el("div", "lane-chip-main");
+  const main = el("div", "side-chip-main");
   main.appendChild(el("span", "lane-account-empty muted", "No sides reported yet"));
   chip.appendChild(main);
 
-  const foot = el("div", "lane-chip-foot");
+  const foot = el("div", "side-chip-foot");
   foot.appendChild(
     el(
       "span",

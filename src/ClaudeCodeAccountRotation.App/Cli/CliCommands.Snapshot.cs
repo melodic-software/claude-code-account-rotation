@@ -20,16 +20,8 @@ internal static partial class CliSnapshotCommand
 
     private static readonly JsonSerializerOptions _indentedOptions = new() { WriteIndented = true };
 
-    private static readonly HashSet<string> _knownRolePrefixes = new(
-        ["INTAKE", "PR_UNBLOCK", "PR_VERIFY", "AUTOMATIONS", "REVIEWS", "REVIEWS_SECURITY", "ISSUE_LANE"],
-        StringComparer.OrdinalIgnoreCase);
-
     private static readonly HashSet<string> _knownSides = new(
         ["windows", "wsl", "local"],
-        StringComparer.OrdinalIgnoreCase);
-
-    private static readonly HashSet<string> _knownLaneCategories = new(
-        ["intake", "pr-pipeline", "maintenance", "review"],
         StringComparer.OrdinalIgnoreCase);
 
     public static async Task<int> RunSnapshotRedactedAsync(
@@ -333,18 +325,11 @@ internal static partial class CliSnapshotCommand
             StringComparer.OrdinalIgnoreCase);
 
         Dictionary<string, string> map = new(StringComparer.OrdinalIgnoreCase);
-        int unknownSequence = 1;
+        int sequence = 1;
         foreach (string raw in prefixes)
         {
-            if (_knownRolePrefixes.Contains(raw))
-            {
-                map[raw] = raw.ToUpperInvariant();
-            }
-            else
-            {
-                map[raw] = "ROLE_" + unknownSequence.ToString("D2", CultureInfo.InvariantCulture);
-                unknownSequence++;
-            }
+            map[raw] = "ROLE_" + sequence.ToString("D2", CultureInfo.InvariantCulture);
+            sequence++;
         }
 
         return map;
@@ -482,18 +467,38 @@ internal static partial class CliSnapshotCommand
         return [.. secrets.Values.OrderBy(static s => s.Name, StringComparer.OrdinalIgnoreCase)];
     }
 
+    private static Dictionary<string, string> BuildCategoryMap(JsonObject? rawCatalog)
+    {
+        SortedSet<string> categories = new(
+            JsonText.Objects(rawCatalog?["roles"])
+                .Select(static role => JsonText.NonBlank(role, "category")?.Trim())
+                .OfType<string>(),
+            StringComparer.OrdinalIgnoreCase);
+
+        Dictionary<string, string> map = new(StringComparer.OrdinalIgnoreCase);
+        int sequence = 1;
+        foreach (string raw in categories)
+        {
+            map[raw] = "category-" + sequence.ToString("D2", CultureInfo.InvariantCulture);
+            sequence++;
+        }
+
+        return map;
+    }
+
     private static JsonObject BuildRedactedLaneCatalog(
         JsonObject? rawCatalog,
         IReadOnlyList<SandboxAccountScenario> accounts,
         Dictionary<string, string> rolePrefixMap,
         string primaryOrg)
     {
+        Dictionary<string, string> categoryMap = BuildCategoryMap(rawCatalog);
         IEnumerable<(string Prefix, bool Keyed, string? Category)> catalogRoles = JsonText.Objects(rawCatalog?["roles"])
             .Where(static role => JsonText.NonBlank(role, "prefix") is not null)
             .Select(role => (
                 rolePrefixMap.GetValueOrDefault(JsonText.NonBlank(role, "prefix")!.Trim(), "ROLE_00"),
                 JsonText.Bool(role, "keyed") ?? false,
-                KnownCategory(JsonText.NonBlank(role, "category")?.Trim())));
+                RedactedCategory(JsonText.NonBlank(role, "category")?.Trim(), categoryMap)));
         IEnumerable<(string Prefix, bool Keyed, string? Category)> accountRoles = accounts
             .SelectMany(static account => account.CiRoles)
             .Where(static role => !string.IsNullOrWhiteSpace(role.Prefix))
@@ -514,8 +519,8 @@ internal static partial class CliSnapshotCommand
         };
     }
 
-    private static string? KnownCategory(string? category) =>
-        category is not null && _knownLaneCategories.Contains(category) ? category.ToLowerInvariant() : null;
+    private static string? RedactedCategory(string? category, Dictionary<string, string> categoryMap) =>
+        category is not null && categoryMap.TryGetValue(category, out string? mapped) ? mapped : null;
 
     private static JsonObject LaneRole(string prefix, bool keyed, string? category)
     {
@@ -529,7 +534,7 @@ internal static partial class CliSnapshotCommand
             ["tokenSecret"] = tokenSecret,
             ["keySecret"] = keySecret,
             ["keyed"] = keyed,
-            ["category"] = category ?? (keyed ? "pr-pipeline" : "review"),
+            ["category"] = category ?? (keyed ? "keyed" : "token-only"),
             ["lanes"] = new JsonArray(new JsonObject
             {
                 ["id"] = id + "-lane",

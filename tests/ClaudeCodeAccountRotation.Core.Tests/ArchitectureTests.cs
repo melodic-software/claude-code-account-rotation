@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using ArchUnitNET.Domain;
 using ArchUnitNET.Domain.Dependencies;
 using ArchUnitNET.Fluent;
@@ -7,7 +8,7 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.Core.Tests;
 
-public sealed class ArchitectureTests
+public sealed partial class ArchitectureTests
 {
     private const string CoreNamespacePrefix = "ClaudeCodeAccountRotation.Core";
 
@@ -75,6 +76,37 @@ public sealed class ArchitectureTests
 
         cycles.ShouldBeEmpty();
     }
+
+    [Fact]
+    public void CoreSourceFilesForbidRejectedGlossaryTerms()
+    {
+        string coreSource = Path.Combine(LocateRepositoryRoot(), "src", "ClaudeCodeAccountRotation.Core");
+        List<string> violations = [];
+        foreach (string file in Directory.EnumerateFiles(coreSource, "*.cs", SearchOption.AllDirectories))
+        {
+            string text = File.ReadAllText(file);
+            foreach (Match match in RejectedGlossaryPattern().Matches(text))
+            {
+                violations.Add($"{Path.GetRelativePath(coreSource, file)}: {match.Value}");
+            }
+        }
+
+        violations.ShouldBeEmpty();
+    }
+
+    private static string LocateRepositoryRoot()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "ClaudeCodeAccountRotation.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory.ShouldNotBeNull().FullName;
+    }
+
+    [GeneratedRegex(@"\b(?:lineage|active\s+lanes)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex RejectedGlossaryPattern();
 
     private static bool IsBclAssembly(string name) =>
         string.Equals(name, "netstandard", StringComparison.Ordinal)

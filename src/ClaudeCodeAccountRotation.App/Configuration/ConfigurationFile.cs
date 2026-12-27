@@ -89,6 +89,7 @@ internal static class ConfigurationFile
         [
             ("laneRepositories", IsStringArray, "an array of owner/name strings"),
             ("extraTokenSecrets", IsStringArray, "an array of secret names"),
+            ("tokenOnlyRolePrefixes", IsStringArray, "an array of role prefixes"),
             ("laneCatalog", static node => LaneCatalog(node) is not null, "an object with repository and path strings (and an optional ref string)"),
             ("apiKeyAutoRotation", static node => ApiKeyAutoRotation(node) is not null, "an object with an optional enabled boolean and pollIntervalMinutes integer"),
             ("refreshLockWaitSeconds", _ => Number(raw, "refreshLockWaitSeconds") is not (< 0 or > MaxRefreshLockWaitSeconds), $"between 0 and {MaxRefreshLockWaitSeconds}"),
@@ -147,6 +148,7 @@ internal static class ConfigurationFile
             ? new JsonObject { ["repository"] = source.Repository, ["path"] = source.Path, ["ref"] = source.Ref }
             : null,
         ["extraTokenSecrets"] = StringArrayToJson(configuration.ExtraTokenSecrets),
+        ["tokenOnlyRolePrefixes"] = StringArrayToJson(configuration.TokenOnlyRolePrefixes),
         ["apiKeyAutoRotation"] = configuration.ApiKeyAutoRotation is ApiKeyAutoRotationConfiguration autoRotation
             ? new JsonObject
             {
@@ -268,7 +270,8 @@ internal static class ConfigurationFile
             RawStringList(raw, "admittedRateLimitTiers") ?? defaults.AdmittedRateLimitTiers,
             Observability: raw["observability"] is JsonNode obsNode ? ParseObservability(obsNode) : defaults.Observability,
             CiAutomation: raw["ciAutomation"] is JsonNode ciNode ? ParseCiAutomation(ciNode) : defaults.CiAutomation,
-            Ui: raw["ui"] is JsonNode uiNode ? ParseUiPreferences(uiNode) : defaults.Ui);
+            Ui: raw["ui"] is JsonNode uiNode ? ParseUiPreferences(uiNode) : defaults.Ui,
+            TokenOnlyRolePrefixes: TrimmedRawStringList(raw, "tokenOnlyRolePrefixes") ?? defaults.TokenOnlyRolePrefixes);
     }
 
     private static bool IsStringArray(JsonNode node) =>
@@ -282,6 +285,11 @@ internal static class ConfigurationFile
     private static List<string>? TrimmedStringList(JsonObject raw, string key) =>
         raw[key] is JsonArray entries
             ? [.. entries.Select(static entry => entry!.GetValue<string>().Trim()).Where(static text => text.Length > 0)]
+            : null;
+
+    private static List<string>? TrimmedRawStringList(JsonObject raw, string key) =>
+        raw[key] is JsonArray entries
+            ? [.. entries.Select(static entry => entry!.GetValue<string>().Trim())]
             : null;
 
     private static JsonArray? StringArrayToJson(IReadOnlyList<string>? values) =>

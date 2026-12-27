@@ -371,7 +371,7 @@ export function compactHolderLabel(holder, allMachines) {
   return `${prefix}:${side}`;
 }
 
-export function isActiveOnAnyLane(account, dashboard, sides) {
+export function isActiveOnAnySide(account, dashboard, sides) {
   if (!account) {
     return false;
   }
@@ -384,7 +384,7 @@ export function isActiveOnAnyLane(account, dashboard, sides) {
 }
 
 export function isUnavailableLocalCandidate(account, dashboard, sides) {
-  return Boolean(account?.roster?.paused || isActiveOnAnyLane(account, dashboard, sides));
+  return Boolean(account?.roster?.paused || isActiveOnAnySide(account, dashboard, sides));
 }
 
 export function canReleaseRemoteLane(peer, side, accounts, canControl) {
@@ -523,7 +523,7 @@ export function bestRemoteCandidate(options) {
       !sameEmail(account.email, side.liveAccount) &&
       !account.roster?.paused &&
       account.standing === "usable" &&
-      !isActiveOnAnyLane(account, dashboard, sides),
+      !isActiveOnAnySide(account, dashboard, sides),
   );
   const peerReady = recommended(
     eligible,

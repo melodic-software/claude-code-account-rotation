@@ -37,12 +37,23 @@ public sealed partial class CiTokenRoleEndpointTests
 
     private static AccountEmail Parse(string email) => AccountEmail.Parse(email).Value;
 
-    private static async Task<(AppFactory Factory, PathReader Reader)> StartAsync(bool withKey, CancellationToken cancellationToken, bool withCatalog = false, IGhVariableWriter? variables = null)
+    private static async Task<(AppFactory Factory, PathReader Reader)> StartAsync(
+        bool withKey,
+        CancellationToken cancellationToken,
+        bool withCatalog = false,
+        IGhVariableWriter? variables = null,
+        IReadOnlyList<string>? tokenOnlyRolePrefixes = null)
     {
         AppFactory factory = new();
         if (withCatalog)
         {
             factory.EditConfiguration(static configuration => configuration["laneCatalog"] = new JsonObject { ["repository"] = "octo/lanes", ["path"] = "lane-funding.json" });
+        }
+
+        if (tokenOnlyRolePrefixes is not null)
+        {
+            factory.EditConfiguration(configuration =>
+                configuration["tokenOnlyRolePrefixes"] = new JsonArray([.. tokenOnlyRolePrefixes.Select(static prefix => (JsonNode)prefix)]));
         }
 
         PathReader reader = new();
@@ -462,7 +473,10 @@ public sealed partial class CiTokenRoleEndpointTests
     [InlineData("REVIEWS", true)]
     public async Task ATokenOnlyRoleNeedsNoKeyAndGetsOnlyItsToken(string prefix, bool withKey)
     {
-        (AppFactory factory, PathReader reader) = await StartAsync(withKey, TestContext.Current.CancellationToken);
+        (AppFactory factory, PathReader reader) = await StartAsync(
+            withKey,
+            TestContext.Current.CancellationToken,
+            tokenOnlyRolePrefixes: ["REVIEWS", "REVIEWS_SECURITY", "ISSUE_LANE"]);
         await using AppFactory host = factory;
         AnswerAll(reader, prefix + "_CLAUDE_CODE_OAUTH_TOKEN");
         using HttpClient client = factory.CreateMutatingClient();
@@ -478,7 +492,10 @@ public sealed partial class CiTokenRoleEndpointTests
     [Fact]
     public async Task PushSkipsATokenOnlyRoleTheAccountRecordsAKeyFor()
     {
-        (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
+        (AppFactory factory, PathReader reader) = await StartAsync(
+            withKey: true,
+            TestContext.Current.CancellationToken,
+            tokenOnlyRolePrefixes: ["REVIEWS"]);
         await using AppFactory host = factory;
         DateOnly before = new(2026, 6, 1);
         await HoldAsync(factory, held => held.ClaimingToken(_reviewsRole, before, null).ClaimingKey(_reviewsRole, before, null).ClaimingToken(_prUnblock, before, null));
@@ -494,7 +511,10 @@ public sealed partial class CiTokenRoleEndpointTests
     [Fact]
     public async Task PushIsRefusedForAnAccountThatBacksOnlyTokenOnlyRoles()
     {
-        (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
+        (AppFactory factory, PathReader reader) = await StartAsync(
+            withKey: true,
+            TestContext.Current.CancellationToken,
+            tokenOnlyRolePrefixes: ["REVIEWS"]);
         await using AppFactory host = factory;
         await HoldAsync(factory, held => held.ClaimingToken(_reviewsRole, new DateOnly(2026, 6, 1), null));
         AnswerAll(reader, "REVIEWS_CLAUDE_API_KEY");
@@ -856,7 +876,11 @@ public sealed partial class CiTokenRoleEndpointTests
     [InlineData(false, "REVIEWS", "takes no API key")]
     public async Task APickedRoleThatTakesNoKeyIsRefused(bool withCatalog, string prefix, string reason)
     {
-        (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken, withCatalog);
+        (AppFactory factory, PathReader reader) = await StartAsync(
+            withKey: true,
+            TestContext.Current.CancellationToken,
+            withCatalog,
+            tokenOnlyRolePrefixes: withCatalog ? null : ["REVIEWS"]);
         await using AppFactory host = factory;
         AnswerCatalog(reader);
         AnswerAll(reader, prefix + "_CLAUDE_API_KEY");
@@ -908,7 +932,10 @@ public sealed partial class CiTokenRoleEndpointTests
     [Fact]
     public async Task TokenOnlyGenerateNeedsNoCostAnswer()
     {
-        (AppFactory factory, PathReader reader) = await StartAsync(withKey: false, TestContext.Current.CancellationToken);
+        (AppFactory factory, PathReader reader) = await StartAsync(
+            withKey: false,
+            TestContext.Current.CancellationToken,
+            tokenOnlyRolePrefixes: ["REVIEWS"]);
         await using AppFactory host = factory;
         AnswerAll(reader, "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN");
         using HttpClient client = factory.CreateMutatingClient();

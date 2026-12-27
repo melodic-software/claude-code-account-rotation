@@ -449,7 +449,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
     }
 
     [Fact]
-    public async Task APullOfALineageThisMachineAlreadyHoldsIsRefusedAndAborted()
+    public async Task APullOfATokenFamilyThisMachineAlreadyHoldsIsRefusedAndAborted()
     {
         await using var mesh = InProcessPeerMesh.Create(syncTimeoutOverride: TimeSpan.FromMinutes(1));
         AccountEmail beta = await ArrangeSpareBetaOnDesktopAsync(mesh, "refresh-beta-held-twice");

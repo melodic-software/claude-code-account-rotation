@@ -309,7 +309,10 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 continue;
             }
 
-            Result<SecretTarget, GhApiFailure> access = await ci.Reader.ReadAccessAsync(keySecret, cancellationToken);
+            Result<SecretTarget, GhApiFailure> access = await ci.Reader.ReadAccessAsync(
+                keySecret,
+                cancellationToken,
+                allowCreateOrgSecret: false);
             if (access.IsSuccess)
             {
                 writes.Add((role, access.Value, transfer.ApiKey));

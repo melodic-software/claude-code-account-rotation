@@ -1535,7 +1535,7 @@ test("catalogNotice says a held catalog is in use when its last re-read failed, 
 });
 
 test("newRoleItem says creates only for the secrets the last Check roles did not list, and is null with no prefix", () => {
-  assert.deepStrictEqual(newRoleItem(" reviews ", "octo", null), {
+  assert.deepStrictEqual(newRoleItem(" reviews ", "octo", null, []), {
     item: { prefix: "REVIEWS", organization: "octo" },
     confirm:
       "In org octo this creates REVIEWS_CLAUDE_CODE_OAUTH_TOKEN and REVIEWS_CLAUDE_API_KEY, visible to all repositories. Go ahead?",
@@ -1552,15 +1552,15 @@ test("newRoleItem says creates only for the secrets the last Check roles did not
     ],
   };
   assert.strictEqual(
-    newRoleItem("reviews", "octo", check).confirm,
+    newRoleItem("reviews", "octo", check, []).confirm,
     "In org octo this creates REVIEWS_CLAUDE_API_KEY, visible to all repositories, and sets REVIEWS_CLAUDE_CODE_OAUTH_TOKEN, keeping who may read it. Go ahead?",
   );
   check.roles[0].hasKey = true;
   assert.strictEqual(
-    newRoleItem("reviews", "octo", check).confirm,
+    newRoleItem("reviews", "octo", check, []).confirm,
     "In org octo this sets REVIEWS_CLAUDE_CODE_OAUTH_TOKEN and REVIEWS_CLAUDE_API_KEY, keeping who may read them. Go ahead?",
   );
-  assert.strictEqual(newRoleItem("  ", "octo"), null);
+  assert.strictEqual(newRoleItem("  ", "octo", null, []), null);
 });
 
 test("newRoleItem names no key secret for a role the server calls token-only", () => {

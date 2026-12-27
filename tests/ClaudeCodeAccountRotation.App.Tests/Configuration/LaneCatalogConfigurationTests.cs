@@ -100,4 +100,32 @@ public sealed class LaneCatalogConfigurationTests : IDisposable
 
         (verdict.IsFailure ? verdict.Error : string.Empty).ShouldNotContain("laneCatalog");
     }
+
+    [Fact]
+    public async Task TokenOnlyRolePrefixesRoundTripAndValidate()
+    {
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(
+            """{"tokenOnlyRolePrefixes": [" REVIEWS ", "ISSUE_LANE"]}""");
+
+        loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : string.Empty);
+        loaded.Value.TokenOnlyRolePrefixes.ShouldBe(["REVIEWS", "ISSUE_LANE"]);
+        _workspace.Validate(loaded.Value).IsSuccess.ShouldBeTrue();
+
+        Result<ClaudeCodeAccountRotationConfiguration, string> allKeyed = await _workspace.LoadAsync(
+            """{"tokenOnlyRolePrefixes": []}""");
+        allKeyed.IsSuccess.ShouldBeTrue(allKeyed.IsFailure ? allKeyed.Error : string.Empty);
+        allKeyed.Value.TokenOnlyRolePrefixes.ShouldBeEmpty();
+        _workspace.Validate(allKeyed.Value).IsSuccess.ShouldBeTrue();
+
+        _workspace.Validate(_workspace.Defaults() with { TokenOnlyRolePrefixes = ["9INVALID"] })
+            .Error.ShouldContain("tokenOnlyRolePrefixes");
+
+        foreach (string blankJson in new[] { """{"tokenOnlyRolePrefixes": [""]}""", """{"tokenOnlyRolePrefixes": [" "]}""" })
+        {
+            Result<ClaudeCodeAccountRotationConfiguration, string> blankLoaded = await _workspace.LoadAsync(blankJson);
+            blankLoaded.IsSuccess.ShouldBeTrue(blankLoaded.IsFailure ? blankLoaded.Error : string.Empty);
+            blankLoaded.Value.TokenOnlyRolePrefixes.ShouldBe([""]);
+            _workspace.Validate(blankLoaded.Value).Error.ShouldContain("tokenOnlyRolePrefixes");
+        }
+    }
 }

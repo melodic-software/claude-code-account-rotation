@@ -71,11 +71,11 @@ internal sealed partial class WslSwitch
     [LoggerMessage(Level = LogLevel.Warning, Message = "a superseded family of {Outgoing} came back from {Side} and was quarantined at {Destination}; it is never promoted and never deleted")]
     private partial void LogFamilyQuarantined(string side, string outgoing, string destination);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Side} is live on {Outgoing} with a pair this store never handed out, and the pair parked here ({Lineage}) is a login the token endpoint refused; it was quarantined at {Destination} and the pair on {Side} is parked in its place")]
-    private partial void LogDeadLoginSetAside(string side, string outgoing, string lineage, string destination);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Side} is live on {Outgoing} with a pair this store never handed out, and the pair parked here ({FamilyFingerprint}) is a login the token endpoint refused; it was quarantined at {Destination} and the pair on {Side} is parked in its place")]
+    private partial void LogDeadLoginSetAside(string side, string outgoing, string familyFingerprint, string destination);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Side} is live on {Outgoing} and the dead login parked here ({Lineage}) could not be quarantined: {Reason}")]
-    private partial void LogDeadLoginNotSetAside(string side, string outgoing, string lineage, string reason);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Side} is live on {Outgoing} and the dead login parked here ({FamilyFingerprint}) could not be quarantined: {Reason}")]
+    private partial void LogDeadLoginNotSetAside(string side, string outgoing, string familyFingerprint, string reason);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "the superseded family of {Outgoing} is already quarantined at {Destination}; only the journal was left to finish")]
     private partial void LogQuarantineAlreadyDone(string outgoing, string destination);

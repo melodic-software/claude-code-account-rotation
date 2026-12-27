@@ -53,7 +53,7 @@ internal sealed partial class GhActionsRequeueService(
         "usage limit",
         "spend_limit",
         "spend limit",
-        "key-credit-stop",
+        CiAutomationOptions.DefaultCreditStopReason,
         "credit balance",
         "quota exceeded",
         "overloaded_error",
@@ -159,7 +159,7 @@ internal sealed partial class GhActionsRequeueService(
     {
         if (await HasKeyCreditStopAsync(pass, run, cancellationToken))
         {
-            return "key-credit-stop";
+            return CiAutomationOptions.DefaultCreditStopReason;
         }
 
         if (pass.RateLimited || pass.AllowedWorkflows is null)
@@ -253,7 +253,7 @@ internal sealed partial class GhActionsRequeueService(
     {
         bool expired = artifact["expired"] is JsonValue value && value.TryGetValue(out bool isExpired) && isExpired;
         string? name = artifact["name"]?.GetValue<string>();
-        return !expired && name is not null && name.StartsWith("key-credit-stop-", StringComparison.Ordinal);
+        return !expired && CiAutomationOptions.IsCreditStopMarker(name);
     }
 
     private static bool TryReadRunCandidate(

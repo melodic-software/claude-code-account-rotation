@@ -122,7 +122,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     {
         using IDisposable permit = await _gate.AcquireAsync(_options.MutationGateTimeout, cancellationToken);
         (IReadOnlyList<string> sweptTemporaries, IReadOnlyList<string> stranded) = await SweepTemporariesAsync(cancellationToken);
-        IReadOnlyList<string> quarantined = [.. sweptTemporaries, .. await QuarantineDuplicateLineagesAsync(cancellationToken)];
+        IReadOnlyList<string> quarantined = [.. sweptTemporaries, .. await QuarantineDuplicateTokenFamiliesAsync(cancellationToken)];
         (string journalOutcome, bool journalBlocks) = await ReconcileJournalAsync(cancellationToken);
         bool quarantineBlocks = QuarantineHoldsFiles();
         string? banner;
@@ -276,11 +276,11 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
 
     private bool OnOneVolume(string first, string second) => SameVolume.OnOneVolume(first, second, DeviceId);
 
-    private async Task<IReadOnlyList<string>> QuarantineDuplicateLineagesAsync(CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<string>> QuarantineDuplicateTokenFamiliesAsync(CancellationToken cancellationToken)
     {
         List<(string Path, bool IsLive, RefreshTokenFingerprint Fingerprint)> holders = [];
         string livePath = Path.Combine(_options.LiveConfigDirectory, FileSystemCredentialPairStore.FileName);
-        if (await ReadForLineageScanAsync(_options.LiveConfigDirectory, live: true, cancellationToken) is CredentialPair live)
+        if (await ReadForTokenFamilyScanAsync(_options.LiveConfigDirectory, live: true, cancellationToken) is CredentialPair live)
         {
             holders.Add((livePath, true, live.Fingerprint));
         }
@@ -291,7 +291,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             {
                 foreach (string slot in SessionFamilyStore.AllSlotPaths(folder))
                 {
-                    if (await ReadForLineageScanAsync(slot, live: false, cancellationToken) is CredentialPair parked)
+                    if (await ReadForTokenFamilyScanAsync(slot, live: false, cancellationToken) is CredentialPair parked)
                     {
                         holders.Add((Path.Combine(slot, FileSystemCredentialPairStore.FileName), false, parked.Fingerprint));
                     }
@@ -300,9 +300,9 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         }
 
         List<string> quarantined = [];
-        foreach (IGrouping<RefreshTokenFingerprint, (string Path, bool IsLive, RefreshTokenFingerprint Fingerprint)> lineage in holders.GroupBy(static holder => holder.Fingerprint))
+        foreach (IGrouping<RefreshTokenFingerprint, (string Path, bool IsLive, RefreshTokenFingerprint Fingerprint)> tokenFamily in holders.GroupBy(static holder => holder.Fingerprint))
         {
-            (string Path, bool IsLive, RefreshTokenFingerprint Fingerprint)[] copies = [.. lineage];
+            (string Path, bool IsLive, RefreshTokenFingerprint Fingerprint)[] copies = [.. tokenFamily];
             if (copies.Length < 2)
             {
                 continue;
@@ -317,14 +317,14 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
                 await _pairs.MoveParkedToQuarantineAsync(folder, destinationDirectory, cancellationToken);
                 string destination = Path.Combine(destinationDirectory, FileSystemCredentialPairStore.FileName);
                 quarantined.Add(destination);
-                LogQuarantined(path, destination, lineage.Key.Sha256Hex[..12]);
+                LogQuarantined(path, destination, tokenFamily.Key.Sha256Hex[..12]);
             }
         }
 
         return quarantined;
     }
 
-    private async Task<CredentialPair?> ReadForLineageScanAsync(string folder, bool live, CancellationToken cancellationToken)
+    private async Task<CredentialPair?> ReadForTokenFamilyScanAsync(string folder, bool live, CancellationToken cancellationToken)
     {
         try
         {

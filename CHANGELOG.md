@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- **CI role keying defaults (`tokenOnlyRolePrefixes`):** Removed hardcoded built-in token-only role
+  prefixes (`REVIEWS`, `REVIEWS_SECURITY`, `ISSUE_LANE`) so roles without a configured `laneCatalog`
+  now fail closed as token-only unless `tokenOnlyRolePrefixes` is explicitly configured in
+  `config.json`. To restore the previous no-catalog behavior, set
+  `"tokenOnlyRolePrefixes": ["REVIEWS", "REVIEWS_SECURITY", "ISSUE_LANE"]` (or `[]` to opt all
+  prefixed roles into keyed writes without a catalog).
+
 ### Removed
 
 - **Claude Code recovery hooks (`hooks/claude-code/`):** Removed the subagent checkpoint, stop-failure

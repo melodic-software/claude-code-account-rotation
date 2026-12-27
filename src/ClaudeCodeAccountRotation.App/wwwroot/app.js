@@ -461,7 +461,7 @@
       confirmLabel: "Add token family",
     });
     if (!ok) return false;
-    await startSessionLogin(email);
+    await startTokenFamilyLogin(email);
     return true;
   }
 
@@ -607,8 +607,8 @@
     runAction(`login:${email}`, (t) =>
       sendLoginStart(accountPath(email, "/login"), email, onSession, t?.traceparent, true),
     );
-  const startSessionLogin = (email, onSession = openLoginSession(email)) =>
-    runAction(`session-login:${email}`, (t) => {
+  const startTokenFamilyLogin = (email, onSession = openLoginSession(email)) =>
+    runAction(`token-family-login:${email}`, (t) => {
       const p = accountPath(email, "/sessions/login");
       return sendLoginStart(p, email, onSession, t?.traceparent, false);
     });
@@ -820,7 +820,7 @@
     switchSide,
     releaseSide,
     startLogin,
-    startSessionLogin,
+    startTokenFamilyLogin,
     removeAccount,
     stopService,
     followAssignJob,

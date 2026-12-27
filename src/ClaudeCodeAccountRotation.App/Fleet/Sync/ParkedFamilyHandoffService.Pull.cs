@@ -152,10 +152,10 @@ internal sealed partial class ParkedFamilyHandoffService
                 return Result<string, string>.Failure(problem);
             }
 
-            Result<Unit, string> lineageCheck = await EnsureLineageNotHeldLocallyAsync(email, expected, cancellationToken);
-            if (lineageCheck.IsFailure)
+            Result<Unit, string> familyCheck = await EnsureTokenFamilyNotHeldLocallyAsync(email, expected, cancellationToken);
+            if (familyCheck.IsFailure)
             {
-                return Result<string, string>.Failure(lineageCheck.Error);
+                return Result<string, string>.Failure(familyCheck.Error);
             }
 
             Result<string, string> staged = await StagePulledPairAsync(

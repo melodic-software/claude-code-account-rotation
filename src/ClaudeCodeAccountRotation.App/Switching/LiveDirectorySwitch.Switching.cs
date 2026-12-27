@@ -278,7 +278,7 @@ internal sealed partial class LiveDirectorySwitch
 
     private async Task<bool> SetAsideOlderFamilyAsync(string slot, RefreshTokenFingerprint fingerprint, CancellationToken cancellationToken)
     {
-        string lineage = fingerprint.Sha256Hex[..12];
+        string familyFingerprint = fingerprint.Sha256Hex[..12];
         string destinationDirectory = _options.SupersededDirectoryFor(slot, fingerprint);
         try
         {
@@ -286,11 +286,11 @@ internal sealed partial class LiveDirectorySwitch
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            LogOlderFamilyNotSetAside(slot, lineage, exception.Message);
+            LogOlderFamilyNotSetAside(slot, familyFingerprint, exception.Message);
             return false;
         }
 
-        LogOlderFamilySetAside(slot, lineage, destinationDirectory);
+        LogOlderFamilySetAside(slot, familyFingerprint, destinationDirectory);
         return true;
     }
 

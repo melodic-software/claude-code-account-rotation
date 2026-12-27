@@ -19,9 +19,17 @@ public sealed class RoleEndpointTests
 
     private static readonly Uri _check = new("/api/roles/check", UriKind.Relative);
 
-    private static async Task<(AppFactory Factory, SpyReader Reader)> StartAsync(CancellationToken cancellationToken)
+    private static async Task<(AppFactory Factory, SpyReader Reader)> StartAsync(
+        CancellationToken cancellationToken,
+        IReadOnlyList<string>? tokenOnlyRolePrefixes = null)
     {
         AppFactory factory = new();
+        if (tokenOnlyRolePrefixes is not null)
+        {
+            factory.EditConfiguration(configuration =>
+                configuration["tokenOnlyRolePrefixes"] = new JsonArray([.. tokenOnlyRolePrefixes.Select(static prefix => (JsonNode)prefix)]));
+        }
+
         SpyReader reader = new();
         factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(reader));
         await factory.MakeLiveAsync(LiveEmail, cancellationToken);
@@ -158,7 +166,9 @@ public sealed class RoleEndpointTests
     [Fact]
     public async Task ATokenOnlyRoleHasNoKeyHalfToJudge()
     {
-        (AppFactory factory, SpyReader reader) = await StartAsync(TestContext.Current.CancellationToken);
+        (AppFactory factory, SpyReader reader) = await StartAsync(
+            TestContext.Current.CancellationToken,
+            tokenOnlyRolePrefixes: ["ISSUE_LANE", "REVIEWS"]);
         await using AppFactory _ = factory;
         using HttpClient client = factory.CreateMutatingClient();
         CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");

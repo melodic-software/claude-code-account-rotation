@@ -1,4 +1,5 @@
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Accounts;
@@ -35,21 +36,48 @@ public sealed class CiRoleTests
     }
 
     [Theory]
+    [InlineData("REVIEWS")]
+    [InlineData("reviews_security")]
+    [InlineData("ISSUE_LANE")]
+    [InlineData("Automations")]
+    [InlineData("")]
+    [InlineData("INTAKE")]
+    public void WithoutCatalogOrExplicitConfigRolesFailClosedAsNotKeyed(string prefix) =>
+        Org(prefix).IsKeyed(null).ShouldBeFalse();
+
+    [Theory]
+    [InlineData("REVIEWS", true)]
+    [InlineData("Automations", true)]
+    [InlineData("", false)]
+    [InlineData("INTAKE", true)]
+    public void EmptyTokenOnlyPrefixListExplicitlyOptsPrefixedRolesIntoKeyed(string prefix, bool keyed) =>
+        Org(prefix).IsKeyed([]).ShouldBe(keyed);
+
+    [Theory]
     [InlineData("REVIEWS", false)]
     [InlineData("reviews_security", false)]
     [InlineData("ISSUE_LANE", false)]
     [InlineData("Automations", true)]
     [InlineData("", false)]
     [InlineData("INTAKE", true)]
-    [InlineData("PR_UNBLOCK", true)]
-    [InlineData("PR_VERIFY", true)]
     [InlineData("REVIEWS_EXTRA", true)]
-    public void OnlyARoleWhoseLanesReadAKeyIsKeyed(string prefix, bool keyed) =>
-        Org(prefix).Keyed.ShouldBe(keyed);
+    public void ConfiguredTokenOnlyPrefixesOverrideRoleKeyingCaseInsensitively(string prefix, bool keyed) =>
+        Org(prefix).IsKeyed(["REVIEWS", "REVIEWS_SECURITY", "ISSUE_LANE"]).ShouldBe(keyed);
+
+    [Fact]
+    public void CreditStopArtifactConventionCentralizesPrefixAndMatching()
+    {
+        CiAutomationOptions.DefaultCreditStopReason.ShouldBe("key-credit-stop");
+        CiAutomationOptions.DefaultCreditStopArtifactPrefix.ShouldBe("key-credit-stop-");
+        CiAutomationOptions.CreditStopMarkerNameFor("INTAKE_CLAUDE_API_KEY").ShouldBe("key-credit-stop-INTAKE_CLAUDE_API_KEY");
+        CiAutomationOptions.IsCreditStopMarker("key-credit-stop-INTAKE_CLAUDE_API_KEY").ShouldBeTrue();
+        CiAutomationOptions.IsCreditStopMarker("other-artifact").ShouldBeFalse();
+        CiAutomationOptions.IsCreditStopMarker(null).ShouldBeFalse();
+    }
 
     [Fact]
     public void ATokenOnlyRoleUnderItsLiteralNameIsNotKeyed() =>
-        CiRole.FromTokenSecret(CiTokenSecret.Parse("MY_TOKEN", null, "octo").Value).Keyed.ShouldBeFalse();
+        CiRole.FromTokenSecret(CiTokenSecret.Parse("MY_TOKEN", null, "octo").Value).IsKeyed([]).ShouldBeFalse();
 
     [Fact]
     public void ATokenOnlyRoleIsNotThePrefixRoleOfTheSameName()

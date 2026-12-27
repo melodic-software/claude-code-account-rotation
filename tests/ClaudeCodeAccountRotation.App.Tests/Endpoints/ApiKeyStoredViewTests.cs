@@ -24,6 +24,11 @@ public sealed class ApiKeyStoredViewTests
         {
             Overrides = services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new InMemorySecretStore { DisplayName = "the test vault" })),
         };
+        if (withRoles)
+        {
+            factory.EditConfiguration(static configuration =>
+                configuration["tokenOnlyRolePrefixes"] = new JsonArray("REVIEWS"));
+        }
         using HttpClient client = factory.CreateMutatingClient();
         using HttpResponseMessage added = await client.PostAsJsonAsync(new Uri("/api/accounts", UriKind.Relative), new { email = Email }, cancellationToken);
         added.StatusCode.ShouldBe(HttpStatusCode.OK);
