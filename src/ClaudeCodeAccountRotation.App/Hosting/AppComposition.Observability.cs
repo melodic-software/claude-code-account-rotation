@@ -130,9 +130,9 @@ internal static partial class AppComposition
         services.AddSingleton<IGhActionsRerunClient>(provider => gh.IsSuccess
             ? new GhActionsRerunClient(gh.Value, TimeSpan.FromSeconds(60), provider.GetRequiredService<GhWriteGate>())
             : new UnavailableGhActionsRerunClient(gh.Error));
-        services.AddSingleton<GhActionsRequeueService>();
+        services.AddSingleton<GhActionsRequeuer>();
         services.AddSingleton<CiFailoverSignals>();
-        services.AddSingleton<CiFailoverCoordinator>();
+        services.AddSingleton<CiFailoverRunner>();
     }
 
     private static void MapHealthAndAutomationRoutes(WebApplication app, bool isFollower)
@@ -157,7 +157,7 @@ internal static partial class AppComposition
 
         AppEventBus eventBus = app.Services.GetRequiredService<AppEventBus>();
         QuotaState quota = app.Services.GetRequiredService<QuotaState>();
-        CiFailoverCoordinator failover = app.Services.GetRequiredService<CiFailoverCoordinator>();
+        CiFailoverRunner failover = app.Services.GetRequiredService<CiFailoverRunner>();
         eventBus.RegisterHandler(async (evt, ct) =>
         {
             if (!string.Equals(evt.Type, AppEventTypes.QuotaUpdated, StringComparison.Ordinal))

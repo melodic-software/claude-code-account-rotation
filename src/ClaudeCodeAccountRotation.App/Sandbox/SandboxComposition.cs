@@ -81,7 +81,7 @@ internal static class SandboxComposition
         services.Replace(ServiceDescriptor.Singleton<ISessionFamilyLoginRunner>(static provider => provider.GetRequiredService<SandboxLoginSessionRunner>()));
         services.Replace(ServiceDescriptor.Singleton<ICiTokenSessionRunner, SandboxCiTokenSessionRunner>());
 
-        services.AddHostedService<SandboxBootstrapHostedService>();
+        services.AddHostedService<SandboxBootstrapper>();
     }
 
     public static Result<Unit, string> ValidateSandboxRootForSeeding(string sandboxRoot, string? realConfigPath = null)
@@ -448,7 +448,7 @@ internal static class SandboxComposition
         await File.WriteAllTextAsync(historyPath, lines.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), cancellationToken);
     }
 
-    private sealed class SandboxBootstrapHostedService(
+    private sealed class SandboxBootstrapper(
         SandboxRuntime runtime,
         QuotaState quota,
         RosterFile rosterFile,

@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Accounts;
 
-internal sealed partial class CiFailoverCoordinator
+internal sealed partial class CiFailoverRunner
 {
     public async Task<AccountEmail?> SelectNextCiAccountAsync(CiAccountSearch search, CancellationToken cancellationToken)
     {

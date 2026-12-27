@@ -79,7 +79,7 @@ public sealed class FleetManagementEndpointsTests
             Token);
         patched.StatusCode.ShouldBe(HttpStatusCode.OK);
 
-        factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().IsEnabled.ShouldBeTrue();
+        factory.Services.GetRequiredService<ApiKeyAutoRotator>().IsEnabled.ShouldBeTrue();
         JsonObject? dash = await client.GetFromJsonAsync<JsonObject>("/api/dashboard", Token);
         dash!["machineLabel"]!.GetValue<string>().ShouldBe("Studio Desktop");
         dash["syncPaused"]!.GetValue<bool>().ShouldBeTrue();

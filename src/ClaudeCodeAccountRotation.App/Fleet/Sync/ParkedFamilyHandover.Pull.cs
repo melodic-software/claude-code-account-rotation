@@ -12,7 +12,7 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
-internal sealed partial class ParkedFamilyHandoffService
+internal sealed partial class ParkedFamilyHandover
 {
     private sealed record HandoffTicket(string HandoffId, MachineId SourceMachine, string Email, string Fingerprint);
 

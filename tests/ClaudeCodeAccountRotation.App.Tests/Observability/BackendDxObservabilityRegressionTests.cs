@@ -154,7 +154,7 @@ public sealed class BackendDxObservabilityRegressionTests
         await File.WriteAllTextAsync(Path.Combine(mesh.Desktop.AppData, RosterFile.FileName), legacyRosterJson, Token);
         await File.WriteAllTextAsync(Path.Combine(mesh.Laptop.AppData, RosterFile.FileName), legacyRosterJson, Token);
 
-        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>();
         AppEventBus laptopBus = mesh.Laptop.Services.GetRequiredService<AppEventBus>();
         AppEventBus desktopBus = mesh.Desktop.Services.GetRequiredService<AppEventBus>();
 
@@ -584,7 +584,7 @@ public sealed class BackendDxObservabilityRegressionTests
         string laptopCacheFile = Path.Combine(mesh.Laptop.AppData, "state", UsageSnapshotCache.FileName);
         Directory.CreateDirectory(laptopCacheFile);
 
-        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>();
         AppEventBus laptopBus = mesh.Laptop.Services.GetRequiredService<AppEventBus>();
 
         PeerSyncOutcome first = await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token);

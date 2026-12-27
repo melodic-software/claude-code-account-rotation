@@ -38,7 +38,7 @@ internal static partial class AssignEndpoints
         JsonObject body,
         HttpContext http,
         [AsParameters] Services services,
-        FleetCiDelegationService delegation,
+        FleetCiDelegator delegation,
         CancellationToken cancellationToken)
     {
         Result<AssignGuardOptions, string> guards = ReadGuardOptions(http.Request, body);
@@ -70,7 +70,7 @@ internal static partial class AssignEndpoints
         JsonObject body,
         HttpContext http,
         [AsParameters] Services services,
-        FleetCiDelegationService delegation,
+        FleetCiDelegator delegation,
         CancellationToken cancellationToken)
     {
         Result<AssignGuardOptions, string> guards = ReadGuardOptions(http.Request, body);
@@ -98,7 +98,7 @@ internal static partial class AssignEndpoints
     private static async Task<IResult> ReadJobAsync(
         string id,
         AssignJobs jobs,
-        FleetCiDelegationService delegation,
+        FleetCiDelegator delegation,
         CancellationToken cancellationToken)
     {
         if (jobs.Find(id) is AssignJob job)

@@ -164,9 +164,4 @@ internal static class PeerV2Protocol
 
         public string Detail { get; set; } = string.Empty;
     }
-
-    internal sealed class PeerV2DrainTokenBody
-    {
-        public string? Token { get; set; }
-    }
 }

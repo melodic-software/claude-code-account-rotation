@@ -67,7 +67,7 @@ public sealed class PeerSyncRemoteHolderCleanupTests
         await LaptopLiveAsync(mesh, LoopsEmail, "refresh-loops-lap");
         mesh.AdvanceClocks(TimeSpan.FromSeconds(5));
 
-        PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSynchronizer>();
         PeerSyncOutcome outcome = await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token);
         outcome.Synced.ShouldBeTrue(outcome.Error);
 
@@ -87,7 +87,7 @@ public sealed class PeerSyncRemoteHolderCleanupTests
 
         await LaptopLiveAsync(mesh, MusicEmail, "refresh-music-lap");
 
-        PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSynchronizer>();
         (await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token)).Synced.ShouldBeTrue();
         (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldNotBeNull();
 
@@ -121,11 +121,11 @@ public sealed class PeerSyncRemoteHolderCleanupTests
 
         await LaptopLiveAsync(mesh, LoopsEmail, "refresh-loops-lap");
 
-        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>();
         (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeTrue();
         (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldNotBeNull();
 
-        PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSynchronizer>();
         (await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token)).Synced.ShouldBeTrue();
         (await HolderRecordFile.ReadAsync(deskMusicDefault, Token)).ShouldNotBeNull();
 
@@ -169,7 +169,7 @@ public sealed class PeerSyncRemoteHolderCleanupTests
             return null;
         };
 
-        PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSynchronizer>();
         PeerSyncOutcome synced = await desktopSync.SyncPeerAsync(InProcessPeerMesh.LaptopId, Token);
         synced.Synced.ShouldBeTrue(synced.Error);
         clearedDuringSync.ShouldBeTrue();
@@ -191,7 +191,7 @@ public sealed class PeerSyncRemoteHolderCleanupTests
         Directory.CreateDirectory(stateDir);
         await File.WriteAllTextAsync(Path.Combine(stateDir, "remote-switch-journal.json"), "{corrupt-json", Token);
 
-        PeerSyncService desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer desktopSync = mesh.Desktop.Services.GetRequiredService<PeerSynchronizer>();
         PeerProbeOutcome probed = await desktopSync.ProbePeerAsync(InProcessPeerMesh.LaptopId, Token);
 
         probed.Reachable.ShouldBeTrue(probed.Error);
@@ -258,7 +258,7 @@ public sealed class PeerSyncRemoteHolderCleanupTests
             new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-loops-wsl").Fingerprint, mesh.Laptop.Clock.GetUtcNow()),
             Token);
 
-        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>();
         PeerSyncOutcome synced = await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token);
         synced.Synced.ShouldBeTrue(synced.Error);
 

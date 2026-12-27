@@ -61,7 +61,7 @@ internal static class SwitchEndpoints
         SharedStoreSlots Slots,
         LiveOwnerRecord LiveOwner,
         RosterFile RosterFile,
-        ParkedFamilyHandoffService HandoffService,
+        ParkedFamilyHandover HandoffService,
         PeerSyncTrigger SyncTrigger,
         AppTelemetry Telemetry,
         DiagnosticsRingBuffer Diagnostics,

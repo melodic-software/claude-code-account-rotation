@@ -22,16 +22,16 @@ internal sealed record LocalCiAccess(RosterFile RosterFile, ISecretStore Store, 
     public bool HasGitHub => Reader.IsAvailable && Writer.IsAvailable;
 }
 
-internal sealed partial class FleetCiDelegationService(
+internal sealed partial class FleetCiDelegator(
     IPeerTransport transport,
     RemotePeerRegistry peers,
     FleetRuntimeConfig runtimeConfig,
     PeerTelemetryCache telemetryCache,
-    PeerSyncService syncService,
+    PeerSynchronizer syncService,
     TimeProvider clock,
-    ILogger<FleetCiDelegationService>? logger = null)
+    ILogger<FleetCiDelegator>? logger = null)
 {
-    private readonly ILogger<FleetCiDelegationService> _logger = logger ?? NullLogger<FleetCiDelegationService>.Instance;
+    private readonly ILogger<FleetCiDelegator> _logger = logger ?? NullLogger<FleetCiDelegator>.Instance;
     private readonly ConcurrentDictionary<string, (MachineId Peer, DateTimeOffset CreatedAt)> _delegatedJobs = new(StringComparer.Ordinal);
 
     public async Task<IResult?> TryDelegateSingleAssignAsync(

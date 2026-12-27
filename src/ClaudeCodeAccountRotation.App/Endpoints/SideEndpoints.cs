@@ -138,7 +138,7 @@ internal static class SideEndpoints
         SharedStoreSlots Slots,
         LiveOwnerRecord LiveOwner,
         RosterFile RosterFile,
-        ParkedFamilyHandoffService HandoffService,
+        ParkedFamilyHandover HandoffService,
         PeerSyncTrigger SyncTrigger,
         AppEventBus EventBus);
 
@@ -368,7 +368,7 @@ internal static class SideEndpoints
     {
         IPeerTransport transport = services.GetRequiredService<IPeerTransport>();
         TimeProvider clock = services.GetRequiredService<TimeProvider>();
-        PeerSyncService syncService = services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer syncService = services.GetRequiredService<PeerSynchronizer>();
 
         byte[] payload = Encoding.UTF8.GetBytes(new JsonObject
         {
@@ -481,7 +481,7 @@ internal static class SideEndpoints
 
         IPeerTransport transport = http.RequestServices.GetRequiredService<IPeerTransport>();
         TimeProvider clock = http.RequestServices.GetRequiredService<TimeProvider>();
-        PeerSyncService syncService = http.RequestServices.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer syncService = http.RequestServices.GetRequiredService<PeerSynchronizer>();
 
         byte[] payload = Encoding.UTF8.GetBytes(new JsonObject
         {

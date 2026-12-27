@@ -31,7 +31,7 @@ public sealed partial class ApiKeyAutoRotationTests
             await factory.Services.GetRequiredService<ISecretStore>().WriteAsync(SecretKind.ConsoleApiKey, first, storedKey, Token);
         }
 
-        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotator>().RunPassAsync(Token);
 
         pass.RolesRotated.ShouldBe(1);
         secretWriter.Writes.ShouldHaveSingleItem().Value.ShouldBe("sk-ant-spare@example.com");
@@ -50,7 +50,7 @@ public sealed partial class ApiKeyAutoRotationTests
             RecordExtraUsage(factory, email.Value, _extraOn, clock.GetUtcNow().AddSeconds(1));
         };
 
-        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotator>().RunPassAsync(Token);
 
         keysRead.ShouldHaveSingleItem().ShouldBe(Email("spare@example.com"));
         pass.RolesRotated.ShouldBe(0);
@@ -67,7 +67,7 @@ public sealed partial class ApiKeyAutoRotationTests
         await using AppFactory app = factory;
         await factory.WriteStateFileAsync("spare@example.com", Token);
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         ApiKeyAutoRotationPassResult blocked = await coordinator.RunPassAsync(Token);
         blocked.RolesRotated.ShouldBe(0);
         secretWriter.Writes.ShouldBeEmpty();

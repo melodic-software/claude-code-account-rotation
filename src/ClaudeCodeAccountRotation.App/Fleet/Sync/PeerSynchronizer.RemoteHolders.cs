@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
-internal sealed partial class PeerSyncService
+internal sealed partial class PeerSynchronizer
 {
     private async Task<DateTimeOffset?> CaptureRemoteHolderObservationBoundAsync(
         MachineId machine,

@@ -5,7 +5,7 @@ using ClaudeCodeAccountRotation.Core.Routing;
 
 namespace ClaudeCodeAccountRotation.App.Accounts;
 
-internal sealed partial class ApiKeyAutoRotationCoordinator
+internal sealed partial class ApiKeyAutoRotator
 {
     private async Task<ApiKeyAutoRotationPassResult> ExecutePassAsync(CancellationToken cancellationToken)
     {

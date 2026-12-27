@@ -69,7 +69,7 @@ public sealed class ParkedFamilyHandoffTests
         await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
         await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
 
-        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+        (await mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
             .Synced.ShouldBeTrue();
 
         using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
@@ -111,7 +111,7 @@ public sealed class ParkedFamilyHandoffTests
 
         await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
         await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
-        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+        (await mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
             .Synced.ShouldBeTrue();
 
         mesh.Laptop.Cli.Email = BetaEmail;
@@ -144,7 +144,7 @@ public sealed class ParkedFamilyHandoffTests
             r => r.With(new RosterEntry(beta)),
             Token);
 
-        ParkedFamilyHandoffService desktopHandoff = mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        ParkedFamilyHandover desktopHandoff = mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandover>();
         var caller = new AuthenticatedPeerContext(
             mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>().ForMachine(InProcessPeerMesh.LaptopId)!,
             "test-key");
@@ -158,7 +158,7 @@ public sealed class ParkedFamilyHandoffTests
 
         File.Exists(Path.Combine(desktopBetaFolder, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
 
-        mesh.Desktop.Clock.Advance(ParkedFamilyHandoffService.DefaultHandoffTimeout + TimeSpan.FromSeconds(5));
+        mesh.Desktop.Clock.Advance(ParkedFamilyHandover.DefaultHandoffTimeout + TimeSpan.FromSeconds(5));
         (int reclaimed, _) = await desktopHandoff.ReconcileAsync(Token);
         reclaimed.ShouldBe(1);
 
@@ -184,7 +184,7 @@ public sealed class ParkedFamilyHandoffTests
         DropFirstPullAck(mesh);
 
         Core.Result<ParkedFamilyPullResult, string> pulled =
-            await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().TryPullFromFleetAsync(beta, Token);
+            await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>().TryPullFromFleetAsync(beta, Token);
         pulled.IsFailure.ShouldBeTrue();
 
         string laptopBetaCred = Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName);
@@ -197,7 +197,7 @@ public sealed class ParkedFamilyHandoffTests
         Directory.GetDirectories(handoffRoot).Length.ShouldBe(1);
         File.Exists(Path.Combine(desktopBetaFolder, FileSystemCredentialPairStore.FileName)).ShouldBeFalse();
 
-        (_, int replayed) = await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
+        (_, int replayed) = await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>().ReconcileAsync(Token);
         replayed.ShouldBe(1);
         Directory.GetDirectories(handoffRoot).ShouldBeEmpty();
         Directory.GetDirectories(laptopStagingRoot).ShouldBeEmpty();
@@ -233,7 +233,7 @@ public sealed class ParkedFamilyHandoffTests
 
         pausedPeerMesh.SentRequests.Clear();
         Core.Result<ParkedFamilyPullResult, string> pausedPeerPull =
-            await pausedPeerMesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().TryPullFromFleetAsync(beta, Token);
+            await pausedPeerMesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>().TryPullFromFleetAsync(beta, Token);
         pausedPeerPull.IsFailure.ShouldBeTrue();
         pausedPeerMesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/families/pull");
 
@@ -246,7 +246,7 @@ public sealed class ParkedFamilyHandoffTests
 
         syncPausedMesh.SentRequests.Clear();
         Core.Result<ParkedFamilyPullResult, string> syncPausedPull =
-            await syncPausedMesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().TryPullFromFleetAsync(beta, Token);
+            await syncPausedMesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>().TryPullFromFleetAsync(beta, Token);
         syncPausedPull.IsFailure.ShouldBeTrue();
         syncPausedPull.Error.ShouldContain("paused", Case.Insensitive);
         syncPausedMesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/families/pull");
@@ -288,7 +288,7 @@ public sealed class ParkedFamilyHandoffTests
             r => r.With(new RosterEntry(alpha)).With(new RosterEntry(beta)),
             Token);
 
-        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+        (await mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
             .Synced.ShouldBeTrue();
 
         using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
@@ -319,7 +319,7 @@ public sealed class ParkedFamilyHandoffTests
         DropFirstPullAck(mesh);
 
         Core.Result<ParkedFamilyPullResult, string> pulled =
-            await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().TryPullFromFleetAsync(beta, Token);
+            await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>().TryPullFromFleetAsync(beta, Token);
         pulled.IsFailure.ShouldBeTrue();
 
         string laptopBetaCred = Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName);
@@ -328,12 +328,12 @@ public sealed class ParkedFamilyHandoffTests
         string laptopStagingRoot = RequesterStagingRoot(mesh.Laptop);
         Directory.GetDirectories(laptopStagingRoot).Length.ShouldBe(1);
 
-        mesh.AdvanceClocks(ParkedFamilyHandoffService.DefaultHandoffTimeout + TimeSpan.FromSeconds(5));
-        (int reclaimed, _) = await mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
+        mesh.AdvanceClocks(ParkedFamilyHandover.DefaultHandoffTimeout + TimeSpan.FromSeconds(5));
+        (int reclaimed, _) = await mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandover>().ReconcileAsync(Token);
         reclaimed.ShouldBe(1);
         File.Exists(Path.Combine(desktopBetaFolder, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
 
-        (_, int replayed) = await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
+        (_, int replayed) = await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>().ReconcileAsync(Token);
         replayed.ShouldBe(1);
         File.Exists(laptopBetaCred).ShouldBeFalse();
         Directory.GetDirectories(laptopStagingRoot).ShouldBeEmpty();
@@ -351,7 +351,7 @@ public sealed class ParkedFamilyHandoffTests
             r => r.With(new RosterEntry(beta)),
             Token);
 
-        ParkedFamilyHandoffService desktopHandoff = mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        ParkedFamilyHandover desktopHandoff = mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandover>();
         var caller = new AuthenticatedPeerContext(
             mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>().ForMachine(InProcessPeerMesh.LaptopId)!,
             "test-key");
@@ -369,13 +369,13 @@ public sealed class ParkedFamilyHandoffTests
             Token);
         firstAck.StatusCode.ShouldBe(StatusCodes.Status200OK);
 
-        ParkedFamilyHandoffService restartedDesktopHandoff = new(
+        ParkedFamilyHandover restartedDesktopHandoff = new(
             mesh.Desktop.Services.GetRequiredService<HandoffChannel>(),
             mesh.Desktop.Services.GetRequiredService<ICredentialPairStore>(),
             mesh.Desktop.Services.GetRequiredService<SessionFamilyStore>(),
             mesh.Desktop.Services.GetRequiredService<AccountFiles>(),
             mesh.Desktop.Services.GetRequiredService<SwitchGuards>(),
-            NullLogger<ParkedFamilyHandoffService>.Instance);
+            NullLogger<ParkedFamilyHandover>.Instance);
 
         HandoffEndpointResult replayedAfterRestart = await restartedDesktopHandoff.HandlePullAckAsync(
             caller,
@@ -402,7 +402,7 @@ public sealed class ParkedFamilyHandoffTests
             }
         };
 
-        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        ParkedFamilyHandover laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>();
         Task<Core.Result<ParkedFamilyPullResult, string>> pullTask = laptopHandoff.TryPullFromFleetAsync(beta, Token);
         await ackPaused.Task.WaitAsync(Token);
 
@@ -453,7 +453,7 @@ public sealed class ParkedFamilyHandoffTests
         string laptopStagingRoot = RequesterStagingRoot(mesh.Laptop);
         Directory.GetDirectories(laptopStagingRoot).Length.ShouldBe(1);
 
-        (_, int replayed) = await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
+        (_, int replayed) = await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>().ReconcileAsync(Token);
         replayed.ShouldBe(1);
         Directory.GetDirectories(laptopStagingRoot).ShouldBeEmpty();
         File.Exists(Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
@@ -468,7 +468,7 @@ public sealed class ParkedFamilyHandoffTests
 
         DropFirstPullAck(mesh);
 
-        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        ParkedFamilyHandover laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>();
         (await laptopHandoff.TryPullFromFleetAsync(beta, Token)).IsFailure.ShouldBeTrue();
 
         string laptopStagingRoot = RequesterStagingRoot(mesh.Laptop);
@@ -499,7 +499,7 @@ public sealed class ParkedFamilyHandoffTests
 
         DropFirstPullAck(mesh);
 
-        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        ParkedFamilyHandover laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>();
         (await laptopHandoff.TryPullFromFleetAsync(beta, Token)).IsFailure.ShouldBeTrue();
 
         mesh.InterceptOperation = (_, op) => op == "POST /api/peer/families/pull/ack"
@@ -533,7 +533,7 @@ public sealed class ParkedFamilyHandoffTests
             ? new PeerTransportResponse(terminalStatus, """{"error":"terminal inline rejection","handoffRefusal":true}"""u8.ToArray())
             : null;
 
-        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        ParkedFamilyHandover laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>();
         Core.Result<ParkedFamilyPullResult, string> pulled = await laptopHandoff.TryPullFromFleetAsync(beta, Token);
         pulled.IsFailure.ShouldBeTrue();
 
@@ -563,7 +563,7 @@ public sealed class ParkedFamilyHandoffTests
         await CredentialFiles.WriteAsync(occupiedDir, "refresh-beta-staged-different", Token);
         await WriteHandoffMetadataAsync(occupiedDir, desktopBetaFolder, "refresh-beta-staged-different", expired);
 
-        (int reclaimed, _) = await mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
+        (int reclaimed, _) = await mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandover>().ReconcileAsync(Token);
         reclaimed.ShouldBe(0);
 
         Directory.Exists(metadataOnlyDir).ShouldBeFalse();
@@ -590,7 +590,7 @@ public sealed class ParkedFamilyHandoffTests
             }
         };
 
-        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        ParkedFamilyHandover laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>();
         try
         {
             Core.Result<ParkedFamilyPullResult, string> pulled = await laptopHandoff.TryPullFromFleetAsync(beta, Token);
@@ -626,7 +626,7 @@ public sealed class ParkedFamilyHandoffTests
         await using var mesh = InProcessPeerMesh.Create();
         AccountEmail beta = await ArrangeSpareBetaOnDesktopAsync(mesh, "refresh-beta-post-promote");
 
-        ParkedFamilyHandoffService laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        ParkedFamilyHandover laptopHandoff = mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>();
         Core.Result<ParkedFamilyPullResult, string> pulled = await laptopHandoff.TryPullFromFleetAsync(beta, Token);
         pulled.IsSuccess.ShouldBeTrue();
 
@@ -683,7 +683,7 @@ public sealed class ParkedFamilyHandoffTests
         await CredentialFiles.WriteAsync(reclaimableDir, "refresh-beta-reclaim-ok", Token);
         await WriteHandoffMetadataAsync(reclaimableDir, validSlot, "refresh-beta-reclaim-ok", expired);
 
-        (int reclaimed, _) = await mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>().ReconcileAsync(Token);
+        (int reclaimed, _) = await mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandover>().ReconcileAsync(Token);
         reclaimed.ShouldBe(1);
         File.Exists(Path.Combine(blockedDir, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
         Directory.Exists(reclaimableDir).ShouldBeFalse();

@@ -15,7 +15,7 @@ internal sealed record DashboardFigures(
     DashboardState State,
     RosterFile RosterFile,
     LaneCatalogStore LaneCatalog,
-    ApiKeyAutoRotationCoordinator? ApiKeyAutoRotation = null,
+    ApiKeyAutoRotator? ApiKeyAutoRotation = null,
     CiLaneAttributionStore? CiLaneAttribution = null);
 
 internal sealed record DashboardSwitches(

@@ -73,7 +73,7 @@ public sealed class PeerSyncEndToEndTests
         IReadOnlyList<LaneHistoryEntry> desktopHistoryBefore = await desktopRoster.History.ReadAsync(null, Token);
         desktopHistoryBefore.Count.ShouldBe(1);
 
-        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>();
         PeerSyncOutcome outcome = await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token);
 
         outcome.Synced.ShouldBeTrue(outcome.Error);
@@ -141,7 +141,7 @@ public sealed class PeerSyncEndToEndTests
             r => r.With(new RosterEntry(alpha, "Alpha", null, null, Paused: false, Notes: "initial")),
             Token);
 
-        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>();
         (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeTrue();
 
         mesh.Disconnected = true;
@@ -205,11 +205,11 @@ public sealed class PeerSyncEndToEndTests
         await desktopRoster.History.AppendAsync(entries, Token);
 
         const int batchBudget = 4096;
-        using PeerSyncService desktopSync = new(
+        using PeerSynchronizer desktopSync = new(
             mesh.Desktop.Services.GetRequiredService<PeerMesh>(),
             mesh.Desktop.Services.GetRequiredService<PeerSyncStores>(),
             mesh.Desktop.Clock,
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<PeerSyncService>.Instance)
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<PeerSynchronizer>.Instance)
         {
             MaxLaneHistoryBatchBytes = batchBudget,
         };
@@ -286,7 +286,7 @@ public sealed class PeerSyncEndToEndTests
         await using var mesh = InProcessPeerMesh.Create(syncTimeoutOverride: TimeSpan.FromMilliseconds(200));
         mesh.SimulatedDelay = TimeSpan.FromSeconds(5);
 
-        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>();
         PeerSyncOutcome timedOut = await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token);
 
         timedOut.Synced.ShouldBeFalse();
@@ -320,7 +320,7 @@ public sealed class PeerSyncEndToEndTests
             r => r.With(new RosterEntry(AccountEmail.Parse("isolated@example.com").Value)),
             Token);
 
-        PeerSyncOutcome blocked = await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token);
+        PeerSyncOutcome blocked = await mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token);
         blocked.Synced.ShouldBeFalse();
         (await mesh.Desktop.Services.GetRequiredService<RosterFile>().ReadAsync(Token))
             .Find(AccountEmail.Parse("isolated@example.com").Value)
@@ -328,7 +328,7 @@ public sealed class PeerSyncEndToEndTests
 
         (await desktopClient.PatchAsJsonAsync("/api/fleet/machine", new { syncPaused = false }, Token))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
-        PeerSyncOutcome resumed = await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token);
+        PeerSyncOutcome resumed = await mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token);
         resumed.Synced.ShouldBeTrue(resumed.Error);
         (await mesh.Desktop.Services.GetRequiredService<RosterFile>().ReadAsync(Token))
             .Find(AccountEmail.Parse("isolated@example.com").Value)
@@ -396,11 +396,11 @@ public sealed class PeerSyncEndToEndTests
         await desktopRoster.History.AppendAsync(entries, Token);
 
         const int maxSyncPayloadBytes = 3500;
-        using PeerSyncService desktopSync = new(
+        using PeerSynchronizer desktopSync = new(
             mesh.Desktop.Services.GetRequiredService<PeerMesh>(),
             mesh.Desktop.Services.GetRequiredService<PeerSyncStores>(),
             mesh.Desktop.Clock,
-            Microsoft.Extensions.Logging.Abstractions.NullLogger<PeerSyncService>.Instance)
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<PeerSynchronizer>.Instance)
         {
             MaxSyncPayloadBytesOverride = maxSyncPayloadBytes,
         };
@@ -420,7 +420,7 @@ public sealed class PeerSyncEndToEndTests
     public async Task CallerCancellationPropagatesWithoutFalselyMarkingOnlinePeerOffline()
     {
         await using var mesh = InProcessPeerMesh.Create();
-        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>();
 
         (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeTrue();
         mesh.Laptop.Services.GetRequiredService<PeerTelemetryCache>().TryGet(InProcessPeerMesh.DesktopId)!.Online.ShouldBeTrue();
@@ -442,7 +442,7 @@ public sealed class PeerSyncEndToEndTests
     public async Task OfflinePeerSidesReportOnlineFalseInDashboardAndFleetConfig()
     {
         await using var mesh = InProcessPeerMesh.Create();
-        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>();
         (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeTrue();
 
         mesh.Disconnected = true;
@@ -471,7 +471,7 @@ public sealed class PeerSyncEndToEndTests
             Token);
         await mesh.Desktop.ParkedProfileAsync(alpha.Value, "refresh-alpha-parked", Token);
 
-        PeerSyncService laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer laptopSync = mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>();
         (await laptopSync.SyncPeerAsync(InProcessPeerMesh.DesktopId, Token)).Synced.ShouldBeTrue();
 
         using HttpClient laptopClient = mesh.Laptop.CreateClient();

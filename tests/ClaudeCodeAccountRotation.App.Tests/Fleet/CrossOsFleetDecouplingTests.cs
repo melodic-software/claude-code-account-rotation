@@ -520,7 +520,7 @@ public sealed class CrossOsFleetDecouplingTests
         await using var mesh = InProcessPeerMesh.Create();
         await InProcessPeerMesh.StopPeerWorkersAsync(mesh.Desktop);
 
-        PeerSyncService syncService = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer syncService = mesh.Desktop.Services.GetRequiredService<PeerSynchronizer>();
         PeerTelemetryCache cache = mesh.Desktop.Services.GetRequiredService<PeerTelemetryCache>();
 
         mesh.Disconnected = true;
@@ -621,7 +621,7 @@ public sealed class CrossOsFleetDecouplingTests
         };
         await InProcessPeerMesh.StopPeerWorkersAsync(factory);
 
-        PeerSyncService syncService = factory.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer syncService = factory.Services.GetRequiredService<PeerSynchronizer>();
         IReadOnlyList<PeerSyncOutcome> outcomes = await syncService.SyncAllActivePeersAsync(Token);
 
         outcomes.Select(static o => o.Machine.Value).ShouldBe(["peer-a", "peer-b", "peer-m", "peer-z"]);

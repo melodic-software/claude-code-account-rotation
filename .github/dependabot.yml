@@ -99,7 +99,6 @@ updates:
           - xunit*
           - coverlet*
           - Shouldly
-          - NSubstitute*
           - SonarAnalyzer.*
           - CsCheck
         update-types: [minor, patch]

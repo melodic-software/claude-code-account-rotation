@@ -79,7 +79,7 @@ public sealed class EcdsaEcdhPeerCryptoTests : IDisposable
 
         Verified(laptopCrypto, Canonical(body: "{\"ok\":false}"), signature, desktop).ShouldBeFalse();
 
-        Verified(laptopCrypto, Canonical(path: "/api/peer/drain/commit"), signature, desktop).ShouldBeFalse();
+        Verified(laptopCrypto, Canonical(path: "/api/peer/roles/check"), signature, desktop).ShouldBeFalse();
 
         Verified(laptopCrypto, Canonical(method: "GET"), signature, desktop).ShouldBeFalse();
 

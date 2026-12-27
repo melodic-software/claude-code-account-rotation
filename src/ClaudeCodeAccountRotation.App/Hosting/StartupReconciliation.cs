@@ -29,7 +29,7 @@ internal sealed record StartupReconciliationServices(
     UsageSnapshotCache Cache,
     QuotaState Quota,
     PeerTelemetryCache PeerTelemetry,
-    ParkedFamilyHandoffService? ParkedFamilyHandoff = null);
+    ParkedFamilyHandover? ParkedFamilyHandoff = null);
 
 internal sealed partial class StartupReconciliation(
     StartupReconciliationCoordinators coordinators,
@@ -451,7 +451,7 @@ internal sealed partial class StartupReconciliation(
         try
         {
             (int reclaimed, int acksReplayed) = await services.ParkedFamilyHandoff.ReconcileAsync(
-                ParkedFamilyHandoffService.StartupAckSendLimit,
+                ParkedFamilyHandover.StartupAckSendLimit,
                 cancellationToken);
             if (reclaimed > 0 || acksReplayed > 0)
             {

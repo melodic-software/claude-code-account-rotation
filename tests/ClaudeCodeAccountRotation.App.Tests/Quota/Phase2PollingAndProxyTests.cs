@@ -91,7 +91,7 @@ public sealed class Phase2PollingAndProxyTests
             roster => roster.With(new RosterEntry(AccountEmail.Parse(heldEmail).Value)),
             Token);
 
-        PeerSyncOutcome synced = await mesh.Desktop.Services.GetRequiredService<PeerSyncService>()
+        PeerSyncOutcome synced = await mesh.Desktop.Services.GetRequiredService<PeerSynchronizer>()
             .SyncPeerAsync(InProcessPeerMesh.LaptopId, Token);
         synced.Synced.ShouldBeTrue(synced.Error ?? string.Empty);
 

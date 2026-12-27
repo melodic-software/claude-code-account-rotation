@@ -24,7 +24,7 @@ internal static partial class AssignEndpoints
     {
         api.MapPost("/ci/smart-rotate", static async (
             HttpContext http,
-            CiFailoverCoordinator coordinator,
+            CiFailoverRunner coordinator,
             FleetRuntimeConfig runtimeConfig,
             DiagnosticsRingBuffer diagnostics,
             CancellationToken cancellationToken) =>

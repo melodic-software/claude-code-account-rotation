@@ -266,10 +266,10 @@ public sealed class SmartHybridCiDelegationTests
                 services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(new UnavailableGhVariableWriter("gh missing on laptop")));
             });
 
-        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+        (await mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
             .Synced.ShouldBeTrue();
 
-        FleetCiDelegationService delegation = mesh.Laptop.Services.GetRequiredService<FleetCiDelegationService>();
+        FleetCiDelegator delegation = mesh.Laptop.Services.GetRequiredService<FleetCiDelegator>();
         IResult? delegatedCheck = await delegation.TryDelegateRoleCheckAsync(
             new JsonObject { ["organization"] = OrgName },
             new UnavailableGhApiReader("gh missing on laptop"),
@@ -291,7 +291,7 @@ public sealed class SmartHybridCiDelegationTests
         await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
             r => r.With(new RosterEntry(alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }),
             Token);
-        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+        (await mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
             .Synced.ShouldBeTrue();
     }
 

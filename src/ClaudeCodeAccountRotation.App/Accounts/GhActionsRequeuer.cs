@@ -13,19 +13,19 @@ namespace ClaudeCodeAccountRotation.App.Accounts;
 internal sealed record RequeueSummary(
     int ScannedRepositories,
     int CandidateRuns,
-    IReadOnlyList<RequeuedRunInfo> RequeuedRuns,
+    IReadOnlyList<RequeuedWorkflowRun> RequeuedRuns,
     bool RateLimited,
     IReadOnlyList<string> Errors);
 
-internal sealed record RequeuedRunInfo(string Repository, long RunId, string? WorkflowName, string MatchedReason);
+internal sealed record RequeuedWorkflowRun(string Repository, long RunId, string? WorkflowName, string MatchedReason);
 
-internal sealed partial class GhActionsRequeueService(
+internal sealed partial class GhActionsRequeuer(
     ClaudeCodeAccountRotationConfiguration configuration,
     IGhApiReader reader,
     IGhActionsRerunClient rerunClient,
     TimeProvider clock,
     AppTelemetry telemetry,
-    ILogger<GhActionsRequeueService> logger,
+    ILogger<GhActionsRequeuer> logger,
     LaneCatalogStore? laneCatalog = null)
 {
     public static readonly TimeSpan DefaultFailureWindow = TimeSpan.FromHours(2);
@@ -134,7 +134,7 @@ internal sealed partial class GhActionsRequeueService(
             return;
         }
 
-        pass.Requeued.Add(new RequeuedRunInfo(run.Repository, run.RunId, run.WorkflowName, matchReason));
+        pass.Requeued.Add(new RequeuedWorkflowRun(run.Repository, run.RunId, run.WorkflowName, matchReason));
         telemetry.RecordGhRequeuedRuns(1, run.Repository);
         LogRequeued(run.Repository, run.RunId, matchReason);
     }
@@ -346,7 +346,7 @@ internal sealed partial class GhActionsRequeueService(
 
         public HashSet<string>? AllowedWorkflows => allowedWorkflows;
 
-        public List<RequeuedRunInfo> Requeued { get; } = [];
+        public List<RequeuedWorkflowRun> Requeued { get; } = [];
 
         public List<string> Errors { get; } = [];
 

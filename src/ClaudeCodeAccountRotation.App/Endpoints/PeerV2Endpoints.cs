@@ -59,7 +59,7 @@ internal static partial class PeerV2Endpoints
         peer.MapGet("/telemetry", static async (
             HttpContext http,
             FleetRuntimeConfig runtimeConfig,
-            PeerSyncService syncService,
+            PeerSynchronizer syncService,
             CancellationToken cancellationToken) =>
         {
             AuthenticatedPeerContext caller = Caller(http);
@@ -124,7 +124,7 @@ internal static partial class PeerV2Endpoints
     {
         peer.MapPost("/sync", static async (
             HttpContext http,
-            PeerSyncService syncService,
+            PeerSynchronizer syncService,
             CancellationToken cancellationToken) =>
         {
             JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
@@ -140,7 +140,7 @@ internal static partial class PeerV2Endpoints
 
         peer.MapPost("/families/pull", static async (
             HttpContext http,
-            ParkedFamilyHandoffService handoffService,
+            ParkedFamilyHandover handoffService,
             CancellationToken cancellationToken) =>
         {
             JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
@@ -156,7 +156,7 @@ internal static partial class PeerV2Endpoints
 
         peer.MapPost("/families/pull/ack", static async (
             HttpContext http,
-            ParkedFamilyHandoffService handoffService,
+            ParkedFamilyHandover handoffService,
             CancellationToken cancellationToken) =>
         {
             JsonObject? body = await ReadBodyAsync<JsonObject>(http.Request, cancellationToken);
@@ -345,47 +345,6 @@ internal static partial class PeerV2Endpoints
 
     private static void MapControlPlaneRoutes(RouteGroupBuilder peer)
     {
-        peer.MapPost("/drain/prepare", static async (
-            PeerDrainCoordinator coordinator,
-            CancellationToken cancellationToken) =>
-        {
-            PeerDrainPrepareResult result = await coordinator.PrepareAsync(cancellationToken);
-            return result.Ready
-                ? Results.Ok(result)
-                : Results.Json(result, statusCode: StatusCodes.Status409Conflict);
-        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
-
-        peer.MapPost("/drain/commit", static async (
-            HttpContext http,
-            PeerDrainCoordinator coordinator,
-            CancellationToken cancellationToken) =>
-        {
-            PeerV2Protocol.PeerV2DrainTokenBody? body =
-                await ReadBodyAsync<PeerV2Protocol.PeerV2DrainTokenBody>(http.Request, cancellationToken);
-            PeerDrainCommitResult result = await coordinator.CommitAsync(
-                body?.Token ?? string.Empty,
-                stop => http.Response.OnCompleted(() =>
-                {
-                    stop();
-                    return Task.CompletedTask;
-                }),
-                cancellationToken);
-            return result.Stopped
-                ? Results.Ok(result)
-                : Results.Json(result, statusCode: StatusCodes.Status409Conflict);
-        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
-
-        peer.MapPost("/drain/cancel", static async (
-            HttpContext http,
-            PeerDrainCoordinator coordinator,
-            CancellationToken cancellationToken) =>
-        {
-            PeerV2Protocol.PeerV2DrainTokenBody? body =
-                await ReadBodyAsync<PeerV2Protocol.PeerV2DrainTokenBody>(http.Request, cancellationToken);
-            bool cancelled = await coordinator.CancelAsync(body?.Token ?? string.Empty, cancellationToken);
-            return Results.Ok(new { cancelled });
-        }).WithMetadata(new RequiredPeerCapability(PeerCapability.ControlPlane));
-
         peer.MapGet("/roster", static async (
             RosterFile rosterFile,
             CancellationToken cancellationToken) =>
