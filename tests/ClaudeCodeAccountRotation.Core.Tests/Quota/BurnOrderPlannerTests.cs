@@ -251,4 +251,123 @@ public sealed class BurnOrderPlannerTests
             needs: new CiSecretNeeds(CiToken: true, ApiKey: true))
             .ShouldBe(loggedOut.Email);
     }
+
+    [Fact]
+    public void RankBurnOrderOrdersStandingsUndatedResetsPausedLiveAndEmailTieBreaks()
+    {
+        static BurnCandidate Candidate(
+            string email,
+            IReadOnlyList<UsageLimit>? limits = null,
+            bool paused = false,
+            bool live = false,
+            bool heldElsewhere = false) =>
+            new(Email(email), paused, limits ?? [], IsLive: live, HeldElsewhere: heldElsewhere);
+
+        static UsageLimit WeeklyAt(double percent, DateTimeOffset? resetsAt) =>
+            new("weekly_all", LimitKind.WeeklyAll, "weekly", percent, null, resetsAt, null, IsActive: true);
+
+        static UsageLimit SessionAt(double percent, DateTimeOffset? resetsAt) =>
+            new("session", LimitKind.Session, "session", percent, null, resetsAt, null, IsActive: true);
+
+        static IReadOnlyList<string> Rank(params BurnCandidate[] candidates) =>
+            [.. BurnOrderPlanner.RankBurnOrder(candidates, fleetHolders: null, _now).Select(static item => item.Candidate.Email.Value)];
+
+        Rank(
+            Candidate("a@example.com", [WeeklyAt(20, null)]),
+            Candidate("b@example.com", [WeeklyAt(20, _now.AddDays(5))]))
+            .ShouldBe(["b@example.com", "a@example.com"]);
+
+        Rank(
+            Candidate("a@example.com", [SessionAt(10, _now.AddHours(2)), WeeklyAt(100, _now.AddHours(12))]),
+            Candidate("b@example.com", [SessionAt(100, _now.AddHours(6)), WeeklyAt(50, _now.AddHours(20))]))
+            .ShouldBe(["b@example.com", "a@example.com"]);
+
+        Rank(
+            Candidate("a@example.com", [WeeklyAt(100, null)]),
+            Candidate("b@example.com", [WeeklyAt(100, _now.AddDays(2))]))
+            .ShouldBe(["b@example.com", "a@example.com"]);
+
+        Rank(
+            Candidate("a@example.com", [SessionAt(100, null), WeeklyAt(100, _now.AddDays(1))]),
+            Candidate("b@example.com", [WeeklyAt(100, _now.AddDays(3))]))
+            .ShouldBe(["b@example.com", "a@example.com"]);
+
+        Rank(
+            Candidate("a@example.com", [WeeklyAt(20, _now.AddDays(1))], paused: true, live: true),
+            Candidate("b@example.com", [WeeklyAt(20, _now.AddDays(6))]))
+            .ShouldBe(["b@example.com", "a@example.com"]);
+
+        Rank(
+            Candidate("a@example.com", [WeeklyAt(20, _now.AddDays(6))], live: true),
+            Candidate("b@example.com", [WeeklyAt(20, _now.AddDays(1))]))
+            .ShouldBe(["b@example.com", "a@example.com"]);
+
+        Rank(
+            Candidate("c@example.com", [SessionAt(100, _now.AddHours(2)), WeeklyAt(10, _now.AddDays(1))]),
+            Candidate("b@example.com", [SessionAt(0, null), WeeklyAt(10, _now.AddDays(1)), Scoped(100, "Fable", TimeSpan.FromDays(1))]),
+            Candidate("a@example.com", [SessionAt(0, null), WeeklyAt(10, _now.AddDays(6)), Scoped(50, "Fable", TimeSpan.FromDays(6))]))
+            .ShouldBe(["a@example.com", "b@example.com", "c@example.com"]);
+
+        Rank(
+            Candidate("c@example.com", [WeeklyAt(20, _now.AddDays(1))]),
+            Candidate("a@example.com", [WeeklyAt(20, _now.AddDays(1))]),
+            Candidate("b@example.com", [WeeklyAt(20, _now.AddDays(1))]))
+            .ShouldBe(["a@example.com", "b@example.com", "c@example.com"]);
+
+        Rank(
+            Candidate("b@example.com"),
+            Candidate("c@example.com", [WeeklyAt(100, _now.AddDays(2))]),
+            Candidate("d@example.com", [SessionAt(100, _now.AddHours(3))]),
+            Candidate("a@example.com", heldElsewhere: true),
+            Candidate("e@example.com", [WeeklyAt(10, _now.AddDays(2))]))
+            .ShouldBe(["e@example.com", "a@example.com", "d@example.com", "c@example.com", "b@example.com"]);
+    }
+
+    [Fact]
+    public void RankBurnOrderMatchesOperatorsRosterShape()
+    {
+        DateTimeOffset reference = new(2026, 9, 13, 0, 30, 0, TimeSpan.Zero);
+        static DateTimeOffset At(int day, int hour, int minute) => new(2026, 9, day, hour, minute, 0, TimeSpan.Zero);
+        static UsageLimit SessionAt(double percent, DateTimeOffset? resetsAt = null) =>
+            new("session", LimitKind.Session, null, percent, null, resetsAt, null, IsActive: true);
+        static UsageLimit WeeklyAt(double percent, DateTimeOffset? resetsAt = null) =>
+            new("weekly_all", LimitKind.WeeklyAll, null, percent, null, resetsAt, null, IsActive: true);
+        static UsageLimit ScopedAt(string model, double percent, DateTimeOffset resetsAt) =>
+            new("weekly_scoped", LimitKind.WeeklyScoped, "weekly", percent, "warning", resetsAt, model, IsActive: true);
+
+        BurnCandidate[] roster =
+        [
+            new(Email("a@example.com"), false, [SessionAt(0), WeeklyAt(42, At(15, 9, 0))]),
+            new(Email("b@example.com"), false, [SessionAt(0), WeeklyAt(84, At(16, 0, 0))]),
+            new(Email("c@example.com"), false, [SessionAt(23, At(13, 4, 50)), WeeklyAt(65, At(15, 22, 0))], IsLive: true),
+            new(Email("d@example.com"), false, [SessionAt(0), WeeklyAt(3, At(16, 3, 0))]),
+            new(Email("e@example.com"), false, [SessionAt(4, At(13, 5, 20)), WeeklyAt(31, At(18, 8, 0))]),
+            new(Email("f@example.com"), false, [SessionAt(3, At(13, 5, 20)), WeeklyAt(58, At(16, 7, 0))]),
+            new(Email("g@example.com"), false, [SessionAt(0), WeeklyAt(0, At(18, 23, 0))]),
+            new(Email("h@example.com"), false, [SessionAt(0, At(13, 5, 30)), WeeklyAt(93, At(13, 16, 0)), ScopedAt("Fable", 100, At(13, 16, 0))]),
+            new(Email("i@example.com"), false, [SessionAt(0), WeeklyAt(30, At(16, 10, 0))]),
+            new(Email("j@example.com"), false, [SessionAt(0), WeeklyAt(38, At(17, 23, 59))]),
+        ];
+
+        IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(roster, fleetHolders: null, reference);
+
+        ranked.Select(static item => item.Candidate.Email.Value).ShouldBe(
+        [
+            "a@example.com",
+            "c@example.com",
+            "b@example.com",
+            "d@example.com",
+            "f@example.com",
+            "i@example.com",
+            "j@example.com",
+            "e@example.com",
+            "g@example.com",
+            "h@example.com",
+        ],
+        customMessage: "the operator approved this order; correct the rule that changed it, not this list");
+
+        BurnRankedAccount live = ranked.Single(static item => item.Candidate.IsLive);
+        live.Candidate.Email.Value.ShouldBe("c@example.com");
+        ranked[0].Candidate.IsLive.ShouldBeFalse();
+    }
 }
