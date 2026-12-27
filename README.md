@@ -277,12 +277,14 @@ Why the tool does neither:
 Download the release from
 <https://github.com/melodic-software/claude-code-account-rotation/releases/latest>.
 The assets are `claude-code-account-rotation-win-x64.exe` (the Windows leader),
-`claude-code-account-rotation-linux-x64` (the follower the WSL side runs),
+`claude-code-account-rotation-linux-x64` and `claude-code-account-rotation-linux-arm64`
+(the Linux binaries, including the follower the WSL side runs),
 `claude-code-account-rotation-follower-log` (the wrapper the leader starts in its
 place), `SHA256SUMS`, and `config.template.json` (the template the executable embeds).
 
 Check each binary against the digest `SHA256SUMS` lists for it. A release download does not keep
-the executable bit, so on Linux run `chmod +x` on `claude-code-account-rotation-linux-x64` and
+the executable bit, so on Linux run `chmod +x` on the matching Linux binary
+(`claude-code-account-rotation-linux-x64` or `claude-code-account-rotation-linux-arm64`) and
 `claude-code-account-rotation-follower-log` before the first run. Place the executable on `PATH`,
 or make a shortcut to it, and run it once.
 
