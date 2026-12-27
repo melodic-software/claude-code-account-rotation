@@ -6,7 +6,7 @@ namespace ClaudeCodeAccountRotation.App.Accounts;
 internal delegate Task ApiKeyAutoRotationDelay(TimeSpan interval, CancellationToken cancellationToken);
 
 internal sealed partial class ApiKeyAutoRotationSchedule(
-    ApiKeyAutoRotationCoordinator coordinator,
+    ApiKeyAutoRotator coordinator,
     ApiKeyAutoRotationDelay delay,
     ILogger<ApiKeyAutoRotationSchedule> logger) : BackgroundService
 {

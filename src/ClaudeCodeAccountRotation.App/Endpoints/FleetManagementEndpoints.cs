@@ -25,7 +25,7 @@ internal static class FleetManagementEndpoints
         RemotePeerRegistry Peers,
         PeerRegistry LocalPeers,
         PeerTelemetryCache TelemetryCache,
-        PeerSyncService SyncService);
+        PeerSynchronizer SyncService);
 
     private sealed record PeerPatch(
         string? Label,
@@ -407,7 +407,7 @@ internal static class FleetManagementEndpoints
 
     private static async Task<IResult> HandleSyncAllPeersAsync(
         FleetRuntimeConfig runtimeConfig,
-        PeerSyncService syncService,
+        PeerSynchronizer syncService,
         CancellationToken cancellationToken)
     {
         IReadOnlyList<PeerSyncOutcome> outcomes = await syncService.SyncAllActivePeersAsync(cancellationToken);
@@ -419,7 +419,7 @@ internal static class FleetManagementEndpoints
     private static async Task<IResult> HandleTestPeerAsync(
         string machine,
         RemotePeerRegistry peers,
-        PeerSyncService syncService,
+        PeerSynchronizer syncService,
         CancellationToken cancellationToken)
     {
         Result<MachineId, string> parsedId = MachineId.Parse(machine);

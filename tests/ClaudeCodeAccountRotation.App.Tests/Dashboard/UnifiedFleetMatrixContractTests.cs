@@ -125,7 +125,7 @@ public sealed class UnifiedFleetMatrixContractTests
                 new PeerRegistry([new Peer(childWsl, null, factory.ProfilesRoot)])));
         };
 
-        PeerSyncService syncService = factory.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer syncService = factory.Services.GetRequiredService<PeerSynchronizer>();
         PeerTelemetrySnapshot telemetry = await syncService.BuildLocalTelemetryAsync(Token);
 
         PeerSideTelemetry nativeSide = telemetry.Sides.Single(s => s.Side == PeerV2ImportHandler.LocalSideName.Value);

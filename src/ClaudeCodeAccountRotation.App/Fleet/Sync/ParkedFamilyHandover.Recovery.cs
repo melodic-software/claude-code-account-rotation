@@ -12,7 +12,7 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
-internal sealed partial class ParkedFamilyHandoffService
+internal sealed partial class ParkedFamilyHandover
 {
     private async Task<int> ReclaimExpiredStagedUnguardedAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {

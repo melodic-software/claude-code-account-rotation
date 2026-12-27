@@ -17,7 +17,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
 
-public sealed class FleetCiDelegationServiceTests
+public sealed class FleetCiDelegatorTests
 {
     private const string AlphaEmail = "alpha@example.com";
     private const string OrgName = "acme-org";
@@ -184,7 +184,7 @@ public sealed class FleetCiDelegationServiceTests
         await using AppFactory factory = CreateFactoryWithTransport(transport);
         await SeedPeerAsync(factory, _peer1);
 
-        FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
+        FleetCiDelegator delegation = factory.Services.GetRequiredService<FleetCiDelegator>();
 
         IResult? accepted = await BatchAssignTokenAsync(factory);
 
@@ -238,7 +238,7 @@ public sealed class FleetCiDelegationServiceTests
         await using AppFactory factory = CreateFactoryWithTransport(transport);
         await SeedPeerAsync(factory, _peer1);
 
-        FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
+        FleetCiDelegator delegation = factory.Services.GetRequiredService<FleetCiDelegator>();
 
         IResult? accepted = await BatchAssignTokenAsync(factory);
         accepted.ShouldNotBeNull();
@@ -256,7 +256,7 @@ public sealed class FleetCiDelegationServiceTests
         await using AppFactory factory = CreateFactoryWithTransport(transport);
         await SeedPeerAsync(factory, _peer1);
 
-        FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
+        FleetCiDelegator delegation = factory.Services.GetRequiredService<FleetCiDelegator>();
 
         IResult? roleCheck = await delegation.TryDelegateRoleCheckAsync(
             new JsonObject { ["organization"] = OrgName },
@@ -291,7 +291,7 @@ public sealed class FleetCiDelegationServiceTests
         await SeedPeerAsync(factory, _readOnlyPeer, scope: PeerScope.ReadOnlyTelemetry);
         await SeedPeerAsync(factory, _peer1, storesCiToken: false);
 
-        FleetCiDelegationService delegation = factory.Services.GetRequiredService<FleetCiDelegationService>();
+        FleetCiDelegator delegation = factory.Services.GetRequiredService<FleetCiDelegator>();
 
         IResult? roleCheck = await delegation.TryDelegateRoleCheckAsync(
             new JsonObject { ["organization"] = OrgName },
@@ -332,7 +332,7 @@ public sealed class FleetCiDelegationServiceTests
             : Result<PeerTransportResponse, string>.Failure("sync skipped");
 
     private static Task<IResult?> AssignTokenAsync(AppFactory factory, ISecretStore? store = null, IGhApiReader? gh = null) =>
-        factory.Services.GetRequiredService<FleetCiDelegationService>().TryDelegateSingleAssignAsync(
+        factory.Services.GetRequiredService<FleetCiDelegator>().TryDelegateSingleAssignAsync(
             _alpha,
             wantToken: true,
             wantKey: false,
@@ -345,7 +345,7 @@ public sealed class FleetCiDelegationServiceTests
             Token);
 
     private static Task<IResult?> BatchAssignTokenAsync(AppFactory factory) =>
-        factory.Services.GetRequiredService<FleetCiDelegationService>().TryDelegateBatchAssignAsync(
+        factory.Services.GetRequiredService<FleetCiDelegator>().TryDelegateBatchAssignAsync(
             [(_alpha, WantToken: true, WantKey: false)],
             new JsonObject { ["rows"] = new JsonArray() },
             new LocalCiAccess(

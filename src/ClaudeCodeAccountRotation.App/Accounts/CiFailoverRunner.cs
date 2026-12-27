@@ -59,14 +59,14 @@ internal sealed record SmartRotateResult(
 
 internal sealed record CiFailoverSignals(AppEventBus EventBus, AppTelemetry Telemetry, DiagnosticsRingBuffer Diagnostics);
 
-internal sealed partial class CiFailoverCoordinator(
+internal sealed partial class CiFailoverRunner(
     ClaudeCodeAccountRotationConfiguration configuration,
     FleetRuntimeConfig runtimeConfig,
     CiSecretServices ci,
     FleetHolderReader holderReader,
-    GhActionsRequeueService requeueService,
+    GhActionsRequeuer requeueService,
     CiFailoverSignals signals,
-    ILogger<CiFailoverCoordinator> logger) : IDisposable
+    ILogger<CiFailoverRunner> logger) : IDisposable
 {
     private const string AutoFailoverTrigger = "auto_failover";
 
@@ -357,7 +357,7 @@ internal sealed partial class CiFailoverCoordinator(
         AccountEmail? target = null,
         IReadOnlyList<string>? skippedRoles = null)
     {
-        signals.Diagnostics.RecordRefusal(nameof(CiFailoverCoordinator), code, message);
+        signals.Diagnostics.RecordRefusal(nameof(CiFailoverRunner), code, message);
         return Unrotated(request, message, target, skippedRoles) with { Refusal = code };
     }
 
@@ -388,7 +388,7 @@ internal sealed partial class CiFailoverCoordinator(
         if (unlisted.Count > 0)
         {
             string message = "Skipped unlisted CI role(s) not in the lane catalog or extraTokenSecrets: " + string.Join(", ", unlisted) + ".";
-            signals.Diagnostics.RecordRefusal(nameof(CiFailoverCoordinator), "UnlistedCiRole", message);
+            signals.Diagnostics.RecordRefusal(nameof(CiFailoverRunner), "UnlistedCiRole", message);
             return Unrotated(context.Request, message, skippedRoles: unlisted);
         }
 
@@ -597,7 +597,7 @@ internal sealed partial class CiFailoverCoordinator(
         {
             RequeueSummary requeue = await requeueService.RequeueLimitFailedRunsAsync(
                 configuration.LaneRepositories,
-                GhActionsRequeueService.DefaultFailureWindow,
+                GhActionsRequeuer.DefaultFailureWindow,
                 cancellationToken);
             requeuedRuns = requeue.RequeuedRuns.Count;
             requeueErrors = requeue.Errors.Count > 0 ? requeue.Errors : null;

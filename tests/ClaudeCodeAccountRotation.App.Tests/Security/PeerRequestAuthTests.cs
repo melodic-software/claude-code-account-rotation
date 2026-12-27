@@ -145,7 +145,7 @@ public sealed class PeerRequestAuthTests
     }
 
     [Fact]
-    public async Task SingleSlotLeasedScopeIsForbiddenFromRosterDrainAndCiSecrets()
+    public async Task SingleSlotLeasedScopeIsForbiddenFromRosterControlPlaneAndCiSecrets()
     {
         using var serverKeys = PeerKeyMaterial.Generate();
         using var callerKeys = PeerKeyMaterial.Generate();
@@ -155,12 +155,12 @@ public sealed class PeerRequestAuthTests
 
         (await StatusAsync(transport, server.Clock, "GET /api/peer/dashboard")).ShouldBe(200);
         (await StatusAsync(transport, server.Clock, "GET /api/peer/roster")).ShouldBe(403);
-        (await StatusAsync(transport, server.Clock, "POST /api/peer/drain/prepare")).ShouldBe(403);
+        (await StatusAsync(transport, server.Clock, "POST /api/peer/roles/check")).ShouldBe(403);
         (await StatusAsync(transport, server.Clock, "POST /api/peer/ci-secrets/check")).ShouldBe(403);
     }
 
     [Fact]
-    public async Task ReadOnlyTelemetryScopeCanReadRosterButIsForbiddenFromSlotExchangeDrainAndCiSecrets()
+    public async Task ReadOnlyTelemetryScopeCanReadRosterButIsForbiddenFromSlotExchangeControlPlaneAndCiSecrets()
     {
         using var serverKeys = PeerKeyMaterial.Generate();
         using var callerKeys = PeerKeyMaterial.Generate();
@@ -171,7 +171,7 @@ public sealed class PeerRequestAuthTests
         (await StatusAsync(transport, server.Clock, "GET /api/peer/dashboard")).ShouldBe(200);
         (await StatusAsync(transport, server.Clock, "GET /api/peer/roster")).ShouldBe(200);
         (await StatusAsync(transport, server.Clock, "POST /api/peer/import", "{}"u8.ToArray())).ShouldBe(403);
-        (await StatusAsync(transport, server.Clock, "POST /api/peer/drain/prepare")).ShouldBe(403);
+        (await StatusAsync(transport, server.Clock, "POST /api/peer/roles/check")).ShouldBe(403);
         (await StatusAsync(transport, server.Clock, "POST /api/peer/ci-secrets/check")).ShouldBe(403);
     }
 

@@ -14,7 +14,7 @@ internal static class KeyCreditEndpoints
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
         mutations.MapPost("/key-credit/check", static async (
-            ApiKeyAutoRotationCoordinator coordinator,
+            ApiKeyAutoRotator coordinator,
             CancellationToken cancellationToken) =>
         {
             ArgumentNullException.ThrowIfNull(coordinator);

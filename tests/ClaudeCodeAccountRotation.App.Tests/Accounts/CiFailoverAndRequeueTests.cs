@@ -261,7 +261,7 @@ public sealed class CiFailoverAndRequeueTests
         quota.RecordSnapshot(WeeklySnapshot(next, now, 10.0, now.AddDays(3)));
 
         AppEventBus eventBus = factory.Services.GetRequiredService<AppEventBus>();
-        CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
+        CiFailoverRunner failover = factory.Services.GetRequiredService<CiFailoverRunner>();
 
         UsageSnapshot thresholdHit = WeeklySnapshot(curr, now, 96.0, now.AddDays(2));
         SmartRotateResult? offResult = await failover.EvaluateAccountAsync(curr, thresholdHit, TestContext.Current.CancellationToken);
@@ -442,7 +442,7 @@ public sealed class CiFailoverAndRequeueTests
         var rerun = new RecordingRerunClient();
         using var telemetry = new AppTelemetry();
 
-        var service = new GhActionsRequeueService(config, reader, rerun, clock, telemetry, NullLogger<GhActionsRequeueService>.Instance);
+        var service = new GhActionsRequeuer(config, reader, rerun, clock, telemetry, NullLogger<GhActionsRequeuer>.Instance);
         RequeueSummary summary = await service.RequeueLimitFailedRunsAsync(null, null, TestContext.Current.CancellationToken);
 
         summary.RateLimited.ShouldBeTrue();

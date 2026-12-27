@@ -28,13 +28,13 @@ internal sealed record ApiKeyAutoRotationSettings(
     ClaudeCodeAccountRotationConfiguration Configuration,
     FleetRuntimeConfig? RuntimeConfig = null);
 
-internal sealed partial class ApiKeyAutoRotationCoordinator(
+internal sealed partial class ApiKeyAutoRotator(
     ApiKeyAutoRotationSettings settings,
     CiSecretServices ci,
     IGhVariableWriter variableWriter,
     ApiKeyAutoRotationStateFile stateFile,
     IDesktopNotifier notifier,
-    ILogger<ApiKeyAutoRotationCoordinator> logger,
+    ILogger<ApiKeyAutoRotator> logger,
     FleetHolderReader holderReader) : IDisposable
 {
     private const int FailedStopPassesBeforeNotifying = 2;

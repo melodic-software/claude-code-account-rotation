@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
-internal sealed partial class PeerSyncService
+internal sealed partial class PeerSynchronizer
 {
     public async Task<PeerTelemetrySnapshot> BuildLocalTelemetryAsync(CancellationToken cancellationToken)
     {

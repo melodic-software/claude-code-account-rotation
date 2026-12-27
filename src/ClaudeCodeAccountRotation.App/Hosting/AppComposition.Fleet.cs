@@ -3,7 +3,6 @@ using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Adapters.Platform;
-using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Quota.State;
@@ -13,7 +12,6 @@ using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
@@ -108,20 +106,12 @@ internal static partial class AppComposition
         });
         services.AddSingleton<PeerMesh>();
         services.AddSingleton<PeerSyncStores>();
-        services.AddSingleton<PeerSyncService>();
+        services.AddSingleton<PeerSynchronizer>();
         services.AddSingleton<PeerSyncDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddHostedService<PeerSyncWorker>();
         services.AddSingleton<HandoffChannel>();
-        services.AddSingleton<ParkedFamilyHandoffService>();
-        services.AddSingleton<FleetCiDelegationService>();
-
-        services.AddSingleton(static provider => new PeerDrainCoordinator(
-            provider.GetRequiredService<CredentialMutationGate>(),
-            async ct => await ShutdownEndpoints.LeaderJournalOpenAsync(provider, ct)
-                || provider.GetRequiredService<PeerV2ImportHandler>().HasPendingWork,
-            provider.GetRequiredService<AssignJobs>(),
-            provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<IHostApplicationLifetime>()));
+        services.AddSingleton<ParkedFamilyHandover>();
+        services.AddSingleton<FleetCiDelegator>();
         return Result<PeerKeyMaterial, string>.Success(ownedKeys);
     }
 }

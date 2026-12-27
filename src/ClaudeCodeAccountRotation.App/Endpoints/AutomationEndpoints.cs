@@ -52,7 +52,7 @@ internal static partial class AutomationEndpoints
         RosterFile RosterFile,
         CiLaneAttributionStore Attribution,
         DiagnosticsRingBuffer Diagnostics,
-        CiFailoverCoordinator Failover,
+        CiFailoverRunner Failover,
         FleetHolderReader HolderReader,
         TimeProvider Clock,
         RemotePeerRegistry RemotePeers,
@@ -334,7 +334,7 @@ internal static partial class AutomationEndpoints
         RosterFile rosterFile,
         QuotaState quota,
         FleetHolderReader holderReader,
-        CiFailoverCoordinator failover,
+        CiFailoverRunner failover,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {

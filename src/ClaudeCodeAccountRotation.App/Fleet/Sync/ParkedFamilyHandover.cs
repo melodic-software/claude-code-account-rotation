@@ -26,7 +26,7 @@ internal sealed record ParkedFamilyPullResult(
 
 internal sealed record HandoffEndpointResult(int StatusCode, JsonObject Body);
 
-internal sealed partial class ParkedFamilyHandoffService
+internal sealed partial class ParkedFamilyHandover
 {
     public const string HandoffTransitDirectoryName = "handoff";
     public const string RequesterStagingDirectoryName = "handoff-incoming";
@@ -57,19 +57,19 @@ internal sealed partial class ParkedFamilyHandoffService
     private readonly SwitchOptions _options;
     private readonly PeerRegistry _localPeers;
     private readonly TimeProvider _clock;
-    private readonly ILogger<ParkedFamilyHandoffService> _logger;
+    private readonly ILogger<ParkedFamilyHandover> _logger;
     private readonly Lock _retiredLock = new();
     private readonly Dictionary<string, (MachineId Requester, DateTimeOffset RetiredAt)> _retiredReceipts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _inFlightHandoffs = new(StringComparer.Ordinal);
     private bool _retiredReceiptsLoaded;
 
-    public ParkedFamilyHandoffService(
+    public ParkedFamilyHandover(
         HandoffChannel channel,
         ICredentialPairStore pairs,
         SessionFamilyStore sessionFamilies,
         AccountFiles files,
         SwitchGuards guards,
-        ILogger<ParkedFamilyHandoffService> logger)
+        ILogger<ParkedFamilyHandover> logger)
     {
         ArgumentNullException.ThrowIfNull(channel);
         ArgumentNullException.ThrowIfNull(pairs);

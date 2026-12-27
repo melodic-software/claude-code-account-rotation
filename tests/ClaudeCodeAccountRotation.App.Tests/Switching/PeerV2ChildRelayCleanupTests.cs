@@ -120,7 +120,7 @@ public sealed class PeerV2ChildRelayCleanupTests : IDisposable
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes make the directory read-only.");
 
-        PeerDrainTests.TimerDrivenClock clock = new(_start);
+        TimerDrivenClock clock = new(_start);
         _child.OnAbort = static () => Task.FromResult(Result<Unit, string>.Success(Unit.Value));
 
         await ImportAsync(clock, () =>

@@ -71,7 +71,7 @@ public sealed class CiFailoverReviewRegressionTests
             runtimeConfig.CiAutomation with { ApiKeyAutoRotationEnabled = true, OAuthCiAutoRotationEnabled = false, RequeueLimitFailedRuns = false },
             Token);
 
-        CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
+        CiFailoverRunner failover = factory.Services.GetRequiredService<CiFailoverRunner>();
 
         SmartRotateResult? unsetResult = await failover.EvaluateAccountAsync(
             curr,
@@ -81,7 +81,7 @@ public sealed class CiFailoverReviewRegressionTests
         unsetResult.Refusal.ShouldBe("CostGateDisabled");
         factory.Secrets.Sets.ShouldBeEmpty();
 
-        factory.Clock.Advance(CiFailoverCoordinator.AutoRetryBackoff + TimeSpan.FromSeconds(5));
+        factory.Clock.Advance(CiFailoverRunner.AutoRetryBackoff + TimeSpan.FromSeconds(5));
         reader.Respond("orgs/octo/actions/variables/METERED_API_KEYS_ENABLED", new JsonObject { ["name"] = "METERED_API_KEYS_ENABLED", ["value"] = "false" });
         SmartRotateResult? falseResult = await failover.EvaluateAccountAsync(
             curr,
@@ -91,7 +91,7 @@ public sealed class CiFailoverReviewRegressionTests
         falseResult.Refusal.ShouldBe("CostGateDisabled");
         factory.Secrets.Sets.ShouldBeEmpty();
 
-        factory.Clock.Advance(CiFailoverCoordinator.AutoRetryBackoff + TimeSpan.FromSeconds(5));
+        factory.Clock.Advance(CiFailoverRunner.AutoRetryBackoff + TimeSpan.FromSeconds(5));
         reader.Respond("orgs/octo/actions/variables/METERED_API_KEYS_ENABLED", new JsonObject { ["name"] = "METERED_API_KEYS_ENABLED", ["value"] = "true" });
         SmartRotateResult? okResult = await failover.EvaluateAccountAsync(
             curr,
@@ -141,7 +141,7 @@ public sealed class CiFailoverReviewRegressionTests
             runtimeConfig.CiAutomation with { ApiKeyAutoRotationEnabled = false, OAuthCiAutoRotationEnabled = true, RequeueLimitFailedRuns = false },
             Token);
 
-        CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
+        CiFailoverRunner failover = factory.Services.GetRequiredService<CiFailoverRunner>();
         SmartRotateResult? result = await failover.EvaluateAccountAsync(
             curr,
             WeeklySnapshot(curr, now, 98.0, now.AddDays(2), extraOff),
@@ -189,7 +189,7 @@ public sealed class CiFailoverReviewRegressionTests
             runtimeConfig.CiAutomation with { OAuthCiAutoRotationEnabled = true, RequeueLimitFailedRuns = false },
             Token);
 
-        CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
+        CiFailoverRunner failover = factory.Services.GetRequiredService<CiFailoverRunner>();
         DateTimeOffset resetAt = now.AddDays(2);
 
         SmartRotateResult? refused = await failover.EvaluateAccountAsync(
@@ -204,7 +204,7 @@ public sealed class CiFailoverReviewRegressionTests
         AccountEmail spare = AccountEmail.Parse("spare@example.com").Value;
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
         quota.RecordSnapshot(WeeklySnapshot(spare, now, 5.0, resetAt));
-        factory.Clock.Advance(CiFailoverCoordinator.AutoRetryBackoff + TimeSpan.FromSeconds(5));
+        factory.Clock.Advance(CiFailoverRunner.AutoRetryBackoff + TimeSpan.FromSeconds(5));
 
         SmartRotateResult? retried = await failover.EvaluateAccountAsync(
             holderOcto,
@@ -278,7 +278,7 @@ public sealed class CiFailoverReviewRegressionTests
         JsonObject unknownHeadRun = FailedRun(102, "Claude Review", "push", recentStamp);
         unknownHeadRun.Remove("head_repository");
         JsonObject attemptCapRun = FailedRun(104, "Claude Review", "push", recentStamp);
-        attemptCapRun["run_attempt"] = GhActionsRequeueService.MaxRunAttempt;
+        attemptCapRun["run_attempt"] = GhActionsRequeuer.MaxRunAttempt;
         JsonObject secondAttemptRun = FailedRun(106, "Evals", "schedule", recentStamp);
         secondAttemptRun["run_attempt"] = 2;
         reader.Respond("repos/octo/repo/actions/runs?status=failure&per_page=30", new JsonObject
@@ -314,11 +314,11 @@ public sealed class CiFailoverReviewRegressionTests
             }),
         });
 
-        GhActionsRequeueService.MatchLimitIndicator("PR #1429 failed at line 429").ShouldBeNull();
-        GhActionsRequeueService.MatchLimitIndicator("Upstream returned HTTP 429").ShouldNotBeNull();
-        GhActionsRequeueService.MatchLimitIndicator("429 Too Many Requests").ShouldNotBeNull();
+        GhActionsRequeuer.MatchLimitIndicator("PR #1429 failed at line 429").ShouldBeNull();
+        GhActionsRequeuer.MatchLimitIndicator("Upstream returned HTTP 429").ShouldNotBeNull();
+        GhActionsRequeuer.MatchLimitIndicator("429 Too Many Requests").ShouldNotBeNull();
 
-        var service = new GhActionsRequeueService(config, reader, rerun, clock, telemetry, NullLogger<GhActionsRequeueService>.Instance);
+        var service = new GhActionsRequeuer(config, reader, rerun, clock, telemetry, NullLogger<GhActionsRequeuer>.Instance);
         RequeueSummary summary = await service.RequeueLimitFailedRunsAsync(null, null, Token);
 
         summary.CandidateRuns.ShouldBe(2);
@@ -462,7 +462,7 @@ public sealed class CiFailoverReviewRegressionTests
             Token);
         await mesh.Desktop.WriteStateFileAsync("alpha@example.com", Token);
 
-        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+        (await mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
             .Synced.ShouldBeTrue();
 
         using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
@@ -608,7 +608,7 @@ public sealed class CiFailoverReviewRegressionTests
             runtimeConfig.CiAutomation with { OAuthCiAutoRotationEnabled = true, RequeueLimitFailedRuns = false },
             Token);
 
-        CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
+        CiFailoverRunner failover = factory.Services.GetRequiredService<CiFailoverRunner>();
 
         SmartRotateResult? first = await failover.EvaluateAccountAsync(
             curr,
@@ -674,7 +674,7 @@ public sealed class CiFailoverReviewRegressionTests
             Token);
 
         AppEventBus eventBus = factory.Services.GetRequiredService<AppEventBus>();
-        CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
+        CiFailoverRunner failover = factory.Services.GetRequiredService<CiFailoverRunner>();
 
         SmartRotateResult? initial = await failover.EvaluateAccountAsync(
             curr,

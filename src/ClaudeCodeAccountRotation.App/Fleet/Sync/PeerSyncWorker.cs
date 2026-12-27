@@ -6,12 +6,12 @@ namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 internal delegate Task PeerSyncDelay(TimeSpan interval, CancellationToken cancellationToken);
 
 internal sealed partial class PeerSyncWorker(
-    PeerSyncService syncService,
+    PeerSynchronizer syncService,
     PeerSyncTrigger trigger,
     FleetRuntimeConfig runtimeConfig,
     PeerSyncDelay delay,
     ILogger<PeerSyncWorker> logger,
-    ParkedFamilyHandoffService? handoffService = null) : BackgroundService
+    ParkedFamilyHandover? handoffService = null) : BackgroundService
 {
     public static readonly TimeSpan Cadence = TimeSpan.FromSeconds(15);
     public static readonly TimeSpan DebounceWindow = TimeSpan.FromMilliseconds(250);

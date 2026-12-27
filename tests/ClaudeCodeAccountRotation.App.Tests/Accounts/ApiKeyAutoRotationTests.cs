@@ -210,7 +210,7 @@ public sealed partial class ApiKeyAutoRotationTests
             () => Result<JsonNode, GhApiFailure>.Success(ArtifactsJson(
                 ("key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY", "2026-12-06T14:30:00Z", 501, 42, 42, false)));
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
 
         ApiKeyAutoRotationPassResult pass1 = await coordinator.RunPassAsync(Token);
         pass1.AccountsExhausted.ShouldBe(1);
@@ -265,7 +265,7 @@ public sealed partial class ApiKeyAutoRotationTests
 
         AnswerVariable(reader, Metered, "false");
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
 
         pass.OrganizationsReenabled.ShouldBe(0);
@@ -353,7 +353,7 @@ public sealed partial class ApiKeyAutoRotationTests
         reader.OnGet["orgs/octo/actions/variables/KEY_CREDIT_RESET_AT"] =
             () => Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure(GhApiReader.RateLimitMessage, RateLimited: true, 403));
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
 
         pass.RateLimited.ShouldBeTrue();
@@ -376,7 +376,7 @@ public sealed partial class ApiKeyAutoRotationTests
             Funded("holder@example.com", resetDay: 20, exhaustedAt: new DateTimeOffset(2026, 12, 5, 12, 0, 0, TimeSpan.Zero))
                 .ClaimingKey(_automations, new DateOnly(2026, 12, 1), new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero)));
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         bool persistedBeforeRemoteWrite = false;
         variableWriter.NextResult = Result<Unit, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 500", RateLimited: false, 500));
         variableWriter.OnSet = (_, _, _, _) => persistedBeforeRemoteWrite = coordinator.State.IsAutoDisabled("octo");
@@ -419,7 +419,7 @@ public sealed partial class ApiKeyAutoRotationTests
         clock.Advance(TimeSpan.FromMinutes(11));
         reader.OnGet[catalogPath] = () => Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("GitHub answered HTTP 502", RateLimited: false, 502));
 
-        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotator>().RunPassAsync(Token);
 
         pass.Summary.ShouldBe("Skipped: lane catalog unreadable.");
         pass.Error.ShouldNotBeNull().ShouldContain("HTTP 502");
@@ -446,7 +446,7 @@ public sealed partial class ApiKeyAutoRotationTests
         reader.OnGet[CreditStops] =
             () => Result<JsonNode, GhApiFailure>.Success(ArtifactsJson(("key-credit-stop-AUTOMATIONS_CLAUDE_API_KEY", "2026-12-06T14:30:00Z", 701, 42, 42, false)));
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         ApiKeyAutoRotationPassResult exhaustedPass = await coordinator.RunPassAsync(Token);
 
         exhaustedPass.OrganizationsDisabled.ShouldBe(1);
@@ -491,7 +491,7 @@ public sealed partial class ApiKeyAutoRotationTests
             AnswerVariable(reader, Metered, meteredEnabled);
         }
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
 
         pass.RolesRotated.ShouldBe(0);
@@ -530,7 +530,7 @@ public sealed partial class ApiKeyAutoRotationTests
         toggle.StatusCode.ShouldBe(HttpStatusCode.OK);
         switches[Metered].ShouldBe("true");
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
 
         variableWriter.Writes.Clear();
@@ -560,7 +560,7 @@ public sealed partial class ApiKeyAutoRotationTests
         AnswerVariable(reader, "KEY_CREDIT_RESET_AT", "2026-12-04T00:00:00Z");
         variableWriter.FailNames.Add("METERED_API_KEYS_ENABLED");
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         ApiKeyAutoRotationPassResult pass1 = await coordinator.RunPassAsync(Token);
 
         pass1.OrganizationsReenabled.ShouldBe(0);
@@ -594,7 +594,7 @@ public sealed partial class ApiKeyAutoRotationTests
 
         await RecordToolDisableAsync(factory);
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
 
         pass.Error.ShouldBeNull();
@@ -622,7 +622,7 @@ public sealed partial class ApiKeyAutoRotationTests
         {
             AnswerVariable(reader, Metered, "true");
 
-            ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+            ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
             ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
 
             pass.OrganizationsDisabled.ShouldBe(0);
@@ -665,7 +665,7 @@ public sealed partial class ApiKeyAutoRotationTests
         AnswerVariable(reader, Metered, "false");
         AnswerVariable(reader, "KEY_CREDIT_RESET_AT", "2026-12-04T00:00:00Z");
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
 
         coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
@@ -803,7 +803,7 @@ public sealed partial class ApiKeyAutoRotationTests
     }
 
     private static async Task ShouldStayOffAfterTheResetAsync(
-        ApiKeyAutoRotationCoordinator coordinator,
+        ApiKeyAutoRotator coordinator,
         ScriptedSecretWriter secretWriter,
         ScriptedVariableWriter variableWriter,
         TestClock clock)
@@ -836,7 +836,7 @@ public sealed partial class ApiKeyAutoRotationTests
             return stops();
         };
 
-        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotator>().RunPassAsync(Token);
 
         pass.Error.ShouldBe("octo: METERED_API_KEYS_ENABLED holds an unexpected value; use lowercase true or false.");
         creditChecks.ShouldBe(1);
@@ -851,7 +851,7 @@ public sealed partial class ApiKeyAutoRotationTests
     {
         (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, RecordingDesktopNotifier notifier, TestClock clock) = await StartWithSwitchAsync("True", creditLeft: false);
         await using AppFactory app = factory;
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
 
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
         _ = await coordinator.RunPassAsync(Token);
@@ -874,7 +874,7 @@ public sealed partial class ApiKeyAutoRotationTests
     {
         (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, RecordingDesktopNotifier notifier, _) = await StartWithSwitchAsync("True", creditLeft: false, withSpare: true);
         await using AppFactory app = factory;
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
 
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
         _ = await coordinator.RunPassAsync(Token);
@@ -909,7 +909,7 @@ public sealed partial class ApiKeyAutoRotationTests
     {
         (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, RecordingDesktopNotifier notifier, _) = await StartWithSwitchAsync(metered, creditLeft: true, withSpare: true, disabledByTheTool: true);
         await using AppFactory app = factory;
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
 
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
         switches[Metered] = "false";
@@ -945,7 +945,7 @@ public sealed partial class ApiKeyAutoRotationTests
             beforeThePass.Snapshot.IsRecordDropped("octo").ShouldBeTrue();
         }
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         _ = await coordinator.RunPassAsync(Token);
         _ = await coordinator.RunPassAsync(Token);
 
@@ -965,7 +965,7 @@ public sealed partial class ApiKeyAutoRotationTests
         (AppFactory factory, _, _, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, _) = await StartWithSwitchAsync(metered, creditLeft: false);
         await using AppFactory app = factory;
         variableWriter.FailNames.Add(Metered);
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
 
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
 
@@ -990,7 +990,7 @@ public sealed partial class ApiKeyAutoRotationTests
         using HttpResponseMessage set = await client.PostAsJsonAsync(new Uri("/api/kill-switches", UriKind.Relative), new { org = "octo", name = Metered, value = "false" }, Token);
 
         set.StatusCode.ShouldBe(HttpStatusCode.OK);
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         coordinator.State.IsAutoDisabled("octo").ShouldBeFalse();
 
         variableWriter.Writes.Clear();
@@ -1022,7 +1022,7 @@ public sealed partial class ApiKeyAutoRotationTests
             return Result<JsonNode, GhApiFailure>.Success(SecretAccessJson("all"));
         };
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
 
         pass.OrganizationsReenabled.ShouldBe(0);
@@ -1048,7 +1048,7 @@ public sealed partial class ApiKeyAutoRotationTests
         (AppFactory factory, _, _, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, _) = await StartWithSwitchAsync("false", creditLeft: true, disabledByTheTool: true);
         await using AppFactory app = factory;
         ApiKeyAutoRotationStateFile stateFile = factory.Services.GetRequiredService<ApiKeyAutoRotationStateFile>();
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         variableWriter.OnSet = null;
         variableWriter.OnSetAsync = async (_, name, written, _) =>
         {
@@ -1081,7 +1081,7 @@ public sealed partial class ApiKeyAutoRotationTests
         await using AppFactory app = factory;
         int? failingRead = 3;
         Action startPass = FailMeteredRead(reader, () => failingRead);
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
 
         startPass();
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
@@ -1112,7 +1112,7 @@ public sealed partial class ApiKeyAutoRotationTests
         reader.OnGet["orgs/octo/actions/secrets/PR_VERIFY_CLAUDE_API_KEY"] = static () => Result<JsonNode, GhApiFailure>.Success(SecretAccessJson("all"));
         secretWriter.AfterSet = () => switches[Metered] = changedTo;
 
-        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+        ApiKeyAutoRotationPassResult pass = await factory.Services.GetRequiredService<ApiKeyAutoRotator>().RunPassAsync(Token);
 
         pass.RolesRotated.ShouldBe(1);
         secretWriter.Writes.ShouldHaveSingleItem();
@@ -1124,7 +1124,7 @@ public sealed partial class ApiKeyAutoRotationTests
     {
         (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, TestClock clock) = await StartWithSwitchAsync("true", creditLeft: false);
         await using AppFactory app = factory;
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         Func<Result<JsonNode, GhApiFailure>> stops = reader.OnGet[CreditStops];
         reader.OnGet[CreditStops] = () =>
         {
@@ -1146,7 +1146,7 @@ public sealed partial class ApiKeyAutoRotationTests
         await using AppFactory app = factory;
         int? failingRead = 3;
         Action startPass = FailMeteredRead(reader, () => failingRead);
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
 
         startPass();
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
@@ -1168,7 +1168,7 @@ public sealed partial class ApiKeyAutoRotationTests
         await using AppFactory app = factory;
         int? failingRead = withSpare ? 2 : 3;
         Action startPass = FailMeteredRead(reader, () => failingRead, rateLimited: true);
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
 
         startPass();
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
@@ -1191,7 +1191,7 @@ public sealed partial class ApiKeyAutoRotationTests
     {
         (AppFactory factory, _, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, _, TestClock clock) = await StartWithSwitchAsync("true", creditLeft: false);
         await using AppFactory app = factory;
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         string stateDirectory = await BlockStateDirectoryAsync(factory);
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
         File.Delete(stateDirectory);
@@ -1213,7 +1213,7 @@ public sealed partial class ApiKeyAutoRotationTests
         await using AppFactory app = factory;
         int? failingRead = 2;
         Action startPass = FailMeteredRead(reader, () => failingRead);
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
 
         startPass();
         ApiKeyAutoRotationPassResult pass = await coordinator.RunPassAsync(Token);
@@ -1243,7 +1243,7 @@ public sealed partial class ApiKeyAutoRotationTests
         await using AppFactory app = factory;
         int? failingRead = 2;
         Action startPass = FailMeteredRead(reader, () => failingRead);
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
 
         startPass();
         _ = await coordinator.RunPassAsync(Token);
@@ -1271,7 +1271,7 @@ public sealed partial class ApiKeyAutoRotationTests
     {
         (AppFactory factory, _, _, ScriptedVariableWriter variableWriter, Dictionary<string, string> switches, RecordingDesktopNotifier notifier, _) = await StartWithSwitchAsync(metered, creditLeft: false);
         await using AppFactory app = factory;
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         if (recordCannotBeSaved)
         {
             await BlockStateDirectoryAsync(factory);
@@ -1312,7 +1312,7 @@ public sealed partial class ApiKeyAutoRotationTests
         await using AppFactory app = factory;
         int? failingRead = 2;
         Action startPass = FailMeteredRead(reader, () => failingRead);
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
 
         startPass();
         _ = await coordinator.RunPassAsync(Token);
@@ -1335,7 +1335,7 @@ public sealed partial class ApiKeyAutoRotationTests
         await using AppFactory app = factory;
         int? failingRead = 1;
         Action startPass = FailMeteredRead(reader, () => failingRead);
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
 
         startPass();
         _ = await coordinator.RunPassAsync(Token);

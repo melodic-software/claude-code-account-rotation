@@ -96,7 +96,7 @@ public sealed partial class ApiKeyAutoRotationTests
             Funded("spare@example.com", resetDay: 20));
         reader.OnGet[MeteredPath] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson(Metered, "true"));
 
-        ApiKeyAutoRotationPassResult result = await factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>().RunPassAsync(Token);
+        ApiKeyAutoRotationPassResult result = await factory.Services.GetRequiredService<ApiKeyAutoRotator>().RunPassAsync(Token);
 
         result.RolesRotated.ShouldBe(0);
         secretWriter.Writes.ShouldBeEmpty();
@@ -140,7 +140,7 @@ public sealed partial class ApiKeyAutoRotationTests
                 .ClaimingToken(_automations, today, now.AddHours(-2))
                 .ClaimingKey(_automations, today, now.AddHours(-2)));
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         ApiKeyAutoRotationPassResult disabledPass = await coordinator.RunPassAsync(Token);
         disabledPass.OrganizationsDisabled.ShouldBe(1);
         variableWriter.Writes.ShouldHaveSingleItem().Value.ShouldBe("false");
@@ -186,7 +186,7 @@ public sealed partial class ApiKeyAutoRotationTests
         reader.OnGet[KeySecretPath] = () => Result<JsonNode, GhApiFailure>.Failure(new GhApiFailure("404 Not Found", RateLimited: false, Status: 404));
         reader.OnGet["orgs/octo/actions/variables/KEY_CREDIT_RESET"] = () => Result<JsonNode, GhApiFailure>.Success(VariableJson("KEY_CREDIT_RESET", "2026-12-06T00:00:00Z"));
 
-        ApiKeyAutoRotationCoordinator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotationCoordinator>();
+        ApiKeyAutoRotator coordinator = factory.Services.GetRequiredService<ApiKeyAutoRotator>();
         ApiKeyAutoRotationPassResult missingSecret = await coordinator.RunPassAsync(Token);
 
         missingSecret.RolesRotated.ShouldBe(0);
@@ -274,7 +274,7 @@ public sealed partial class ApiKeyAutoRotationTests
             [new UsageLimit("weekly_all", LimitKind.WeeklyAll, "7d", 98, "critical", now.AddDays(2), null, IsActive: true)],
             _extraOff);
 
-        SmartRotateResult? failover = await factory.Services.GetRequiredService<CiFailoverCoordinator>()
+        SmartRotateResult? failover = await factory.Services.GetRequiredService<CiFailoverRunner>()
             .EvaluateAccountAsync(Email("holder@example.com"), hittingThreshold, Token);
 
         failover.ShouldNotBeNull();

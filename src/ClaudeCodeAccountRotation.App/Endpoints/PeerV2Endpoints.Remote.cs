@@ -44,7 +44,7 @@ internal static partial class PeerV2Endpoints
         QuotaRefreshWorker Worker,
         QuotaRefresh Refresh,
         RosterFile RosterFile,
-        ParkedFamilyHandoffService HandoffService,
+        ParkedFamilyHandover HandoffService,
         PeerSyncTrigger SyncTrigger,
         AppEventBus EventBus);
 

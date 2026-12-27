@@ -39,7 +39,7 @@ internal sealed partial class DashboardAssembler(
     private readonly RateLimitsTeeFileReader _tee = figures.Tee;
     private readonly DashboardState _state = figures.State;
     private readonly LaneCatalogStore _laneCatalog = figures.LaneCatalog;
-    private readonly ApiKeyAutoRotationCoordinator? _apiKeyAutoRotation = figures.ApiKeyAutoRotation;
+    private readonly ApiKeyAutoRotator? _apiKeyAutoRotation = figures.ApiKeyAutoRotation;
     private readonly CiLaneAttributionStore? _ciLaneAttribution = figures.CiLaneAttribution;
     private readonly LiveDirectorySwitch _executor = switches.Windows;
     private readonly WslSwitch _coordinator = switches.Wsl;

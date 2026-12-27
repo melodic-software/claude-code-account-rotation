@@ -146,7 +146,7 @@ public sealed class LiveAlertsAndSseTests
         await store.WriteAsync(SecretKind.CiToken, spare, _tokenB, Token);
 
         AppEventBus eventBus = factory.Services.GetRequiredService<AppEventBus>();
-        CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
+        CiFailoverRunner failover = factory.Services.GetRequiredService<CiFailoverRunner>();
 
         DateTimeOffset sessionReset = now.AddHours(3);
         DateTimeOffset weeklyReset = now.AddDays(2);

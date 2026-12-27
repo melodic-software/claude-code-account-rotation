@@ -88,7 +88,7 @@ public sealed class ParkedLoginSelectionTests
     {
         ScriptedLogins logins = new();
         await using InProcessPeerMesh mesh = await CreateMeshAsync(logins);
-        PeerSyncService sync = mesh.Desktop.Services.GetRequiredService<PeerSyncService>();
+        PeerSynchronizer sync = mesh.Desktop.Services.GetRequiredService<PeerSynchronizer>();
 
         await ParkLoginsAsync(mesh, logins, defaultFault: fault, secondFault: null);
         (await sync.BuildLocalTelemetryAsync(Token)).ParkedPullableAccounts.ShouldBe([BetaEmail]);
@@ -188,7 +188,7 @@ public sealed class ParkedLoginSelectionTests
     }
 
     private static Task<HandoffEndpointResult> PullAsync(InProcessPeerMesh mesh) =>
-        mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>().HandlePullRequestAsync(
+        mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandover>().HandlePullRequestAsync(
             new AuthenticatedPeerContext(
                 mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>().ForMachine(InProcessPeerMesh.LaptopId)!,
                 "test-key"),

@@ -35,7 +35,7 @@ internal static partial class RoleEndpoints
         mutations.MapPost("/roles/check", static async (
             JsonObject? body,
             [AsParameters] RoleCheckServices services,
-            FleetCiDelegationService delegation,
+            FleetCiDelegator delegation,
             CancellationToken cancellationToken) =>
         {
             IResult? delegated = await delegation.TryDelegateRoleCheckAsync(body, services.Reader, cancellationToken);
@@ -45,7 +45,7 @@ internal static partial class RoleEndpoints
         mutations.MapPost("/kill-switches", static async (
             JsonObject? body,
             [AsParameters] KillSwitchServices services,
-            FleetCiDelegationService delegation,
+            FleetCiDelegator delegation,
             CancellationToken cancellationToken) =>
         {
             IResult? delegated = await delegation.TryDelegateKillSwitchAsync(body, services.Reader, services.Writer, cancellationToken);

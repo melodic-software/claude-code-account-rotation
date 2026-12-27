@@ -162,6 +162,6 @@ public sealed class UsageMergeRulesTests : IDisposable
                 PeerSyncJson.UsageSnapshotToJson(new UsageSnapshot(_bob, _t0.AddMinutes(1), Read, [Weekly(30)], ExtraUsage: null))),
         };
 
-        return services.GetRequiredService<PeerSyncService>().HandleIncomingSyncAsync(caller, body, cancellationToken);
+        return services.GetRequiredService<PeerSynchronizer>().HandleIncomingSyncAsync(caller, body, cancellationToken);
     }
 }

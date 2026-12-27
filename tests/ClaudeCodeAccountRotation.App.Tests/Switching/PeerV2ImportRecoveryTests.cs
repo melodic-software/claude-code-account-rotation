@@ -83,7 +83,7 @@ public sealed class PeerV2ImportRecoveryTests
         {
             await fixture.WriteLiveAsync(Outgoing, "refresh-a", Token);
 
-            PeerDrainTests.TimerDrivenClock clock = new(new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.Zero));
+            TimerDrivenClock clock = new(new DateTimeOffset(2026, 12, 20, 4, 0, 0, TimeSpan.Zero));
 
             await using PeerV2ImportHandler handler = fixture.CreateHandler(clock);
 

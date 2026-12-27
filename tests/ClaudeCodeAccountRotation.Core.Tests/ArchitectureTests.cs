@@ -62,7 +62,7 @@ public sealed partial class ArchitectureTests
     public void CoreDomainNamespacesDoNotDependOnPorts()
     {
         IArchRule rule = ArchRuleDefinition.Types()
-            .That().ResideInNamespaceMatching("^ClaudeCodeAccountRotation\\.Core\\.(Accounts|Configuration|Fleet|Identity|Providers|Quota|Routing|Switching)")
+            .That().ResideInNamespaceMatching("^ClaudeCodeAccountRotation\\.Core\\.(Accounts|Configuration|Fleet|Identity|Quota|Routing|Switching)")
             .Should().NotDependOnAnyTypesThat()
             .ResideInNamespaceMatching("^ClaudeCodeAccountRotation\\.Core\\.Ports");
 

@@ -76,7 +76,7 @@ public sealed class Pr770Round2RegressionTests
             runtimeConfig.CiAutomation with { OAuthCiAutoRotationEnabled = true, RequeueLimitFailedRuns = false },
             Token);
 
-        CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
+        CiFailoverRunner failover = factory.Services.GetRequiredService<CiFailoverRunner>();
         UsageSnapshot hot = WeeklySnapshot(curr, now, 98.0, now.AddDays(2));
 
         SmartRotateResult? first = await failover.EvaluateAccountAsync(curr, hot, Token);
@@ -87,7 +87,7 @@ public sealed class Pr770Round2RegressionTests
         SmartRotateResult? duringBackoff = await failover.EvaluateAccountAsync(curr, hot, Token);
         duringBackoff.ShouldBeNull();
 
-        factory.Clock.Advance(CiFailoverCoordinator.AutoRetryBackoff + TimeSpan.FromSeconds(1));
+        factory.Clock.Advance(CiFailoverRunner.AutoRetryBackoff + TimeSpan.FromSeconds(1));
         reader.Respond("orgs/octo/actions/secrets/TRIAGE_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
 
         SmartRotateResult? retry = await failover.EvaluateAccountAsync(curr, hot, Token);
@@ -238,7 +238,7 @@ public sealed class Pr770Round2RegressionTests
             }),
         });
 
-        var noCatalogService = new GhActionsRequeueService(config, reader, rerun, clock, telemetry, NullLogger<GhActionsRequeueService>.Instance);
+        var noCatalogService = new GhActionsRequeuer(config, reader, rerun, clock, telemetry, NullLogger<GhActionsRequeuer>.Instance);
         RequeueSummary noCatSummary = await noCatalogService.RequeueLimitFailedRunsAsync(null, null, Token);
         noCatSummary.RequeuedRuns.Select(static r => r.RunId).ShouldBe([202L]);
 
@@ -251,7 +251,7 @@ public sealed class Pr770Round2RegressionTests
         (await catalogStore.RefreshAsync(Token)).IsSuccess.ShouldBeTrue();
 
         var rerunWithCatalog = new RecordingRerunClient();
-        var catService = new GhActionsRequeueService(catConfig, reader, rerunWithCatalog, clock, telemetry, NullLogger<GhActionsRequeueService>.Instance, catalogStore);
+        var catService = new GhActionsRequeuer(catConfig, reader, rerunWithCatalog, clock, telemetry, NullLogger<GhActionsRequeuer>.Instance, catalogStore);
         RequeueSummary catSummary = await catService.RequeueLimitFailedRunsAsync(null, null, Token);
         catSummary.RequeuedRuns.ShouldBeEmpty();
     }
@@ -285,10 +285,10 @@ public sealed class Pr770Round2RegressionTests
         badBody.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
         factory.Secrets.Sets.ShouldBeEmpty();
 
-        FleetCiDelegationService.SupportsDryRun(null).ShouldBeFalse();
-        FleetCiDelegationService.SupportsDryRun("unknown").ShouldBeFalse();
-        FleetCiDelegationService.SupportsDryRun("0.1.0").ShouldBeFalse();
-        FleetCiDelegationService.SupportsDryRun(AppComposition.Version).ShouldBeTrue();
+        FleetCiDelegator.SupportsDryRun(null).ShouldBeFalse();
+        FleetCiDelegator.SupportsDryRun("unknown").ShouldBeFalse();
+        FleetCiDelegator.SupportsDryRun("0.1.0").ShouldBeFalse();
+        FleetCiDelegator.SupportsDryRun(AppComposition.Version).ShouldBeTrue();
 
         await using var mesh = InProcessPeerMesh.Create();
         AccountEmail acct = AccountEmail.Parse("delegated@example.com").Value;
@@ -308,7 +308,7 @@ public sealed class Pr770Round2RegressionTests
             ApiKeyAutoRotation: null);
         await desktopTelemetry.UpsertAsync(LaptopTelemetry("0.1.0"), Token);
 
-        FleetCiDelegationService delegation = mesh.Desktop.Services.GetRequiredService<FleetCiDelegationService>();
+        FleetCiDelegator delegation = mesh.Desktop.Services.GetRequiredService<FleetCiDelegator>();
         LocalCiAccess localAccess = new(
             mesh.Desktop.Services.GetRequiredService<RosterFile>(),
             mesh.Desktop.Services.GetRequiredService<ISecretStore>(),
@@ -342,7 +342,7 @@ public sealed class Pr770Round2RegressionTests
         AccountEmail beta = AccountEmail.Parse("beta@example.com").Value;
         await mesh.Desktop.ParkedProfileAsync(beta.Value, "refresh-beta-transitive", Token);
 
-        ParkedFamilyHandoffService handoff = mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandoffService>();
+        ParkedFamilyHandover handoff = mesh.Desktop.Services.GetRequiredService<ParkedFamilyHandover>();
         RemotePeerConfiguration laptopPeer = mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>().All
             .Single(p => p.Machine == InProcessPeerMesh.LaptopId);
         AuthenticatedPeerContext caller = new(laptopPeer, "test-key");
@@ -636,7 +636,7 @@ public sealed class Pr770Round2RegressionTests
             runtimeConfig.CiAutomation with { ApiKeyAutoRotationEnabled = false, OAuthCiAutoRotationEnabled = true, RequeueLimitFailedRuns = false },
             Token);
 
-        CiFailoverCoordinator failover = factory.Services.GetRequiredService<CiFailoverCoordinator>();
+        CiFailoverRunner failover = factory.Services.GetRequiredService<CiFailoverRunner>();
 
         SmartRotateResult? oauthOnlyForKeyHolder = await failover.EvaluateAccountAsync(
             keyHolder,

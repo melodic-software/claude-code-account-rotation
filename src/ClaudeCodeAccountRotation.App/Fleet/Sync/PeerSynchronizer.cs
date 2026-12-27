@@ -37,7 +37,7 @@ internal sealed record PeerLocalTelemetrySources(
 
 internal sealed record IncomingSyncResult(int StatusCode, JsonObject Body);
 
-internal sealed partial class PeerSyncService : IDisposable
+internal sealed partial class PeerSynchronizer : IDisposable
 {
     internal const int MaxSyncPayloadBytes = 224 * 1024;
     private const int MaxPagesPerSyncPass = 32;
@@ -54,16 +54,16 @@ internal sealed partial class PeerSyncService : IDisposable
     private readonly PeerSyncCursorStore _cursors;
     private readonly PeerLocalTelemetrySources _localSources;
     private readonly TimeProvider _clock;
-    private readonly ILogger<PeerSyncService> _logger;
+    private readonly ILogger<PeerSynchronizer> _logger;
     private readonly AppTelemetry? _telemetry;
     private readonly AppEventBus? _eventBus;
     private readonly ConcurrentDictionary<MachineId, SemaphoreSlim> _peerGates = [];
 
-    public PeerSyncService(
+    public PeerSynchronizer(
         PeerMesh mesh,
         PeerSyncStores stores,
         TimeProvider clock,
-        ILogger<PeerSyncService> logger,
+        ILogger<PeerSynchronizer> logger,
         AppTelemetry? telemetry = null,
         AppEventBus? eventBus = null)
     {

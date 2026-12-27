@@ -16,13 +16,13 @@ internal static class ParkedHandoffArrangement
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     public static string SourceHandoffRoot(AppFactory factory) =>
-        Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.HandoffTransitDirectoryName);
+        Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandover.HandoffTransitDirectoryName);
 
     public static string RequesterStagingRoot(AppFactory factory) =>
-        Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandoffService.RequesterStagingDirectoryName);
+        Path.Combine(factory.ProfilesRoot, FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandover.RequesterStagingDirectoryName);
 
     public static string PendingAcksDirectory(AppFactory factory) =>
-        Path.Combine(factory.AppData, "state", ParkedFamilyHandoffService.PendingAcksDirectoryName);
+        Path.Combine(factory.AppData, "state", ParkedFamilyHandover.PendingAcksDirectoryName);
 
     public static async Task<string> ParkSpareBetaOnDesktopAsync(InProcessPeerMesh mesh, string refreshToken)
     {
@@ -42,7 +42,7 @@ internal static class ParkedHandoffArrangement
         _ = await ParkSpareBetaOnDesktopAsync(mesh, refreshToken);
         await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-lap", Token);
         await mesh.Laptop.WriteStateFileAsync(AlphaEmail, Token);
-        (await mesh.Laptop.Services.GetRequiredService<PeerSyncService>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
+        (await mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
             .Synced.ShouldBeTrue();
         return AccountEmail.Parse(BetaEmail).Value;
     }

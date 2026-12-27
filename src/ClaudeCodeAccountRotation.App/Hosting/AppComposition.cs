@@ -390,7 +390,7 @@ internal static partial class AppComposition
         services.AddSingleton(provider => new ApiKeyAutoRotationStateFile(provider.GetRequiredService<SwitchOptions>().AppDataDirectory));
         services.AddSingleton<CiSecretServices>();
         services.AddSingleton<ApiKeyAutoRotationSettings>();
-        services.AddSingleton<ApiKeyAutoRotationCoordinator>();
+        services.AddSingleton<ApiKeyAutoRotator>();
         services.AddSingleton<ICiTokenSessionRunner>(provider => new ClaudeCliSetupTokenRunner(
             setupTokenChild,
             provider.GetRequiredService<ICiSecretWriter>(),
