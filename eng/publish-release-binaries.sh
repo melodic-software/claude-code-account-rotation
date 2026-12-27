@@ -4,10 +4,11 @@ set -euo pipefail
 : "${VERSION:?VERSION is required}"
 
 repo_root="$(pwd)"
+revision="$(git rev-parse HEAD)"
 work_root="$(mktemp -d)"
 trap 'rm -rf "$work_root"' EXIT
 
-dotnet restore src/ClaudeCodeAccountRotation.App --nologo
+dotnet restore src/ClaudeCodeAccountRotation.App --locked-mode --nologo
 
 rids=(linux-x64 linux-arm64 win-x64)
 pids=()
@@ -24,6 +25,7 @@ for rid in "${rids[@]}"; do
       -p:PublishSingleFile=true \
       -p:IncludeNativeLibrariesForSelfExtract=true \
       -p:RunAnalyzers=false \
+      -p:SourceRevisionId="$revision" \
       -p:Version="$VERSION" \
       -o "$repo_root/publish/$rid"
   ) >"$work_root/$rid.log" 2>&1 &

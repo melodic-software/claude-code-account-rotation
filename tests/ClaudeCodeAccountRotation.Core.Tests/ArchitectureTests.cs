@@ -102,10 +102,13 @@ public sealed partial class ArchitectureTests
 
     private static readonly char[] _pathSeparators = ['/', '\\'];
 
-    private static bool IsBuildOutput(string relativePath) =>
-        relativePath.Split(_pathSeparators).Any(static segment =>
-            string.Equals(segment, "obj", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(segment, "bin", StringComparison.OrdinalIgnoreCase));
+    private static bool IsBuildOutput(string relativePath)
+    {
+        string[] segments = relativePath.Split(_pathSeparators);
+        return segments.Length >= 1
+            && (string.Equals(segments[0], "obj", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(segments[0], "bin", StringComparison.OrdinalIgnoreCase));
+    }
 
     private static string LocateRepositoryRoot()
     {

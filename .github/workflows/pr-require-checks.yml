@@ -40,7 +40,7 @@ jobs:
         uses: melodic-software/ci-workflows/.github/actions/detect-earlier-pass@main
         with:
           skippable-jobs: |
-            Build And Test
+            Build And Test Linux
             Build Windows
             Test Windows
             Check Repository

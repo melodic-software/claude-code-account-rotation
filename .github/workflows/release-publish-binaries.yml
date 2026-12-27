@@ -17,6 +17,7 @@ jobs:
     name: Publish
     runs-on: ${{ vars.RUNNER_ROLE_HOSTED_BUILD || 'ubuntu-24.04' }}
     timeout-minutes: 20
+    cache-mode: none
     environment: plugin-release
     steps:
       - name: Check out
@@ -34,8 +35,6 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-          cache: true
-          cache-dependency-path: '**/packages.lock.json'
       - name: Publish
         if: steps.version.outputs.version
         env:

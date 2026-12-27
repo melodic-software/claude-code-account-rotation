@@ -34,7 +34,7 @@ cat >"$work/appdata/config.json" <<JSON
 }
 JSON
 
-port=48299
+port=28299
 test -x "$work/publish/claude-code-account-rotation"
 if [[ "$(uname -m)" == "x86_64" ]]; then
   "$work/publish/claude-code-account-rotation" --config "$work/appdata/config.json" --port "$port" \

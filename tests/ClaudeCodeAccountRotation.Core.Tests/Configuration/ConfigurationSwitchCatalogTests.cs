@@ -44,10 +44,13 @@ public sealed partial class ConfigurationSwitchCatalogTests
 
     private static readonly char[] _pathSeparators = ['/', '\\'];
 
-    private static bool IsBuildOutput(string relativePath) =>
-        relativePath.Split(_pathSeparators).Any(static segment =>
-            string.Equals(segment, "obj", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(segment, "bin", StringComparison.OrdinalIgnoreCase));
+    private static bool IsBuildOutput(string relativePath)
+    {
+        string[] segments = relativePath.Split(_pathSeparators);
+        return segments.Length >= 2
+            && (string.Equals(segments[1], "obj", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(segments[1], "bin", StringComparison.OrdinalIgnoreCase));
+    }
 
     private static IEnumerable<string> SwitchNamesIn(string source) =>
         SwitchName().Matches(source).Select(static match => match.Value);
