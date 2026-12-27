@@ -8,14 +8,12 @@ public sealed record CiRole(string Prefix, CiSecretScope Scope, string Owner, st
 
     public const string LegacyName = "legacy (review lanes)";
 
-    private static readonly HashSet<string> _tokenOnlyPrefixes =
-        new(["REVIEWS", "REVIEWS_SECURITY", "ISSUE_LANE"], StringComparer.OrdinalIgnoreCase);
-
-    public static IReadOnlyList<string> TokenOnlyPrefixes { get; } = [.. _tokenOnlyPrefixes.Order(StringComparer.Ordinal)];
-
     public bool HasKeyHalf => TokenSecretOverride is null && Prefix.Length > 0;
 
-    public bool Keyed => HasKeyHalf && !_tokenOnlyPrefixes.Contains(Prefix);
+    public bool Keyed => HasKeyHalf;
+
+    public bool IsKeyed(IReadOnlyCollection<string>? tokenOnlyPrefixes) =>
+        HasKeyHalf && !(tokenOnlyPrefixes?.Contains(Prefix, StringComparer.OrdinalIgnoreCase) ?? false);
 
     public string TokenSecretName => TokenSecretOverride ?? (Prefix.Length == 0 ? TokenSuffix : Prefix + "_" + TokenSuffix);
 

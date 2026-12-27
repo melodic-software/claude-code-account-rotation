@@ -27,7 +27,7 @@ import {
   canReleaseRemoteLane,
   compactAgo,
   findRemoteTargetForSide,
-  isActiveOnAnyLane,
+  isActiveOnAnySide,
   isLoggedInOnPeer,
   localMachineLabel,
   peerMachineId,
@@ -560,7 +560,7 @@ function scoreRemoteCandidate(account, ctx) {
   }
   const onPeer = isLoggedInOnPeer(account, ctx.peerId, ctx.peerLabel);
   const hasParked = Boolean(account.hasCredentials && Number(account.parkedSessionCount || 0) > 0);
-  if (isActiveOnAnyLane(account, ctx.dashboard, ctx.sides)) {
+  if (isActiveOnAnySide(account, ctx.dashboard, ctx.sides)) {
     return hasParked || onPeer ? RANK_LIVE_WITH_SESSION : RANK_LIVE_ONLY;
   }
   return onPeer ? RANK_PEER_IDLE : hasParked ? RANK_PARKED_IDLE : RANK_OTHER_IDLE;

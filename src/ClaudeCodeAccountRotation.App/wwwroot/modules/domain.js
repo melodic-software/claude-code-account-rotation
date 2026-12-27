@@ -833,7 +833,7 @@ export function multiActiveBadge(account) {
   };
 }
 
-export function canOfferSessionLoginForSide(account, targetOnline) {
+export function canOfferTokenFamilyLoginForSide(account, targetOnline) {
   if (!targetOnline || !account.roster || account.cliLoggedOut) {
     return false;
   }

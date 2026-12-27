@@ -165,7 +165,7 @@ export function buildLoginCodePanel(email, session, api, onDone) {
 
   let settled = false;
   let cancelBtn = null;
-  const restartFn = session.sessionFamily ? api.startSessionLogin : api.startLogin;
+  const restartFn = session.sessionFamily ? api.startTokenFamilyLogin : api.startLogin;
   const { form, code, submit, cancel } = buildCodeForm(async () => {
     if (!settled) {
       cancelBtn.disabled = true;
@@ -329,7 +329,7 @@ function buildFamilyRow(account, family, api) {
 
 function buildAddSessionButton(account, dashboard, api, onLoginSession) {
   const actions = el("div", "action-grid");
-  const actionKey = `session-login:${account.email}`;
+  const actionKey = `token-family-login:${account.email}`;
   const inFlight =
     typeof api?.isActionInFlight === "function"
       ? Boolean(api.isActionInFlight(actionKey))
@@ -337,7 +337,7 @@ function buildAddSessionButton(account, dashboard, api, onLoginSession) {
   const bannerBlocked = Boolean(dashboard.banner);
   const addBtn = iconTextButton("Add token family", "plus", "btn secondary sm icon-inline", () => {
     if (!addBtn.disabled) {
-      api.startSessionLogin(account.email, (session) => onLoginSession(account.email, session));
+      api.startTokenFamilyLogin(account.email, (session) => onLoginSession(account.email, session));
     }
   });
   addBtn.dataset.actionKey = actionKey;

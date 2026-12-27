@@ -98,7 +98,10 @@ public sealed partial class CiTokenRoleEndpointTests
     [Fact]
     public async Task ATokenNoSecretTookIsStillKeptSoAssignToRoleCanSendItLater()
     {
-        (AppFactory factory, PathReader reader) = await StartAsync(withKey: false, TestContext.Current.CancellationToken);
+        (AppFactory factory, PathReader reader) = await StartAsync(
+            withKey: false,
+            TestContext.Current.CancellationToken,
+            tokenOnlyRolePrefixes: ["REVIEWS"]);
         await using AppFactory host = factory;
         AnswerAll(reader, "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN");
         factory.Secrets.SetError = "gh secret set failed (stand-in)";
@@ -277,7 +280,10 @@ public sealed partial class CiTokenRoleEndpointTests
     [Fact]
     public async Task ATokenDeletedWhileGenerateRunsIsNotRecordedAsStored()
     {
-        (AppFactory factory, PathReader reader) = await StartAsync(withKey: false, TestContext.Current.CancellationToken);
+        (AppFactory factory, PathReader reader) = await StartAsync(
+            withKey: false,
+            TestContext.Current.CancellationToken,
+            tokenOnlyRolePrefixes: ["REVIEWS"]);
         await using AppFactory host = factory;
         AnswerAll(reader, "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN");
         InMemorySecretStore store = StoreOf(factory);
@@ -302,7 +308,10 @@ public sealed partial class CiTokenRoleEndpointTests
     [UnsupportedOSPlatform("windows")]
     public async Task ARosterThatCannotRecordTheNewTokenLeavesThePreviousOneStored(bool secretTakesIt)
     {
-        (AppFactory factory, PathReader reader) = await StartAsync(withKey: false, TestContext.Current.CancellationToken);
+        (AppFactory factory, PathReader reader) = await StartAsync(
+            withKey: false,
+            TestContext.Current.CancellationToken,
+            tokenOnlyRolePrefixes: ["REVIEWS"]);
         await using AppFactory host = factory;
         AnswerAll(reader, "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN");
         using HttpClient client = factory.CreateMutatingClient();

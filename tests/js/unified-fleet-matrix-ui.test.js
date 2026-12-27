@@ -224,13 +224,13 @@ test("fleet-strip renders compact 4-lane strip with neutral idle dot, non-live r
     });
 
     assert.equal(strip.dataset.laneCount, "4");
-    const chips = strip.findAll((n) => n.className.includes("lane-chip "));
+    const chips = strip.findAll((n) => n.className.includes("side-chip "));
     assert.equal(chips.length, 4);
 
     const desktopWsl = chips[1];
     assert.match(desktopWsl.collectText(), /Desktop · WSL/);
     assert.match(desktopWsl.collectText(), /2x/);
-    const localRelease = desktopWsl.findAll((n) => n.className.includes("lane-release-btn"))[0];
+    const localRelease = desktopWsl.findAll((n) => n.className.includes("side-release-btn"))[0];
     assert.ok(localRelease);
     localRelease.click();
     assert.deepEqual(calls[0], ["releaseLocal", "wsl", "alpha@example.com"]);
@@ -264,8 +264,8 @@ test("fleet-strip renders compact 4-lane strip with neutral idle dot, non-live r
       onInspect: () => {},
     });
     const remoteRelBtn = strip2
-      .findAll((n) => n.className.includes("lane-chip "))[3]
-      .findAll((n) => n.className.includes("lane-release-btn"))[0];
+      .findAll((n) => n.className.includes("side-chip "))[3]
+      .findAll((n) => n.className.includes("side-release-btn"))[0];
     assert.ok(remoteRelBtn);
     remoteRelBtn.click();
     await new Promise((resolve) => setImmediate(resolve));
@@ -307,7 +307,7 @@ test("unified matrix renders grouped machine headers, handles all cell states, s
       switchTo: (e) => calls.push(["switchTo", e]),
       switchSide: (s, e) => calls.push(["switchSide", s, e]),
       releaseSide: (s, e) => calls.push(["releaseLocal", s, e]),
-      startSessionLogin: (e) => calls.push(["startSessionLogin", e]),
+      startTokenFamilyLogin: (e) => calls.push(["startTokenFamilyLogin", e]),
       mutate: (url, method, body, onDone) => {
         calls.push([method, url, body]);
         onDone?.({ ok: true, body: {} });
@@ -684,7 +684,7 @@ test("review regressions: remote-held login suppression, active peer-pull handof
       (n) => n.dataset.machine === "laptop-01" && n.dataset.side === "wsl",
     )[0];
     assert.ok(laptopWslChip);
-    assert.equal(laptopWslChip.findAll((n) => n.className.includes("lane-release-btn")).length, 0);
+    assert.equal(laptopWslChip.findAll((n) => n.className.includes("side-release-btn")).length, 0);
     assert.match(laptopWslChip.collectText(), /70% live-pull/);
 
     const grid = renderLedgerGrid({

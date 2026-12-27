@@ -375,9 +375,12 @@ public sealed class RosterCiRoleEndpointTests
     }
 
     [Fact]
-    public async Task TheDashboardShowsNoKeyHalfForATokenOnlyRole()
+    public async Task TheDashboardShowsNoKeyHalfForAConfiguredTokenOnlyRole()
     {
-        await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
+        await using AppFactory factory = new();
+        factory.EditConfiguration(static configuration =>
+            configuration["tokenOnlyRolePrefixes"] = new JsonArray("ISSUE_LANE", "REVIEWS", "REVIEWS_SECURITY"));
+        await factory.MakeLiveAsync(LiveEmail, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
         await AddThenClaimAsync(factory, client, static entry => entry
             .ClaimingToken(_reviews, new DateOnly(2026, 10, 6), null)
@@ -392,5 +395,16 @@ public sealed class RosterCiRoleEndpointTests
         role["keySetOn"].ShouldBeNull();
         dashboard["tokenOnlyRolePrefixes"]!.AsArray().Select(static prefix => prefix!.GetValue<string>()).ShouldBe(["ISSUE_LANE", "REVIEWS", "REVIEWS_SECURITY"]);
         (await StoredAsync(factory, TestContext.Current.CancellationToken)).CiRoles.Single().KeySetOn.ShouldBe(new DateOnly(2026, 10, 2));
+    }
+
+    [Fact]
+    public async Task TheDashboardHasNoHardcodedTokenOnlyRolePrefixesWithoutCatalogOrConfigOverride()
+    {
+        await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
+        using HttpClient client = factory.CreateMutatingClient();
+
+        JsonObject dashboard = await DashboardAsync(client);
+
+        dashboard["tokenOnlyRolePrefixes"]!.AsArray().ShouldBeEmpty();
     }
 }

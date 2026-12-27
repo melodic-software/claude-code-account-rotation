@@ -100,4 +100,22 @@ public sealed class LaneCatalogConfigurationTests : IDisposable
 
         (verdict.IsFailure ? verdict.Error : string.Empty).ShouldNotContain("laneCatalog");
     }
+
+    [Fact]
+    public async Task TokenOnlyRolePrefixesAndCreditStopArtifactPrefixRoundTripAndValidate()
+    {
+        Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(
+            """{"tokenOnlyRolePrefixes": [" REVIEWS ", "ISSUE_LANE"], "ciAutomation": {"creditStopArtifactPrefix": "custom-stop-"}}""");
+
+        loaded.IsSuccess.ShouldBeTrue(loaded.IsFailure ? loaded.Error : string.Empty);
+        loaded.Value.TokenOnlyRolePrefixes.ShouldBe(["REVIEWS", "ISSUE_LANE"]);
+        loaded.Value.EffectiveCiAutomation.EffectiveCreditStopArtifactPrefix.ShouldBe("custom-stop-");
+        loaded.Value.EffectiveCiAutomation.EffectiveCreditStopReason.ShouldBe("custom-stop");
+        _workspace.Validate(loaded.Value).IsSuccess.ShouldBeTrue();
+
+        _workspace.Validate(_workspace.Defaults() with { TokenOnlyRolePrefixes = ["9INVALID"] })
+            .Error.ShouldContain("tokenOnlyRolePrefixes");
+        _workspace.Validate(_workspace.Defaults() with { CiAutomation = new CiAutomationOptions(CreditStopArtifactPrefix: "bad/prefix-") })
+            .Error.ShouldContain("creditStopArtifactPrefix");
+    }
 }

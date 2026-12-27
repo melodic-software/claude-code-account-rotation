@@ -36,7 +36,7 @@ internal sealed partial class ParkedFamilyHandoffService
 
     public static readonly TimeSpan StartupAckSendLimit = TimeSpan.FromSeconds(4);
 
-    private const string LineageAlreadyHeld = "this machine already holds a credential pair of that token family";
+    private const string TokenFamilyAlreadyHeld = "this machine already holds a credential pair of that token family";
     private static readonly TimeSpan _peerGateWait = TimeSpan.FromSeconds(2);
 
     private readonly IPeerTransport _transport;
@@ -469,7 +469,7 @@ internal sealed partial class ParkedFamilyHandoffService
         return (reclaimed, acksReplayed);
     }
 
-    private async Task<Result<Unit, string>> EnsureLineageNotHeldLocallyAsync(
+    private async Task<Result<Unit, string>> EnsureTokenFamilyNotHeldLocallyAsync(
         AccountEmail email,
         RefreshTokenFingerprint fingerprint,
         CancellationToken cancellationToken)
@@ -481,12 +481,12 @@ internal sealed partial class ParkedFamilyHandoffService
         }
 
         CredentialPair? livePair = await _pairs.TryReadLiveAsync(cancellationToken);
-        return await HoldsLineageUnguardedAsync(email, livePair, fingerprint, cancellationToken)
-            ? Result<Unit, string>.Failure(LineageAlreadyHeld)
+        return await HoldsTokenFamilyUnguardedAsync(email, livePair, fingerprint, cancellationToken)
+            ? Result<Unit, string>.Failure(TokenFamilyAlreadyHeld)
             : Result<Unit, string>.Success(Unit.Value);
     }
 
-    private async Task<bool> HoldsLineageUnguardedAsync(
+    private async Task<bool> HoldsTokenFamilyUnguardedAsync(
         AccountEmail email,
         CredentialPair? livePair,
         RefreshTokenFingerprint fingerprint,
@@ -570,9 +570,9 @@ internal sealed partial class ParkedFamilyHandoffService
             }
 
             CredentialPair? livePair = await _pairs.TryReadLiveAsync(cancellationToken);
-            if (await HoldsLineageUnguardedAsync(email, livePair, fingerprint, cancellationToken))
+            if (await HoldsTokenFamilyUnguardedAsync(email, livePair, fingerprint, cancellationToken))
             {
-                return Result<SessionFamilyId, string>.Failure(LineageAlreadyHeld);
+                return Result<SessionFamilyId, string>.Failure(TokenFamilyAlreadyHeld);
             }
 
             ParkedProfile ensured = await _profiles.EnsureFolderAsync(email, cancellationToken);

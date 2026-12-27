@@ -150,7 +150,7 @@ test("multi-card grids prevent sibling stretch and bounded scroll containers enf
   assertSelectorHasProperties(studioCss, ".studio-body", ["min-block-size: 0;"]);
   assertSelectorHasProperties(drawerCss, ".drawer-body", ["min-block-size: 0;"]);
   assertBoundedScroll(drawerCss, ".session-family-list", { maxBlock: "max-block-size: 240px;" });
-  assertBoundedScroll(drawerCss, ".drawer-lane-groups", { maxBlock: "max-block-size: 260px;" });
+  assertBoundedScroll(drawerCss, ".drawer-side-groups", { maxBlock: "max-block-size: 260px;" });
   assertSelectorHasProperties(overlaysCss, ".confirm-dialog-form", [
     "flex-direction: column;",
     "overflow: hidden;",
@@ -195,7 +195,39 @@ test("themed scrollbars, motion-safe flash, staleness tiers, explainer popovers,
   assert.ok(studioCss.includes(".history-toolbar"));
   assert.ok(studioCss.includes(".history-foot"));
 
-  assert.ok(drawerCss.includes(".lane-release-btn"));
+  assert.ok(drawerCss.includes(".side-release-btn"));
   assert.ok(drawerCss.includes(".row-expand-btn"));
   assert.ok(drawerCss.includes(".explainer-trigger"));
+});
+
+test("wwwroot JS and CSS files forbid rejected glossary identifiers", () => {
+  const assetFiles = collectFiles(WWWROOT, new Set([".js", ".css"]));
+  const forbidden = [
+    /\blineage\b/i,
+    /\bsessionLogin\b/i,
+    /\bsession-login\b/i,
+    /\blaneTitleOf\b/,
+    /\breleaseLane\b/,
+    /\bswitchLane\b/,
+    /\bisActiveOnAnyLane\b/,
+    /\.lane-chip\b|\blane-chip(?:-[a-z-]+)?\b/,
+    /\.lane-release-btn\b|\blane-release-btn\b/,
+    /\.drawer-lane-groups\b|\bdrawer-lane-groups\b/,
+    /\bactive lanes\b/i,
+  ];
+  const violations = [];
+  for (const filePath of assetFiles) {
+    const text = fs.readFileSync(filePath, "utf8");
+    for (const pattern of forbidden) {
+      const match = text.match(pattern);
+      if (match) {
+        violations.push(`${path.relative(WWWROOT, filePath)}: matched "${match[0]}"`);
+      }
+    }
+  }
+  assert.deepEqual(
+    violations,
+    [],
+    `Rejected glossary terms found in wwwroot (see GLOSSARY.md): ${violations.join(", ")}`,
+  );
 });

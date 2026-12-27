@@ -28,7 +28,8 @@ public sealed record ClaudeCodeAccountRotationConfiguration(
     IReadOnlyList<RemotePeerConfiguration>? RemotePeers = null,
     ObservabilityOptions? Observability = null,
     CiAutomationOptions? CiAutomation = null,
-    UiPreferencesOptions? Ui = null)
+    UiPreferencesOptions? Ui = null,
+    IReadOnlyList<string>? TokenOnlyRolePrefixes = null)
 {
     public ObservabilityOptions EffectiveObservability => Observability ?? ObservabilityOptions.Default;
 

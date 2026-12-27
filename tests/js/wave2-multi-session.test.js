@@ -4,7 +4,7 @@ import test from "node:test";
 import app from "../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js";
 import { loadMod, withFakeDom } from "./fleet-test-harness.js";
 
-const { multiActiveBadge, canOfferSessionLoginForSide } = app;
+const { multiActiveBadge, canOfferTokenFamilyLoginForSide } = app;
 
 function makeAccount(overrides = {}) {
   return {
@@ -48,7 +48,7 @@ function makeAccount(overrides = {}) {
   };
 }
 
-test("multiActiveBadge and canOfferSessionLoginForSide compute shared-burn copy and offer gating", () => {
+test("multiActiveBadge and canOfferTokenFamilyLoginForSide compute shared-burn copy and offer gating", () => {
   assert.equal(multiActiveBadge(makeAccount()), null);
 
   const shared = multiActiveBadge(
@@ -62,12 +62,18 @@ test("multiActiveBadge and canOfferSessionLoginForSide compute shared-burn copy 
     title: "Active on Win and WSL; both share this account's quota",
   });
 
-  assert.equal(canOfferSessionLoginForSide(makeAccount(), true), true);
-  assert.equal(canOfferSessionLoginForSide(makeAccount(), false), false);
-  assert.equal(canOfferSessionLoginForSide(makeAccount({ parkedSessionCount: 1 }), true), false);
-  assert.equal(canOfferSessionLoginForSide(makeAccount({ sessionFamilyCount: 8 }), true), false);
+  assert.equal(canOfferTokenFamilyLoginForSide(makeAccount(), true), true);
+  assert.equal(canOfferTokenFamilyLoginForSide(makeAccount(), false), false);
   assert.equal(
-    canOfferSessionLoginForSide(
+    canOfferTokenFamilyLoginForSide(makeAccount({ parkedSessionCount: 1 }), true),
+    false,
+  );
+  assert.equal(
+    canOfferTokenFamilyLoginForSide(makeAccount({ sessionFamilyCount: 8 }), true),
+    false,
+  );
+  assert.equal(
+    canOfferTokenFamilyLoginForSide(
       makeAccount({
         sessionFamilies: [{ id: "default", state: "transit", heldBy: "WSL" }],
       }),
@@ -85,7 +91,7 @@ test("ledger-grid lights up both Win and WSL toggles for multi-active accounts a
       isBusy: () => false,
       switchTo: (email) => calls.push(["switchTo", email]),
       switchSide: (side, email) => calls.push(["switchSide", side, email]),
-      startSessionLogin: (email) => calls.push(["startSessionLogin", email]),
+      startTokenFamilyLogin: (email) => calls.push(["startTokenFamilyLogin", email]),
     };
 
     const dualActive = makeAccount({
@@ -178,7 +184,7 @@ test("ledger-grid lights up both Win and WSL toggles for multi-active accounts a
     readyWslBtn.click();
 
     assert.deepEqual(calls, [
-      ["startSessionLogin", "single@example.com"],
+      ["startTokenFamilyLogin", "single@example.com"],
       ["switchSide", "wsl", "ready@example.com"],
     ]);
   });
@@ -192,8 +198,8 @@ test("drawer-sessions lists session families, adds sessions, and removes idle ex
     const calls = [];
     const api = {
       isBusy: () => false,
-      startSessionLogin: (email, cb) => {
-        calls.push(["startSessionLogin", email]);
+      startTokenFamilyLogin: (email, cb) => {
+        calls.push(["startTokenFamilyLogin", email]);
         cb({
           id: "sess-1",
           sessionFamily: "s3",
@@ -236,7 +242,7 @@ test("drawer-sessions lists session families, adds sessions, and removes idle ex
 
     assert.deepEqual(calls, [
       ["removeSessionFamily", "alice@example.com", "s3"],
-      ["startSessionLogin", "alice@example.com"],
+      ["startTokenFamilyLogin", "alice@example.com"],
     ]);
     assert.deepEqual(opened, [["alice@example.com", "s3"]]);
 

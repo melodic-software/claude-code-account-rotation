@@ -346,12 +346,16 @@ public static class GhApiReads
         this IGhApiReader reader,
         string repository,
         string secretName,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? artifactPrefix = null)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentException.ThrowIfNullOrWhiteSpace(repository);
         ArgumentException.ThrowIfNullOrWhiteSpace(secretName);
-        string markerName = "key-credit-stop-" + secretName;
+        string prefix = string.IsNullOrWhiteSpace(artifactPrefix)
+            ? CiAutomationOptions.DefaultCreditStopArtifactPrefix
+            : artifactPrefix.Trim();
+        string markerName = prefix + secretName;
         string path = "repos/" + repository + "/actions/artifacts?name=" + Uri.EscapeDataString(markerName) + "&per_page=" + PageSize.ToString(CultureInfo.InvariantCulture);
         Result<JsonNode, GhApiFailure> read = await reader.GetAsync(path, cancellationToken);
         if (read.IsFailure)

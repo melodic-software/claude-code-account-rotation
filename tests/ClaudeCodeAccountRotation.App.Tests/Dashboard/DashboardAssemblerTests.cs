@@ -1101,13 +1101,13 @@ public sealed class DashboardAssemblerTests
         await RosterAsync(factory, Entry(FirstEmail));
         factory.Services.GetRequiredService<DashboardState>().Publish(current => current with
         {
-            LastReconciliation = new ReconciliationReport([], "clear", false, "A duplicate lineage is quarantined."),
+            LastReconciliation = new ReconciliationReport([], "clear", false, "A duplicate token family is quarantined."),
         });
 
         Payload dashboard = await DashboardAsync(factory);
 
         SetupOf(dashboard).ShouldBe(AdoptSetup);
-        dashboard.Element.GetProperty("banner").GetString().ShouldBe("A duplicate lineage is quarantined.");
+        dashboard.Element.GetProperty("banner").GetString().ShouldBe("A duplicate token family is quarantined.");
         dashboard.Element.GetProperty("banner").GetString().ShouldNotBe(SetupOf(dashboard));
         dashboard.Element.GetProperty("warnings").EnumerateArray()
             .Select(static warning => warning.GetString())

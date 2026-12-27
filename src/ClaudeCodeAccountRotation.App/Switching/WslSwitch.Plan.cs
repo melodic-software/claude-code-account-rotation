@@ -220,7 +220,7 @@ internal sealed partial class WslSwitch
         string folder,
         RefreshTokenFingerprint fingerprint)
     {
-        string lineage = fingerprint.Sha256Hex[..12];
+        string familyFingerprint = fingerprint.Sha256Hex[..12];
         string destination = _options.SupersededDirectoryFor(folder, fingerprint) + DeadLoginSuffix;
         try
         {
@@ -228,11 +228,11 @@ internal sealed partial class WslSwitch
         }
         catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            LogDeadLoginNotSetAside(side.Value, outgoing.Value, lineage, exception.Message);
+            LogDeadLoginNotSetAside(side.Value, outgoing.Value, familyFingerprint, exception.Message);
             return false;
         }
 
-        LogDeadLoginSetAside(side.Value, outgoing.Value, lineage, destination);
+        LogDeadLoginSetAside(side.Value, outgoing.Value, familyFingerprint, destination);
         return true;
     }
 

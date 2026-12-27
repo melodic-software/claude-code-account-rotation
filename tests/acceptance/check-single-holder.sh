@@ -117,7 +117,7 @@ for file in "${files[@]}"; do
   fi
   if [[ -n "${holders[$hash]:-}" ]]; then
     duplicates=$((duplicates + 1))
-    echo "duplicate lineage ${hash:0:12}: ${holders[$hash]} and $file" >&2
+    echo "duplicate token family ${hash:0:12}: ${holders[$hash]} and $file" >&2
   else
     holders[$hash]="$file"
   fi

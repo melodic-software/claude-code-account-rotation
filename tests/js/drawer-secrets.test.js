@@ -131,7 +131,7 @@ test("the login panel blocks 6-digit verification codes before sending, cancels 
     const restarted = [];
     let closed = 0;
     const api = makeStubApi({
-      startSessionLogin: (email) => restarted.push(email),
+      startTokenFamilyLogin: (email) => restarted.push(email),
       send: async (...args) => {
         sent.push(args);
         if (args[0].endsWith("/cancel")) {

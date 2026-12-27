@@ -150,7 +150,7 @@
     display: grid;
     gap: var(--space-4);
   }
-  .drawer-lane-groups {
+  .drawer-side-groups {
     display: grid;
     gap: 8px;
     max-block-size: 260px;
@@ -586,7 +586,7 @@
       block-size: auto;
       padding: 6px 10px;
     }
-    .lane-release-btn {
+    .side-release-btn {
       min-inline-size: 36px;
       min-block-size: 36px;
       inline-size: 36px;

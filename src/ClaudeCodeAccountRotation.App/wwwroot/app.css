@@ -325,7 +325,7 @@
   }
   .pct,
   .reset-when,
-  .lane-chip-stat,
+  .side-chip-stat,
   .lane-reset {
     font-family: var(--mono);
     font-variant-numeric: tabular-nums;
@@ -942,8 +942,8 @@
     .badge.drift,
     .seg-switch,
     .seg-opt,
-    .lane-chip,
-    .lane-release-btn {
+    .side-chip,
+    .side-release-btn {
       border: 1px solid ButtonText;
     }
     .seg-opt.active,

@@ -261,7 +261,7 @@ test("startLogin handles HeldByOtherSide supersede confirm, retry failure, and c
   assert.deepEqual(cancelCase.state.toasts, [{ text: "Refused: Held on wsl", kind: "error" }]);
 });
 
-test("startLogin and startSessionLogin offer to cancel and replace on LoginInProgress", async () => {
+test("startLogin and startTokenFamilyLogin offer to cancel and replace on LoginInProgress", async () => {
   const familyReplace = makeAppHarness(
     async (url) => {
       if (url === "/api/accounts/a%40example.com/sessions/login") {
@@ -274,7 +274,7 @@ test("startLogin and startSessionLogin offer to cancel and replace on LoginInPro
     },
     [true],
   );
-  await (await familyReplace.ready()).startSessionLogin("a@example.com");
+  await (await familyReplace.ready()).startTokenFamilyLogin("a@example.com");
   assert.deepEqual(familyReplace.state.openedSessions, [
     { email: "a@example.com", session: { id: "fam-2", sessionFamily: "s2" } },
   ]);
@@ -284,7 +284,7 @@ test("startLogin and startSessionLogin offer to cancel and replace on LoginInPro
     async () => jsonRes({ refusal: "LoginInProgress", message: "token family login running" }, 409),
     [false],
   );
-  await (await familyDeclined.ready()).startSessionLogin("a@example.com");
+  await (await familyDeclined.ready()).startTokenFamilyLogin("a@example.com");
   assert.deepEqual(familyDeclined.state.toasts, [
     { text: "Refused: token family login running", kind: "error" },
   ]);
@@ -457,7 +457,7 @@ test("fleet strip renders local and secondary lanes with distinct keys and weekl
       onInspect: () => {},
     });
 
-    const chips = strip.findAll((n) => n.className.includes("lane-chip "));
+    const chips = strip.findAll((n) => n.className.includes("side-chip "));
     assert.equal(chips.length, 2);
     assert.notEqual(chips[0].dataset.side, chips[1].dataset.side);
     assert.match(chips[0].collectText(), /Workstation · Win/);

@@ -1,4 +1,5 @@
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Accounts;
@@ -35,17 +36,51 @@ public sealed class CiRoleTests
     }
 
     [Theory]
-    [InlineData("REVIEWS", false)]
-    [InlineData("reviews_security", false)]
-    [InlineData("ISSUE_LANE", false)]
+    [InlineData("REVIEWS", true)]
+    [InlineData("reviews_security", true)]
+    [InlineData("ISSUE_LANE", true)]
     [InlineData("Automations", true)]
     [InlineData("", false)]
     [InlineData("INTAKE", true)]
     [InlineData("PR_UNBLOCK", true)]
     [InlineData("PR_VERIFY", true)]
     [InlineData("REVIEWS_EXTRA", true)]
-    public void OnlyARoleWhoseLanesReadAKeyIsKeyed(string prefix, bool keyed) =>
+    public void WithoutCatalogOrOverridesAnyPrefixedRoleDefaultsToKeyed(string prefix, bool keyed) =>
         Org(prefix).Keyed.ShouldBe(keyed);
+
+    [Theory]
+    [InlineData("REVIEWS", false)]
+    [InlineData("reviews_security", false)]
+    [InlineData("ISSUE_LANE", false)]
+    [InlineData("Automations", true)]
+    [InlineData("", false)]
+    [InlineData("INTAKE", true)]
+    [InlineData("REVIEWS_EXTRA", true)]
+    public void ConfiguredTokenOnlyPrefixesOverrideRoleKeyingCaseInsensitively(string prefix, bool keyed) =>
+        Org(prefix).IsKeyed(["REVIEWS", "REVIEWS_SECURITY", "ISSUE_LANE"]).ShouldBe(keyed);
+
+    [Fact]
+    public void CreditStopArtifactPrefixUsesDefaultAndAcceptsConfiguredOverrides()
+    {
+        CiAutomationOptions defaults = CiAutomationOptions.Default;
+        defaults.EffectiveCreditStopArtifactPrefix.ShouldBe("key-credit-stop-");
+        defaults.EffectiveCreditStopReason.ShouldBe("key-credit-stop");
+        defaults.CreditStopMarkerNameFor("INTAKE_CLAUDE_API_KEY").ShouldBe("key-credit-stop-INTAKE_CLAUDE_API_KEY");
+        defaults.IsCreditStopMarker("key-credit-stop-INTAKE_CLAUDE_API_KEY").ShouldBeTrue();
+        defaults.IsCreditStopMarker("custom-stop-INTAKE_CLAUDE_API_KEY").ShouldBeFalse();
+
+        CiAutomationOptions custom = defaults with { CreditStopArtifactPrefix = "billing-halt-" };
+        custom.EffectiveCreditStopArtifactPrefix.ShouldBe("billing-halt-");
+        custom.EffectiveCreditStopReason.ShouldBe("billing-halt");
+        custom.CreditStopMarkerNameFor("INTAKE_CLAUDE_API_KEY").ShouldBe("billing-halt-INTAKE_CLAUDE_API_KEY");
+        custom.IsCreditStopMarker("billing-halt-INTAKE_CLAUDE_API_KEY").ShouldBeTrue();
+        custom.IsCreditStopMarker("key-credit-stop-INTAKE_CLAUDE_API_KEY").ShouldBeFalse();
+
+        CiAutomationOptions.IsValidCreditStopArtifactPrefix("billing-halt-").ShouldBeTrue();
+        CiAutomationOptions.IsValidCreditStopArtifactPrefix("---").ShouldBeFalse();
+        CiAutomationOptions.IsValidCreditStopArtifactPrefix("bad/prefix-").ShouldBeFalse();
+        CiAutomationOptions.IsValidCreditStopArtifactPrefix("x").ShouldBeFalse();
+    }
 
     [Fact]
     public void ATokenOnlyRoleUnderItsLiteralNameIsNotKeyed() =>

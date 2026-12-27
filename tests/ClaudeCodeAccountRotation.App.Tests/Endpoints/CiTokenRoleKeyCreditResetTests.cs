@@ -144,7 +144,10 @@ public sealed partial class CiTokenRoleEndpointTests
     [Fact]
     public async Task GeneratingATokenForATokenOnlyRoleLeavesTheResetAlone()
     {
-        (AppFactory factory, PathReader reader) = await StartAsync(withKey: true, TestContext.Current.CancellationToken);
+        (AppFactory factory, PathReader reader) = await StartAsync(
+            withKey: true,
+            TestContext.Current.CancellationToken,
+            tokenOnlyRolePrefixes: ["REVIEWS"]);
         await using AppFactory host = factory;
         reader.Answers[ResetPath] = ResetVariable("all");
         AnswerAll(reader, "REVIEWS_CLAUDE_CODE_OAUTH_TOKEN");

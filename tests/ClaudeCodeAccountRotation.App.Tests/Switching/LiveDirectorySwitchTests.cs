@@ -308,7 +308,7 @@ public sealed partial class LiveDirectorySwitchTests : IDisposable
     }
 
     [Fact]
-    public async Task SwitchRefusesAnOutgoingSlotHoldingTheLivePairsOwnLineageAndJournalsNothing()
+    public async Task SwitchRefusesAnOutgoingSlotHoldingTheLivePairsOwnTokenFamilyAndJournalsNothing()
     {
         await SeedLiveAsync();
         string outgoingFolder = await ParkedProfileAsync("a@example.com", "refresh-a");
@@ -429,7 +429,7 @@ public sealed partial class LiveDirectorySwitchTests : IDisposable
     }
 
     [Fact]
-    public async Task StartupQuarantinesADuplicateLineageAndBlocksSwitchingUntilCleared()
+    public async Task StartupQuarantinesADuplicateTokenFamilyAndBlocksSwitchingUntilCleared()
     {
         await SeedLiveAndParkedAsync();
         string duplicateFolder = await ParkedProfileAsync("c@example.com", "refresh-a");
@@ -745,7 +745,7 @@ public sealed partial class LiveDirectorySwitchTests : IDisposable
 
     [Fact]
     [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Test synchronization helper awaits a TaskCompletionSource inside AfterParkAsync to hold the first switch while testing concurrent serialization.")]
-    public async Task ConcurrentSwitchesSerializeAndLeaveOneHolderPerLineage()
+    public async Task ConcurrentSwitchesSerializeAndLeaveOneHolderPerTokenFamily()
     {
         await SeedLiveAndParkedAsync();
         await ParkedProfileAsync("c@example.com", "refresh-c");

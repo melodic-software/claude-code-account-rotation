@@ -191,7 +191,7 @@ internal sealed partial class DashboardAssembler(
                 UsageAlerts.BestSpare(roster, alert.Account, _quota.MergedLimitsFor, capturedAt, activeFleetHolders, spareRules, requireStoredCiToken: true)?.Value))],
             capturedAt,
             UsageAlerts.For(LimitKind.WeeklyAll).Ascending,
-            TokenOnlyPrefixes(_laneCatalog.Snapshot.Catalog),
+            _laneCatalog.TokenOnlyPrefixes(_laneCatalog.Snapshot.Catalog),
             LaneCatalogView.Of(_laneCatalog),
             autoRotationView,
             fleet.LocalMachineLabel,
@@ -284,12 +284,6 @@ internal sealed partial class DashboardAssembler(
         ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
         return $"All eligible promo API keys are exhausted; {costGate.Name}={costGate.StoppedValueText} set in {string.Join(", ", disabledOrgs)}.{resetPhrase}";
     }
-
-    private static IReadOnlyList<string> TokenOnlyPrefixes(LaneCatalog? catalog) => catalog is null
-        ? CiRole.TokenOnlyPrefixes
-        : [.. catalog.Roles
-            .Where(role => catalog.IsKeyed(new CiRole(role.Prefix, CiSecretScope.Organization, catalog.Organization)) == false)
-            .Select(static role => role.Prefix)];
 
     private async Task<string?> SetupSentenceAsync(
         List<AccountCardView> cards,

@@ -66,12 +66,14 @@ internal static class ConfigurationValidator
             return "laneRepositories entries are written owner/name, as GitHub names a repository: " + repository;
         }
 
-        foreach (string name in configuration.ExtraTokenSecrets ?? [])
+        if (ValidateExtraTokenSecrets(configuration.ExtraTokenSecrets) is string secretError)
         {
-            if (CiTokenSecret.Parse(name, null, "octo").IsFailure)
-            {
-                return "extraTokenSecrets entries are secret names: letters, digits and underscores, starting with neither a digit nor GITHUB_: " + name;
-            }
+            return secretError;
+        }
+
+        if (ValidateTokenOnlyRolePrefixes(configuration.TokenOnlyRolePrefixes) is string prefixError)
+        {
+            return prefixError;
         }
 
         if (configuration.LaneCatalog is LaneCatalogSource catalog && LaneCatalogProblem(catalog) is string catalogError)
@@ -102,6 +104,18 @@ internal static class ConfigurationValidator
 
         return null;
     }
+
+    private static string? ValidateExtraTokenSecrets(IReadOnlyList<string>? extraTokenSecrets) =>
+        (extraTokenSecrets ?? [])
+            .FirstOrDefault(static name => CiTokenSecret.Parse(name, null, "octo").IsFailure) is string badSecret
+            ? "extraTokenSecrets entries are secret names: letters, digits and underscores, starting with neither a digit nor GITHUB_: " + badSecret
+            : null;
+
+    private static string? ValidateTokenOnlyRolePrefixes(IReadOnlyList<string>? prefixes) =>
+        (prefixes ?? [])
+            .FirstOrDefault(static prefix => string.IsNullOrWhiteSpace(prefix) || CiRole.Parse(prefix, null, null, "octo").IsFailure) is string badPrefix
+            ? "tokenOnlyRolePrefixes entries are role prefixes: letters, digits and underscores, starting with neither a digit nor GITHUB_: " + badPrefix
+            : null;
 
     private static string? LaneCatalogProblem(LaneCatalogSource catalog)
     {
@@ -441,6 +455,12 @@ internal static class ConfigurationValidator
             && !CiAutomationOptions.TryParseWebhookUrl(options.WebhookEndpoint, out _))
         {
             return "ciAutomation.webhookUrl must be an https URL (or http on loopback) without embedded credentials";
+        }
+
+        if (options.CreditStopArtifactPrefix is not null
+            && !CiAutomationOptions.IsValidCreditStopArtifactPrefix(options.CreditStopArtifactPrefix))
+        {
+            return "ciAutomation.creditStopArtifactPrefix must be 2 to 64 ASCII letters, digits, '.', '_' or '-' characters";
         }
 
         return null;
