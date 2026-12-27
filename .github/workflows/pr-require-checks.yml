@@ -1,12 +1,15 @@
 name: PR Require Checks
+run-name: >-
+  ${{ vars.QUEUE_REUSE_ENABLED == 'true' && github.event_name == 'pull_request'
+  && format('{0}: {1}', github.sha, github.workflow) || '' }}
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
     types: [checks_requested]
   schedule:
-    - cron: '13 6 * * *'
+    - cron: '13 6 * * 1'
   workflow_dispatch:
 
 permissions:
@@ -17,10 +20,64 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  detect-changes:
+    name: Detect Changes
+    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      run-url: ${{ steps.earlier-pass.outputs.run-url }}
+      results: ${{ steps.detect.outputs.results }}
+    steps:
+      - name: Detect a pass of the same checks on the same files
+        id: earlier-pass
+        if: ${{ vars.QUEUE_REUSE_ENABLED == 'true' && github.event_name == 'merge_group' }}
+        continue-on-error: true
+        uses: melodic-software/ci-workflows/.github/actions/detect-earlier-pass@main
+        with:
+          skippable-jobs: |
+            Build And Test
+            Check Repository
+
+      - name: Detect relevant jobs
+        id: detect
+        if: ${{ !cancelled() && steps.earlier-pass.outputs.run-url == '' }}
+        uses: melodic-software/ci-workflows/.github/actions/detect-changes@main
+        with:
+          filters: |
+            code:
+              **/*.cs
+              **/*.csproj
+              **/*.slnx
+              Directory.Build.props
+              Directory.Build.targets
+              Directory.Packages.props
+              global.json
+              nuget.config
+              .editorconfig
+              src/**
+              tests/ClaudeCodeAccountRotation.App.Tests/**
+              tests/ClaudeCodeAccountRotation.Core.Tests/**
+              eng/**
+              .github/workflows/pr-require-checks.yml
+              automation.json
+            repo-checks:
+              eng/**
+              hooks/**
+              src/ClaudeCodeAccountRotation.App/wwwroot/**
+              tests/js/**
+              CHANGELOG.md
+              .node-version
+              package.json
+              .github/workflows/pr-require-checks.yml
+
   build-and-test:
     name: "Build And Test (${{ matrix.os }})"
-    needs: run-checks
-    if: ${{ !cancelled() && needs.run-checks.result != 'skipped' && !contains(needs.run-checks.outputs.results, '"code":"false"') }}
+    needs: detect-changes
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') }}
     strategy:
       fail-fast: false
       matrix:
@@ -32,13 +89,14 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Build
-        uses: melodic-software/ci-workflows/.github/actions/dotnet-build@main
-        with:
-          project: ClaudeCodeAccountRotation.slnx
-          cache: 'true'
-      - name: Install the Claude Code CLI for the pseudo-terminal contract test
-        uses: melodic-software/ci-workflows/.github/actions/install-claude-code@main
+      - parallel:
+          - name: Build
+            uses: melodic-software/ci-workflows/.github/actions/dotnet-build@main
+            with:
+              project: ClaudeCodeAccountRotation.slnx
+              cache: 'true'
+          - name: Install the Claude Code CLI for the pseudo-terminal contract test
+            uses: melodic-software/ci-workflows/.github/actions/install-claude-code@main
       - name: Test
         run: dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build
         env:
@@ -49,8 +107,8 @@ jobs:
 
   check-repository:
     name: Check Repository
-    needs: run-checks
-    if: ${{ !cancelled() && needs.run-checks.result != 'skipped' && !contains(needs.run-checks.outputs.results, '"repo-checks":"false"') }}
+    needs: detect-changes
+    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"repo-checks":"false"') }}
     runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
@@ -67,38 +125,16 @@ jobs:
 
   run-checks:
     name: Run Checks
+    needs: detect-changes
+    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' }}
     permissions:
       contents: read
       pull-requests: read
     uses: melodic-software/ci-workflows/.github/workflows/run-checks.yml@main
     with:
+      runner-role: BUILD
       options-json: '{"managed-files-guard":true}'
       filters: |
-        code:
-          **/*.cs
-          **/*.csproj
-          **/*.slnx
-          Directory.Build.props
-          Directory.Build.targets
-          Directory.Packages.props
-          global.json
-          nuget.config
-          .editorconfig
-          src/**
-          tests/ClaudeCodeAccountRotation.App.Tests/**
-          tests/ClaudeCodeAccountRotation.Core.Tests/**
-          eng/**
-          .github/workflows/pr-require-checks.yml
-          automation.json
-        repo-checks:
-          eng/**
-          hooks/**
-          src/ClaudeCodeAccountRotation.App/wwwroot/**
-          tests/js/**
-          CHANGELOG.md
-          .node-version
-          package.json
-          .github/workflows/pr-require-checks.yml
         tsc:
           **/*.js
           **/*.mjs
@@ -113,8 +149,9 @@ jobs:
 
   ci-status:
     name: CI Status
-    if: always()
+    if: ${{ !cancelled() }}
     needs:
+      - detect-changes
       - build-and-test
       - check-repository
       - run-checks
@@ -127,10 +164,13 @@ jobs:
         id: report
         uses: melodic-software/ci-workflows/.github/actions/pr-require-checks/report-ci-status@main
         with:
+          draft: refuse
           options-json: |
             {
               "needs-status": ${{ toJSON(needs) }},
-              "scope-job": "run-checks",
+              "earlier-pass-job": "detect-changes",
+              "scope-job": "detect-changes",
+              "scope-outputs": ${{ needs.detect-changes.outputs.results || '{}' }},
               "scope-map": {
                 "build-and-test": "code",
                 "check-repository": "repo-checks"
