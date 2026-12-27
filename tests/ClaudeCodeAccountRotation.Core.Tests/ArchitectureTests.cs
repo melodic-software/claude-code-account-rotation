@@ -84,14 +84,30 @@ public sealed partial class ArchitectureTests
         List<string> violations = [];
         foreach (string file in Directory.EnumerateFiles(coreSource, "*.cs", SearchOption.AllDirectories))
         {
+            string relative = Path.GetRelativePath(coreSource, file);
+            if (IsBuildOutput(relative))
+            {
+                continue;
+            }
+
             string text = File.ReadAllText(file);
             foreach (Match match in RejectedGlossaryPattern().Matches(text))
             {
-                violations.Add($"{Path.GetRelativePath(coreSource, file)}: {match.Value}");
+                violations.Add($"{relative}: {match.Value}");
             }
         }
 
         violations.ShouldBeEmpty();
+    }
+
+    private static readonly char[] _pathSeparators = ['/', '\\'];
+
+    private static bool IsBuildOutput(string relativePath)
+    {
+        string[] segments = relativePath.Split(_pathSeparators);
+        return segments.Length >= 1
+            && (string.Equals(segments[0], "obj", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(segments[0], "bin", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string LocateRepositoryRoot()
