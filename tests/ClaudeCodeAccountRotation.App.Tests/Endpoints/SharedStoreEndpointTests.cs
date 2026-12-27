@@ -159,11 +159,13 @@ public sealed class SharedStoreEndpointTests
         using HttpClient client = factory.CreateClient();
 
         string script = await client.GetStringAsync(new Uri("/app.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string appActions = await client.GetStringAsync(new Uri("/modules/app-actions.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string combined = script + "\n" + appActions;
 
-        script.ShouldContain("?supersede=true");
-        script.ShouldContain("window.confirm");
-        script.ShouldContain("HeldByOtherSide");
-        script.Split("?supersede=true").Length.ShouldBe(2);
+        combined.ShouldContain("?supersede=true");
+        combined.ShouldContain("window.confirm");
+        combined.ShouldContain("HeldByOtherSide");
+        combined.Split("?supersede=true").Length.ShouldBe(2);
     }
 
     [Fact]
@@ -353,10 +355,12 @@ public sealed class SharedStoreEndpointTests
         using HttpClient client = factory.CreateClient();
 
         string script = await client.GetStringAsync(new Uri("/app.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string appActions = await client.GetStringAsync(new Uri("/modules/app-actions.js", UriKind.Relative), TestContext.Current.CancellationToken);
+        string combined = script + "\n" + appActions;
 
         foreach (string word in new[] { "held-here", "held-elsewhere", "in-transit", "never-logged-in" })
         {
-            script.ShouldNotContain(word);
+            combined.ShouldNotContain(word);
         }
     }
 
