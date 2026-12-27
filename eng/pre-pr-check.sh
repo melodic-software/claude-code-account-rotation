@@ -11,7 +11,9 @@ if [[ -z "$sh_list" ]]; then
 fi
 mapfile -t sh_files <<<"$sh_list"
 for f in "${sh_files[@]}"; do
-  [[ -f "$f" ]] && bash -n "$f"
+  if [[ -f "$f" ]]; then
+    bash -n "$f"
+  fi
 done
 
 js_list="$(git ls-files 'eng/*.mjs' 'src/ClaudeCodeAccountRotation.App/wwwroot/*.js' 'src/ClaudeCodeAccountRotation.App/wwwroot/**/*.js')"
@@ -21,7 +23,9 @@ if [[ -z "$js_list" ]]; then
 fi
 mapfile -t js_files <<<"$js_list"
 for f in "${js_files[@]}"; do
-  [[ -f "$f" ]] && node --check "$f"
+  if [[ -f "$f" ]]; then
+    node --check "$f"
+  fi
 done
 
 node -e '
@@ -32,8 +36,12 @@ const files = execFileSync("git", ["ls-files", "*.json"], { encoding: "utf8" })
   .split("\n")
   .filter(Boolean);
 for (const file of files) {
-  if (fs.existsSync(file)) {
+  if (!fs.existsSync(file)) continue;
+  try {
     JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    console.error("pre-pr-check: invalid JSON in " + file + ": " + error.message);
+    process.exitCode = 1;
   }
 }
 '
@@ -47,7 +55,7 @@ else
 fi
 
 if command -v dotnet >/dev/null 2>&1; then
-  dotnet test ClaudeCodeAccountRotation.slnx --nologo -v minimal
+  dotnet test ClaudeCodeAccountRotation.slnx -c Release --nologo -v minimal
 else
   echo "SKIP: dotnet not on PATH; .NET build and test skipped (CI runs them)" >&2
 fi
