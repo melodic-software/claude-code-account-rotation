@@ -54,8 +54,9 @@ else
   echo "SKIP: node_modules/.bin/tsc unavailable; TypeScript typecheck skipped (CI runs it)" >&2
 fi
 
-if command -v dotnet >/dev/null 2>&1; then
-  dotnet test ClaudeCodeAccountRotation.slnx -c Release --nologo -v minimal
+if dotnet --version >/dev/null 2>&1; then
+  dotnet restore ClaudeCodeAccountRotation.slnx --locked-mode --nologo -v quiet
+  dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-restore --nologo -v minimal
 else
-  echo "SKIP: dotnet not on PATH; .NET build and test skipped (CI runs them)" >&2
+  echo "SKIP: pinned .NET SDK (global.json) unavailable; .NET build and test skipped (CI runs them)" >&2
 fi
