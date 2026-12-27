@@ -122,7 +122,7 @@ internal sealed partial class QuotaRefresh
         Dictionary<RefreshOutcomeKind, int> summary,
         CancellationToken stopping)
     {
-        IReadOnlyList<SessionFamilySlotDetail> familySlots = await SessionFamilySlotReader.ReadSlotsAsync(
+        IReadOnlyList<SessionFamilySlotDetail> familySlots = await TokenFamilySlotReader.ReadSlotsAsync(
             profile.Email, profile.FolderPath, hold, _slots, stopping);
         bool isPaused = roster.Find(profile.Email) is { Paused: true };
         if (!isPaused && await RefreshableCandidateAsync(profile, familySlots, stopping) is Candidate candidate)

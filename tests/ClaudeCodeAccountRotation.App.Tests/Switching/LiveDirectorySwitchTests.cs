@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-public sealed class LiveDirectorySwitchTests : IDisposable
+public sealed partial class LiveDirectorySwitchTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
     private readonly string _liveDirectory;

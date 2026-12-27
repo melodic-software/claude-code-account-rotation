@@ -101,7 +101,7 @@ internal sealed partial class WslSwitch
             return RefuseArrival(SwitchRefusal.TargetHasNoCredentials);
         }
 
-        IReadOnlyList<SessionFamilySlotDetail> families = await SessionFamilySlotReader.ReadSlotsAsync(
+        IReadOnlyList<SessionFamilySlotDetail> families = await TokenFamilySlotReader.ReadSlotsAsync(
             arriving, found.FolderPath, hold, _slots, cancellationToken);
         SessionFamilySelector.SelectionContext selectionContext = new(_pairs, _recovery, _logins, _quota, _timeProvider.GetUtcNow());
         SessionFamilySlotDetail? selected = await SessionFamilySelector.PickParkedAsync(

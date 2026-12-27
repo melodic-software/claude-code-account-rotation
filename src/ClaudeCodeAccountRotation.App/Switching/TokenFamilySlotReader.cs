@@ -18,7 +18,7 @@ internal sealed record SessionFamilySlotDetail(
     public SessionFamilySlot ToCoreSlot() => new(Id, EffectiveState, HeldBy, Returning, HeldByMachine);
 }
 
-internal static class SessionFamilySlotReader
+internal static class TokenFamilySlotReader
 {
     public static async Task<IReadOnlyList<SessionFamilySlotDetail>> ReadSlotsAsync(
         AccountEmail email,

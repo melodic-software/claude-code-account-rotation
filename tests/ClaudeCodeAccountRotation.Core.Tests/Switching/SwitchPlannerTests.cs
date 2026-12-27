@@ -287,4 +287,76 @@ public sealed class SwitchPlannerTests
 
         SwitchPlanner.Plan(input).Error.ShouldBe(SwitchRefusal.LiveIdentityUnverified);
     }
+
+    [Theory]
+    [InlineData("/a/B", "/a/b", false, false)]
+    [InlineData("/a/B", "/a/b", true, true)]
+    [InlineData(@"C:\a", "C:/a/", false, true)]
+    [InlineData(@"C:\A", "c:/a/", false, false)]
+    [InlineData(@"C:\A", "c:/a/", true, true)]
+    [InlineData(@"\\server\share\dir\", "//server/share/dir", false, true)]
+    [InlineData(@"\\Server\Share\Dir", "//server/share/dir/", false, false)]
+    [InlineData(@"\\Server\Share\Dir", "//server/share/dir/", true, true)]
+    [InlineData("/a/../../b", "/b", false, true)]
+    [InlineData(@"C:\a\..\..\b", "C:/b", false, true)]
+    [InlineData("a/../../b", "../b", false, true)]
+    [InlineData("/a/./b/.", "/a/b", false, true)]
+    [InlineData(@"C:\.\a\.\b\.", "C:/a/b", false, true)]
+    [InlineData("/a/b/../c/./", "/a/c", false, true)]
+    public void SameDirectoryNormalizesSeparatorsDotSegmentsAndCaseSensitivity(
+        string first,
+        string second,
+        bool caseInsensitive,
+        bool expected)
+    {
+        SwitchPlanner.SameDirectory(first, second, caseInsensitive).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void PlanAppliesCaseInsensitivePathsWhenCheckingTargetIsLiveDirectory(
+        bool caseInsensitivePaths,
+        bool expectRefusal)
+    {
+        SwitchPlanningInput input = Baseline();
+        input = input with
+        {
+            Live = input.Live with { LiveConfigDirectory = @"C:\Work\Live\.claude" },
+            Target = input.Target with { FolderPath = "c:/work/live/.claude/" },
+            CaseInsensitivePaths = caseInsensitivePaths,
+        };
+
+        Result<SwitchPlan, SwitchRefusal> result = SwitchPlanner.Plan(input);
+
+        if (expectRefusal)
+        {
+            result.Error.ShouldBe(SwitchRefusal.TargetIsLiveDirectory);
+        }
+        else
+        {
+            result.IsSuccess.ShouldBeTrue();
+        }
+    }
+
+    [Theory]
+    [InlineData(@"\", @"\a@example.com")]
+    [InlineData(@"C:\", @"C:\a@example.com")]
+    [InlineData("C:/", "C:/a@example.com")]
+    [InlineData(@"C:\\", @"C:\a@example.com")]
+    [InlineData(@"C:\profiles\", @"C:\profiles\a@example.com")]
+    [InlineData(@"C:\profiles", @"C:\profiles\a@example.com")]
+    [InlineData("/", "/a@example.com")]
+    [InlineData("/profiles/", "/profiles/a@example.com")]
+    [InlineData("/profiles", "/profiles/a@example.com")]
+    public void PlanCombinesOutgoingProfilePathAcrossRootsAndTrailingSeparators(
+        string profilesRoot,
+        string expectedOutgoingFolderPath)
+    {
+        SwitchPlanningInput input = Baseline() with { ProfilesRoot = profilesRoot };
+
+        SwitchPlan plan = SwitchPlanner.Plan(input).Value;
+
+        plan.OutgoingFolderPath.ShouldBe(expectedOutgoingFolderPath);
+    }
 }

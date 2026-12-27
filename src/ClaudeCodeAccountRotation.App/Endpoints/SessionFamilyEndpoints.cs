@@ -202,7 +202,7 @@ internal static class SessionFamilyEndpoints
     {
         WindowsHold hold = await WindowsHoldResolver.ReadAsync(stateFile, pairs, profiles, liveOwner, slots.LocalMachine, cancellationToken);
         string accountFolder = profiles.FolderPathFor(target);
-        IReadOnlyList<SessionFamilySlotDetail> familySlots = await SessionFamilySlotReader.ReadSlotsAsync(
+        IReadOnlyList<SessionFamilySlotDetail> familySlots = await TokenFamilySlotReader.ReadSlotsAsync(
             target, accountFolder, hold, slots, cancellationToken);
         List<string> labels = [];
         if (familySlots.Any(static slot => slot.EffectiveState == SlotState.HeldHere))

@@ -590,7 +590,7 @@ internal sealed partial class ParkedFamilyHandoffService
 
             OAuthAccountBlock? stateBlock = await _stateFile.ReadAccountBlockAsync(cancellationToken);
             WindowsHold liveHold = await ResolveLiveHoldAsync(stateBlock, livePair, cancellationToken);
-            IReadOnlyList<SessionFamilySlotDetail> existingSlots = await SessionFamilySlotReader.ReadSlotsAsync(
+            IReadOnlyList<SessionFamilySlotDetail> existingSlots = await TokenFamilySlotReader.ReadSlotsAsync(
                 email,
                 accountFolder,
                 liveHold,
@@ -651,7 +651,7 @@ internal sealed partial class ParkedFamilyHandoffService
             }
         }
 
-        IReadOnlyList<SessionFamilySlotDetail> slots = await SessionFamilySlotReader.ReadSlotsAsync(
+        IReadOnlyList<SessionFamilySlotDetail> slots = await TokenFamilySlotReader.ReadSlotsAsync(
             email,
             accountFolder,
             liveHold,

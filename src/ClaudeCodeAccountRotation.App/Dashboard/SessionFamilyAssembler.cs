@@ -50,7 +50,7 @@ internal sealed class SessionFamilyAssembler(
         CancellationToken cancellationToken)
     {
         WindowsHold hold = context.Hold;
-        IReadOnlyList<SessionFamilySlotDetail> details = await SessionFamilySlotReader.ReadSlotsAsync(
+        IReadOnlyList<SessionFamilySlotDetail> details = await TokenFamilySlotReader.ReadSlotsAsync(
             email, accountFolder, hold, slots, cancellationToken);
         if (context.CliLoggedOut)
         {

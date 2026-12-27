@@ -157,7 +157,7 @@ internal sealed partial class PeerSyncService
                 continue;
             }
 
-            IReadOnlyList<SessionFamilySlotDetail> slots = await SessionFamilySlotReader.ReadSlotsAsync(
+            IReadOnlyList<SessionFamilySlotDetail> slots = await TokenFamilySlotReader.ReadSlotsAsync(
                 email,
                 accountFolder,
                 liveHold,

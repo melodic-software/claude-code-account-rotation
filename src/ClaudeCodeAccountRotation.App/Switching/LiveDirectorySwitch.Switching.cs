@@ -154,7 +154,7 @@ internal sealed partial class LiveDirectorySwitch
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<SessionFamilySlotDetail> families = await SessionFamilySlotReader.ReadSlotsAsync(
+        IReadOnlyList<SessionFamilySlotDetail> families = await TokenFamilySlotReader.ReadSlotsAsync(
             target.Email, target.FolderPath, hold, _slots, cancellationToken);
         SessionFamilySelector.SelectionContext selectionContext = new(_pairs, _recovery, _logins, _quota, now);
         SessionFamilySlotDetail? selected = await SessionFamilySelector.PickParkedAsync(
@@ -299,7 +299,7 @@ internal sealed partial class LiveDirectorySwitch
         OAuthAccountBlock? account = await _stateFile.ReadAccountBlockAsync(cancellationToken);
         CredentialPair? pair = await _pairs.ReadLiveAsync(cancellationToken);
         return new LiveAccountState(
-            _options.LiveConfigDirectory,
+            Path.GetFullPath(_options.LiveConfigDirectory),
             _options.StateFilePath,
             account,
             pair is not null,

@@ -32,7 +32,7 @@ internal sealed partial class QuotaRefresh
 
         OAuthAccountBlock? liveAccount = await _stateFile.ReadAccountBlockAsync(cancellationToken);
         WindowsHold hold = await ResolveWindowsHoldAsync(liveAccount, await LiveFingerprintAsync(cancellationToken), cancellationToken);
-        IReadOnlyList<SessionFamilySlotDetail> slots = await SessionFamilySlotReader.ReadSlotsAsync(
+        IReadOnlyList<SessionFamilySlotDetail> slots = await TokenFamilySlotReader.ReadSlotsAsync(
             account, profile.FolderPath, hold, _slots, cancellationToken);
 
         (string SlotPath, CredentialPair Pair)? firstPaused = null;
