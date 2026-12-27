@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
@@ -72,10 +72,10 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
     private readonly string _path;
     private ApiKeyAutoRotationSnapshot _snapshot;
 
-    public ApiKeyAutoRotationStateFile(SwitchOptions options)
+    public ApiKeyAutoRotationStateFile(string appDataDirectory)
     {
-        ArgumentNullException.ThrowIfNull(options);
-        _path = Path.Combine(Path.GetFullPath(options.AppDataDirectory), "state", FileName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
+        _path = Path.Combine(Path.GetFullPath(appDataDirectory), "state", FileName);
         _snapshot = LoadSync(_path);
     }
 

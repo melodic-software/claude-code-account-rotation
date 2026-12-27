@@ -2,8 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Peers;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Peers;

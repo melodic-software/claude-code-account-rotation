@@ -4,14 +4,11 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
-using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
-using ClaudeCodeAccountRotation.Core.Ports;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -635,7 +632,7 @@ internal static class FleetManagementEndpoints
     private static FleetPeerView BuildPeerView(RemotePeerConfiguration peer, PeerTelemetrySnapshot? telemetry)
     {
         bool drift = !string.IsNullOrWhiteSpace(telemetry?.AppVersion)
-            && !string.Equals(telemetry.AppVersion, AppComposition.Version, StringComparison.Ordinal);
+            && !string.Equals(telemetry.AppVersion, AppVersion.Current, StringComparison.Ordinal);
 
         return new FleetPeerView(
             peer.Machine.Value,

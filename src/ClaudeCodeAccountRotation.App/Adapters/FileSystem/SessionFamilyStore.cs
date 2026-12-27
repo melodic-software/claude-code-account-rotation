@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -8,19 +7,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-
-internal sealed record SessionFamilySlotDetail(
-    SessionFamilyId Id,
-    string SlotPath,
-    bool HasCredentials,
-    SlotSnapshot? Snapshot,
-    SlotState EffectiveState,
-    SideName? HeldBy,
-    bool Returning = false,
-    MachineId? HeldByMachine = null)
-{
-    public SessionFamilySlot ToCoreSlot() => new(Id, EffectiveState, HeldBy, Returning, HeldByMachine);
-}
 
 internal sealed class SessionFamilyStore
 {
@@ -180,30 +166,19 @@ internal sealed class SessionFamilyStore
     public static IReadOnlyList<string> AllSlotPaths(string accountFolder) =>
         [.. ListFamilyIds(accountFolder).Select(id => SlotPathFor(accountFolder, id))];
 
-    public static async Task<IReadOnlyList<SessionFamilySlotDetail>> ReadSlotsAsync(
-        AccountEmail email,
-        string accountFolder,
-        WindowsHold live,
-        SharedStoreSlots slots,
-        CancellationToken cancellationToken)
+    public static void CleanupStagingFolder(string stagingFolder)
     {
-        ArgumentNullException.ThrowIfNull(slots);
-        List<SessionFamilySlotDetail> results = [];
-        foreach (SessionFamilyId familyId in ListFamilyIds(accountFolder))
+        try
         {
-            string slotPath = SlotPathFor(accountFolder, familyId);
-            bool hasCredentials = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
-            SlotSnapshot? snapshot = await slots.ReadAsync(email, slotPath, hasCredentials, live, cancellationToken, familyId);
-            (SlotState state, SideName? heldBy, bool returning) = ResolveEffectiveState(email, familyId, hasCredentials, live, snapshot);
-            MachineId? heldByMachine = snapshot?.Record is HolderRecord record
-                && state is SlotState.HeldElsewhere or SlotState.InTransit
-                && !SlotStateRule.IsLocalMachine(record, slots.LocalMachine)
-                ? record.Machine
-                : null;
-            results.Add(new SessionFamilySlotDetail(familyId, slotPath, hasCredentials, snapshot, state, heldBy, returning, heldByMachine));
+            if (Directory.Exists(stagingFolder))
+            {
+                Directory.Delete(stagingFolder, recursive: true);
+            }
         }
-
-        return results;
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _ = exception;
+        }
     }
 
     public static Task<string?> FindHeldSlotForSideAsync(
@@ -475,35 +450,6 @@ internal sealed class SessionFamilyStore
         return raw.Length <= 3
             ? raw.ToUpperInvariant()
             : char.ToUpperInvariant(raw[0]) + raw[1..];
-    }
-
-    private static (SlotState State, SideName? HeldBy, bool Returning) ResolveEffectiveState(
-        AccountEmail email,
-        SessionFamilyId familyId,
-        bool hasCredentials,
-        WindowsHold live,
-        SlotSnapshot? snapshot)
-    {
-        if (snapshot is not null)
-        {
-            SideName? heldBy = snapshot.State switch
-            {
-                SlotState.HeldHere => SideName.Windows,
-                SlotState.HeldElsewhere => snapshot.Record?.Side,
-                SlotState.InTransit => snapshot.Record?.Side,
-                _ => null,
-            };
-            return (snapshot.State, heldBy, snapshot.Returning);
-        }
-
-        if (live.Account == email && live.EffectiveSessionFamily == familyId)
-        {
-            return (SlotState.HeldHere, SideName.Windows, false);
-        }
-
-        return hasCredentials
-            ? (SlotState.Parked, null, false)
-            : (SlotState.NeverLoggedIn, null, false);
     }
 
     private async Task CollectTransitFingerprintsAsync(

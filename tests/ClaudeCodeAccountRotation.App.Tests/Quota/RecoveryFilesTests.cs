@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;

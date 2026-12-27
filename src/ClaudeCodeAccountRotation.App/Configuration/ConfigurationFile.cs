@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
-using ClaudeCodeAccountRotation.Core.Switching;
+using ClaudeCodeAccountRotation.Core.Fleet;
 
 namespace ClaudeCodeAccountRotation.App.Configuration;
 

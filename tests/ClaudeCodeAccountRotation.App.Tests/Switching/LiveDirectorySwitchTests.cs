@@ -1,10 +1,10 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
-using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -113,14 +113,14 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         ICredentialPairStore store = pairs ?? new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System);
         ProfileFolderStore folders = new(_profilesRoot, NullLogger<ProfileFolderStore>.Instance);
         ILoginSessionRunner runner = logins ?? new NoLoginsRunning();
-        ManagedLoginPolicyReader policy = new(Path.Combine(_root, "managed-settings.json"), static () => null, static () => null);
+        App.Adapters.Platform.ManagedLoginPolicyReader policy = new(Path.Combine(_root, "managed-settings.json"), static () => null, static () => null);
         return new LiveDirectorySwitch(
             store,
             new AccountFiles(
                 folders,
                 new ClaudeStateFile(_stateFilePath),
                 new SharedStoreSlots(_profilesRoot, sharedStore, _gate, runner, NullLogger<SharedStoreSlots>.Instance),
-                new RecoveryFiles(options, store, folders, _quota, NullLogger<RecoveryFiles>.Instance)),
+                new RecoveryFiles(options.AppDataDirectory, store, folders, _quota, NullLogger<RecoveryFiles>.Instance, TimeProvider.System)),
             new SwitchGuards(_gate, runner, policy, _quota, options, TimeProvider.System),
             new SwitchJournal(_appData),
             _cli,
@@ -273,7 +273,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         string folder = await SeedLiveAndParkedAsync();
 
         Result<SwitchOutcome, SwitchRefusal> result =
-            await Switch(logins: new ScriptedLogins { Busy = { folder } }).SwitchToAsync(Email("b@example.com"), Token);
+            await Switch(logins: new Quota.ScriptedLogins { Busy = { folder } }).SwitchToAsync(Email("b@example.com"), Token);
 
         result.Error.ShouldBe(SwitchRefusal.LoginInProgress);
         (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);
@@ -391,7 +391,7 @@ public sealed class LiveDirectorySwitchTests : IDisposable
         string outgoingFolder = Path.Combine(_profilesRoot, "a@example.com");
 
         Result<SwitchOutcome, SwitchRefusal> result =
-            await Switch(logins: new ScriptedLogins { Busy = { outgoingFolder } }).SwitchToAsync(Email("b@example.com"), Token);
+            await Switch(logins: new Quota.ScriptedLogins { Busy = { outgoingFolder } }).SwitchToAsync(Email("b@example.com"), Token);
 
         result.Error.ShouldBe(SwitchRefusal.LoginInProgress);
         (await LiveFingerprintAsync()).ShouldBe(CredentialFiles.Pair("refresh-a").Fingerprint);

@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Peers;
@@ -152,9 +153,4 @@ internal sealed partial class FollowerLoopbackTokenHandler : DelegatingHandler
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "the follower instance token is not available")]
     private partial void LogUnavailable();
-}
-
-internal interface IFollowerInstanceTokenReader
-{
-    Task<Result<string, string>> ReadAsync(CancellationToken cancellationToken);
 }

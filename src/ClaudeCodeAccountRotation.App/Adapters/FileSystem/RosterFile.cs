@@ -2,12 +2,11 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Fleet.Sync;
-using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Routing;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -26,16 +25,16 @@ internal sealed partial class RosterFile : IDisposable
     private readonly TimeProvider _clock;
     private readonly ILogger _logger;
     private readonly MachineId _localMachine;
-    private readonly PeerSyncTrigger? _syncTrigger;
-    private AppEventBus? _eventBus;
+    private readonly IPeerSyncNotifier? _syncTrigger;
+    private IAppEventPublisher? _eventBus;
 
     public RosterFile(
         string appDataDirectory,
         TimeProvider? clock = null,
         ILogger<RosterFile>? logger = null,
         MachineId? localMachine = null,
-        PeerSyncTrigger? syncTrigger = null,
-        AppEventBus? eventBus = null)
+        IPeerSyncNotifier? syncTrigger = null,
+        IAppEventPublisher? eventBus = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
         _path = Path.Combine(Path.GetFullPath(appDataDirectory), FileName);
@@ -49,7 +48,7 @@ internal sealed partial class RosterFile : IDisposable
 
     public LaneHistoryFile History { get; }
 
-    public void AttachEventBus(AppEventBus eventBus)
+    public void AttachEventBus(IAppEventPublisher eventBus)
     {
         ArgumentNullException.ThrowIfNull(eventBus);
         Volatile.Write(ref _eventBus, eventBus);
@@ -678,7 +677,7 @@ internal sealed partial class RosterFile : IDisposable
 
     private void NotifyChanged(Roster before, Roster after, bool rolesChanged, string source, string? via)
     {
-        if (Volatile.Read(ref _eventBus) is AppEventBus bus)
+        if (Volatile.Read(ref _eventBus) is IAppEventPublisher bus)
         {
             JsonObject payload = new()
             {
@@ -690,7 +689,7 @@ internal sealed partial class RosterFile : IDisposable
                 payload["via"] = via;
             }
 
-            _ = bus.Publish(AppEventTypes.RosterChanged, payload);
+            bus.PublishRosterChanged(payload);
         }
 
         Action<Roster, Roster, bool>[] observers;

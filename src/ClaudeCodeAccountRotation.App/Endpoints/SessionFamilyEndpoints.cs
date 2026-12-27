@@ -1,5 +1,5 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -202,7 +202,7 @@ internal static class SessionFamilyEndpoints
     {
         WindowsHold hold = await WindowsHoldResolver.ReadAsync(stateFile, pairs, profiles, liveOwner, slots.LocalMachine, cancellationToken);
         string accountFolder = profiles.FolderPathFor(target);
-        IReadOnlyList<SessionFamilySlotDetail> familySlots = await SessionFamilyStore.ReadSlotsAsync(
+        IReadOnlyList<SessionFamilySlotDetail> familySlots = await SessionFamilySlotReader.ReadSlotsAsync(
             target, accountFolder, hold, slots, cancellationToken);
         List<string> labels = [];
         if (familySlots.Any(static slot => slot.EffectiveState == SlotState.HeldHere))

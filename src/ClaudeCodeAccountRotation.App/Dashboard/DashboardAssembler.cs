@@ -1,10 +1,9 @@
 using System.Text;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Fleet;
-using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -66,15 +65,14 @@ internal sealed partial class DashboardAssembler(
 
     internal static readonly TimeSpan LiveSeatJudgmentLifetime = TimeSpan.FromMinutes(1);
 
-    public static RosterEntryView? View(RosterEntry? entry, Func<CiRole, bool> keyed, DateTimeOffset? now = null)
+    public static RosterEntryView? View(RosterEntry? entry, Func<CiRole, bool> keyed, DateTimeOffset now)
     {
         if (entry is null)
         {
             return null;
         }
 
-        DateTimeOffset reference = now ?? TimeProvider.System.GetUtcNow();
-        DateTimeOffset? resetsAt = ApiCreditPool.NextResetIfExhausted(entry, reference);
+        DateTimeOffset? resetsAt = ApiCreditPool.NextResetIfExhausted(entry, now);
         return new RosterEntryView(
             entry.Email.Value,
             entry.Alias,
@@ -197,13 +195,13 @@ internal sealed partial class DashboardAssembler(
             LaneCatalogView.Of(_laneCatalog),
             autoRotationView,
             fleet.LocalMachineLabel,
-            AppComposition.Version,
+            AppVersion.Current,
             fleet.LocalMachineId,
             fleet.SyncPaused,
             fleet.RemotePeers,
             LocalSide: PeerV2ImportHandler.LocalSideName.Value,
             CiLaneAttribution: _ciLaneAttribution?.GetSummary(TimeSpan.FromDays(7), capturedAt),
-            Sides: [.. sides.Select(side => new SideEndpoints.SideLineView(
+            Sides: [.. sides.Select(side => new SideLineView(
                 side.Side.Value,
                 side.Online,
                 side.LiveAccount?.Value,

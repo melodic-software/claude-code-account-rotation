@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Peers;
+using ClaudeCodeAccountRotation.App.Adapters.Platform;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -9,7 +11,7 @@ using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using ImportAnswerResult = ClaudeCodeAccountRotation.Core.Result<
-    ClaudeCodeAccountRotation.App.Switching.PeerV2Protocol.PeerV2ImportAnswerView,
+    ClaudeCodeAccountRotation.App.Adapters.Peers.PeerV2Protocol.PeerV2ImportAnswerView,
     string>;
 
 namespace ClaudeCodeAccountRotation.App.Switching;

@@ -1,14 +1,14 @@
 using System.Globalization;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.Process;
-using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
+using ClaudeCodeAccountRotation.Core.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Accounts;
@@ -398,7 +398,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
         {
             return Result<Unit, GhApiFailure>.Failure(now.Error with
             {
-                Message = now.Error.RateLimited ? GhSecretWriter.RateLimitMessage : $"{CostGate.Name} could not be read again.",
+                Message = now.Error.RateLimited ? ICiSecretWriter.RateLimitMessage : $"{CostGate.Name} could not be read again.",
             });
         }
 
@@ -475,7 +475,7 @@ internal sealed partial class ApiKeyAutoRotationCoordinator(
                 written.Error,
                 errors,
                 whenAbsent: $"{organization}: {CostGate.Name} could not be updated in org {organization} (HTTP 404).",
-                otherwise: $"{organization}: could not set {CostGate.Name}={GhVariableWriter.Flag(running)}: {written.Error.Message}");
+                otherwise: $"{organization}: could not set {CostGate.Name}={IGhVariableWriter.Flag(running)}: {written.Error.Message}");
         }
 
         return confirmed ? CostGateWrite.Written : CostGateWrite.WrittenWithoutRecord;

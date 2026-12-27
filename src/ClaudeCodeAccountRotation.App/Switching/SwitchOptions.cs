@@ -65,17 +65,6 @@ internal static class CrashInjection
     }
 }
 
-internal enum IdentityRepair
-{
-    NotNeeded,
-
-    Repatched,
-
-    Busy,
-
-    NoProfileBlock,
-}
-
 internal sealed record ReconciliationReport(
     IReadOnlyList<string> Quarantined,
     string JournalOutcome,

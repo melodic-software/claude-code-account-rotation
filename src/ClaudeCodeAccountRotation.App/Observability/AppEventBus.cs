@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using Microsoft.Extensions.Logging;
 
@@ -61,8 +62,10 @@ internal static class AppEventTypes
     public static bool IsWebhookAllowed(string type) => _webhookAllowed.Contains(type);
 }
 
-internal sealed partial class AppEventBus : IDisposable
+internal sealed partial class AppEventBus : IAppEventPublisher, IDisposable
 {
+    void IAppEventPublisher.PublishRosterChanged(JsonObject payload) =>
+        _ = Publish(AppEventTypes.RosterChanged, payload);
     public const string WebhookEnvVariable = "CCAR_WEBHOOK_URL";
 
     private const int HistoryCapacity = 100;

@@ -3,27 +3,14 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-internal sealed record VariableVisibility(string Kind, IReadOnlyList<long> SelectedRepositoryIds);
-
-internal interface IGhVariableWriter
-{
-    Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken);
-}
-
-internal static class GhVariableWriterExtensions
-{
-    public static Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(this IGhVariableWriter writer, string organization, string name, bool value, VariableVisibility visibility, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(writer);
-        return writer.SetOrganizationVariableAsync(organization, name, GhVariableWriter.Flag(value), visibility, cancellationToken);
-    }
-}
-
 internal sealed class UnavailableGhVariableWriter(string reason) : IGhVariableWriter
 {
+    public bool IsAvailable => false;
+
     public Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(string organization, string name, string value, VariableVisibility visibility, CancellationToken cancellationToken) =>
         Task.FromResult(Result<Unit, GhApiFailure>.Failure(new GhApiFailure(reason, RateLimited: false)));
 

@@ -1,8 +1,9 @@
 using System.Globalization;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -49,7 +50,7 @@ internal sealed class SessionFamilyAssembler(
         CancellationToken cancellationToken)
     {
         WindowsHold hold = context.Hold;
-        IReadOnlyList<SessionFamilySlotDetail> details = await SessionFamilyStore.ReadSlotsAsync(
+        IReadOnlyList<SessionFamilySlotDetail> details = await SessionFamilySlotReader.ReadSlotsAsync(
             email, accountFolder, hold, slots, cancellationToken);
         if (context.CliLoggedOut)
         {

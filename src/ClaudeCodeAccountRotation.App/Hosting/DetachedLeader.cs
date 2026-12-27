@@ -2,10 +2,10 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
-using ClaudeCodeAccountRotation.App.Adapters.Process;
-using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
@@ -87,7 +87,7 @@ internal static class DetachedLeader
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
-            string outcome = child.Stop(_stopWait)
+            string outcome = child.TryStop(_stopWait)
                 ? "was stopped"
                 : "is still running as process " + child.Id.ToString(CultureInfo.InvariantCulture);
             return Result<(string, string), string>.Failure(

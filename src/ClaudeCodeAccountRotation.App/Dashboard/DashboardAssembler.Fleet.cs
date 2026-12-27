@@ -1,11 +1,10 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Fleet;
-using ClaudeCodeAccountRotation.App.Hosting;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
-using ClaudeCodeAccountRotation.Core.Quota;
+using ClaudeCodeAccountRotation.Core.Routing;
 using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Dashboard;
@@ -422,7 +421,7 @@ internal sealed partial class DashboardAssembler
 
     private static bool HasVersionDrift(string? appVersion) =>
         !string.IsNullOrWhiteSpace(appVersion)
-        && !string.Equals(appVersion, AppComposition.Version, StringComparison.Ordinal);
+        && !string.Equals(appVersion, AppVersion.Current, StringComparison.Ordinal);
 
     private static List<RemotePeerSideView> ReportedSides(PeerTelemetrySnapshot telemetry) =>
         [.. telemetry.Sides.Select(side => new RemotePeerSideView(

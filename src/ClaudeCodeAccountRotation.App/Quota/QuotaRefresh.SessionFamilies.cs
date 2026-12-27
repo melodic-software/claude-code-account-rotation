@@ -1,8 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -30,7 +32,7 @@ internal sealed partial class QuotaRefresh
 
         OAuthAccountBlock? liveAccount = await _stateFile.ReadAccountBlockAsync(cancellationToken);
         WindowsHold hold = await ResolveWindowsHoldAsync(liveAccount, await LiveFingerprintAsync(cancellationToken), cancellationToken);
-        IReadOnlyList<SessionFamilySlotDetail> slots = await SessionFamilyStore.ReadSlotsAsync(
+        IReadOnlyList<SessionFamilySlotDetail> slots = await SessionFamilySlotReader.ReadSlotsAsync(
             account, profile.FolderPath, hold, _slots, cancellationToken);
 
         (string SlotPath, CredentialPair Pair)? firstPaused = null;

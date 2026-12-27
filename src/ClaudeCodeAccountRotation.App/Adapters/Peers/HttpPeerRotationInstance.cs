@@ -2,10 +2,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
-using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -33,7 +33,7 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
     public TimeSpan ReadTimeout { get; init; } = TimeSpan.FromSeconds(10);
 
     public Task<Result<PeerDashboard, string>> ReadDashboardAsync(CancellationToken cancellationToken) =>
-        GetAsync<ImportEndpoints.FollowerDashboardView, PeerDashboard>(
+        GetAsync<FollowerDashboardView, PeerDashboard>(
             "/api/dashboard",
             view => new PeerDashboard(
                 new SideName(view.Side),
@@ -50,7 +50,7 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
             },
             cancellationToken);
 
-    private static StatuslineSnapshot? Tee(ImportEndpoints.TeeView? view) => view is null
+    private static StatuslineSnapshot? Tee(TeeView? view) => view is null
         ? null
         : new StatuslineSnapshot(
             view.CapturedAt,
@@ -64,9 +64,9 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
     public Task<Result<ImportAnswer, string>> ImportAsync(ImportRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return PostAsync<ImportEndpoints.ImportRequestBody, ImportEndpoints.ImportAnswerView, ImportAnswer>(
+        return PostAsync<ImportRequestBody, ImportAnswerView, ImportAnswer>(
             "/api/import",
-            new ImportEndpoints.ImportRequestBody(
+            new ImportRequestBody(
                 request.Email.Value,
                 request.ClaimedPath,
                 request.Fingerprint.Sha256Hex,
@@ -81,23 +81,23 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
     }
 
     public Task<Result<ImportResult, string>> CommitImportAsync(AccountEmail email, CancellationToken cancellationToken) =>
-        PostAsync<ImportEndpoints.ImportCommitBody, ImportEndpoints.ImportResultView, ImportResult>(
+        PostAsync<ImportCommitBody, ImportResultView, ImportResult>(
             "/api/import/commit",
-            new ImportEndpoints.ImportCommitBody(email.Value),
+            new ImportCommitBody(email.Value),
             view => Result(view)!,
             cancellationToken);
 
     public Task<Result<Unit, string>> AbortImportAsync(AccountEmail email, CancellationToken cancellationToken) =>
-        PostAsync<ImportEndpoints.ImportCommitBody, JsonObject, Unit>(
+        PostAsync<ImportCommitBody, JsonObject, Unit>(
             "/api/import/abort",
-            new ImportEndpoints.ImportCommitBody(email.Value),
+            new ImportCommitBody(email.Value),
             static _ => Unit.Value,
             cancellationToken);
 
     public Task<Result<LogOutAnswer, string>> LogOutAsync(AccountEmail email, CancellationToken cancellationToken) =>
-        PostAsync<ImportEndpoints.ImportCommitBody, ImportEndpoints.LogOutView, LogOutAnswer>(
+        PostAsync<ImportCommitBody, LogOutView, LogOutAnswer>(
             "/api/logout",
-            new ImportEndpoints.ImportCommitBody(email.Value),
+            new ImportCommitBody(email.Value),
             static view => new LogOutAnswer(view.LoggedOut, view.Detail),
             cancellationToken);
 
@@ -108,9 +108,9 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
     {
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         bounded.CancelAfter(UsageReadTimeout);
-        Result<PeerUsageRead, string> answer = await PostAsync<ImportEndpoints.UsageReadBody, ImportEndpoints.UsageReadView, PeerUsageRead>(
+        Result<PeerUsageRead, string> answer = await PostAsync<UsageReadBody, UsageReadView, PeerUsageRead>(
             "/api/usage/read",
-            new ImportEndpoints.UsageReadBody(email.Value, expected?.Sha256Hex),
+            new UsageReadBody(email.Value, expected?.Sha256Hex),
             static view => new PeerUsageRead(
                 Enum.TryParse(view.Outcome, ignoreCase: false, out PeerUsageOutcome outcome) ? outcome : PeerUsageOutcome.Failed,
                 view.Body,
@@ -123,7 +123,7 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
     }
 
     public Task<Result<ImportStatus, string>> ImportStatusAsync(AccountEmail email, CancellationToken cancellationToken) =>
-        GetAsync<ImportEndpoints.ImportStatusView, ImportStatus>(
+        GetAsync<ImportStatusView, ImportStatus>(
             "/api/import-status?email=" + Uri.EscapeDataString(email.Value),
             static view => new ImportStatus(
                 view.Imported,
@@ -232,7 +232,7 @@ internal sealed class HttpPeerRotationInstance : IPeerRotationInstance
     private static bool Unreachable(Exception exception) =>
         exception is HttpRequestException or TaskCanceledException or JsonException or NotSupportedException or InvalidOperationException;
 
-    private static ImportResult? Result(ImportEndpoints.ImportResultView? view) => view is null
+    private static ImportResult? Result(ImportResultView? view) => view is null
         ? null
         : new ImportResult(Email(view.Outgoing), Fingerprint(view.OutgoingFingerprint), view.OutgoingAccount, view.AlreadyImported);
 

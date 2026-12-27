@@ -1,12 +1,6 @@
-namespace ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Identity;
 
-public sealed record ClaudeAuthStatus(
-    bool LoggedIn,
-    string? Email,
-    string? AuthMethod,
-    string? OrganizationName,
-    string? SubscriptionType,
-    string? ProjectsDirectory);
+namespace ClaudeCodeAccountRotation.Core.Ports;
 
 public interface IClaudeCliAuthStatus
 {

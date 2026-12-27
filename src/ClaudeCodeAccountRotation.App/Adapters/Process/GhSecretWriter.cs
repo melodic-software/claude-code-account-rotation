@@ -1,36 +1,13 @@
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
-internal enum OrgSecretVisibility
-{
-    Private,
-    All,
-    Selected,
-}
-
-internal sealed record SecretTarget(CiTokenSecret Secret, OrgSecretVisibility? Visibility, IReadOnlyList<string> Repositories);
-
-internal sealed record SecretScopeOptions(OrgSecretVisibility? Visibility = null, IReadOnlyList<string>? Repositories = null)
-{
-    public static SecretScopeOptions None { get; } = new();
-}
-
-internal interface ICiSecretWriter
-{
-    Task<Result<Unit, string>> CheckAsync(CancellationToken cancellationToken);
-
-    Task<Result<Unit, string>> SetAsync(
-        CiTokenSecret secret,
-        OrgSecretVisibility? visibility,
-        IReadOnlyList<string> repositories,
-        string value,
-        CancellationToken cancellationToken);
-}
-
 internal sealed class UnavailableCiSecretWriter(string reason) : ICiSecretWriter
 {
+    public bool IsAvailable => false;
+
     public Task<Result<Unit, string>> CheckAsync(CancellationToken cancellationToken) =>
         Task.FromResult(Result<Unit, string>.Failure(reason));
 
@@ -61,8 +38,7 @@ internal sealed class GhSecretWriter(string executable, TimeSpan timeout, GhWrit
 {
     internal GhWriteGate Gate => gate;
 
-    public const string RateLimitMessage =
-        "GitHub's API rate limit was reached, so this write and every one after it was stopped and nothing retried them. Wait for the limit to reset, then try again.";
+    public const string RateLimitMessage = ICiSecretWriter.RateLimitMessage;
 
     public const string EnterpriseSecretRefusal =
         "gh secret set does not support enterprise-scoped Actions secrets; target an organization or repository instead";

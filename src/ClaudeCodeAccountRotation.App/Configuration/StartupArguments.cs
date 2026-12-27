@@ -1,6 +1,4 @@
 using System.Globalization;
-using ClaudeCodeAccountRotation.App.Cli;
-using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Configuration;
@@ -161,8 +159,7 @@ internal sealed record StartupArguments(
         "--version" => Result<StartupArguments, string>.Success(this with { ShowVersion = true }),
         _ when IsHelp(argument) => Result<StartupArguments, string>.Success(this with { ShowHelp = true }),
         _ when IsKnownHostAssignment(argument) => Result<StartupArguments, string>.Success(this),
-        _ when CliCommands.IsSubcommand(argument)
-            || string.Equals(argument, CliSnapshotCommand.SubcommandName, StringComparison.Ordinal) =>
+        _ when CliSubcommands.IsSubcommand(argument) =>
             Result<StartupArguments, string>.Success(this with { Subcommand = argument }),
         _ => Result<StartupArguments, string>.Failure("unknown option or subcommand: " + argument),
     };

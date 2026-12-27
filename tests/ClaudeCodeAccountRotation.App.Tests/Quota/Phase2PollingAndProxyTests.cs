@@ -3,8 +3,10 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Dashboard;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Endpoints;
@@ -290,7 +292,7 @@ public sealed class Phase2PollingAndProxyTests
 
         for (int attempt = 0; attempt < 50; attempt++)
         {
-            using WslReconciliationScheduler scheduler = new(coordinator, state, factory.Clock, NullLogger<WslReconciliationScheduler>.Instance);
+            using WslReconciliationScheduler scheduler = new(coordinator, banner => state.Publish(current => current with { HandOffBanner = banner }), factory.Clock, NullLogger<WslReconciliationScheduler>.Instance);
             scheduler.Trigger().ShouldBeTrue();
             scheduler.Dispose();
             await scheduler.CurrentRun.WaitAsync(TimeSpan.FromSeconds(10), Token);

@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
@@ -151,7 +152,7 @@ public sealed class ClaudeCliUsageAnswerTests
     public void TheLeadersDeadlineCoversTheCliReadAndTheEndpointFallback()
     {
         using HttpClient http = new();
-        App.Adapters.Peers.HttpPeerRotationInstance peer = new(Core.Switching.SideName.Wsl, http);
+        App.Adapters.Peers.HttpPeerRotationInstance peer = new(Core.Fleet.SideName.Wsl, http);
 
         peer.UsageReadTimeout.ShouldBeGreaterThan(ClaudeCliUsageReader.Bound + App.Adapters.Http.AnthropicEndpoints.RequestTimeout);
     }

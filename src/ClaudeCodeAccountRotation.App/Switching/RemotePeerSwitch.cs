@@ -2,8 +2,8 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Hosting;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Adapters.Peers;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -86,9 +86,9 @@ internal sealed partial class RemotePeerSwitch : IDisposable
         var peerProtocol = ProtocolVersion.FromWire(view.ProtocolVersion);
         bool compatible = peerProtocol.Value >= MinimumRemoteProtocolVersion
             && ProtocolVersion.Current.IsCompatibleWith(peerProtocol);
-        string? drift = string.Equals(view.AppVersion, AppComposition.Version, StringComparison.Ordinal)
+        string? drift = string.Equals(view.AppVersion, AppVersion.Current, StringComparison.Ordinal)
             ? null
-            : "remote app version " + view.AppVersion + " differs from local " + AppComposition.Version;
+            : "remote app version " + view.AppVersion + " differs from local " + AppVersion.Current;
         string detail = "incompatible wire protocol " + peerProtocol;
         if (compatible)
         {

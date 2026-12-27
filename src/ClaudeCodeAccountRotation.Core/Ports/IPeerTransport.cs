@@ -2,13 +2,6 @@ using ClaudeCodeAccountRotation.Core.Fleet;
 
 namespace ClaudeCodeAccountRotation.Core.Ports;
 
-public enum PeerTransportKind
-{
-    LocalMailbox,
-    DirectMesh,
-    OutboundRelay,
-}
-
 public sealed record PeerTransportRequest(
     TargetId Target,
     string Operation,

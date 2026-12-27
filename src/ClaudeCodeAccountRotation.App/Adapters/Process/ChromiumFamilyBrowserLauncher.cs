@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -56,12 +57,8 @@ internal sealed class ChromiumFamilyBrowserLauncher : IBrowserLauncher
         return Result<Unit, string>.Success(Unit.Value);
     }
 
-    internal static string WindowsVendorPath(BrowserFamily browser) => browser switch
-    {
-        BrowserFamily.Chrome => Path.Combine("Google", "Chrome"),
-        BrowserFamily.Edge => Path.Combine("Microsoft", "Edge"),
-        _ => Path.Combine("BraveSoftware", "Brave-Browser"),
-    };
+    internal static string WindowsVendorPath(BrowserFamily browser) =>
+        ChromiumLocalStateProfileReader.WindowsVendorPath(browser);
 
     internal static IReadOnlyList<string> KnownInstallPaths(BrowserFamily browser)
     {

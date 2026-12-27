@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.Core;
@@ -98,11 +97,11 @@ internal static partial class AutomationEndpoints
     {
         string preset = (JsonText.ReadString(body, "preset") ?? current.Preset).Trim().ToLowerInvariant();
         string mode = (JsonText.ReadString(body, "mode") ?? JsonText.ReadString(body, "theme") ?? current.Mode).Trim().ToLowerInvariant();
-        int accentHue = JsonText.Int(body, "accentHue") ?? current.AccentHue;
+        int accentHue = JsonText.ReadInt32(body, "accentHue") ?? current.AccentHue;
         string shell = (JsonText.ReadString(body, "shell") ?? current.Shell).Trim().ToLowerInvariant();
         string density = (JsonText.ReadString(body, "density") ?? current.Density).Trim().ToLowerInvariant();
         string typography = (JsonText.ReadString(body, "typography") ?? current.Typography).Trim().ToLowerInvariant();
-        int radiusLg = JsonText.Int(body, "radiusLg") ?? current.RadiusLg;
+        int radiusLg = JsonText.ReadInt32(body, "radiusLg") ?? current.RadiusLg;
 
         if (!UiPreferencesOptions.AllowedPresets.Contains(preset, StringComparer.OrdinalIgnoreCase))
         {
@@ -146,11 +145,11 @@ internal static partial class AutomationEndpoints
     {
         bool apiKeyAuto = JsonText.Bool(body, "apiKeyAutoRotationEnabled") ?? current.ApiKeyAutoRotationEnabled;
         bool oauthAuto = JsonText.Bool(body, "oauthCiAutoRotationEnabled") ?? current.OAuthCiAutoRotationEnabled;
-        int rotateThreshold = JsonText.Int(body, "rotateThresholdPercent") ?? current.RotateThresholdPercent;
+        int rotateThreshold = JsonText.ReadInt32(body, "rotateThresholdPercent") ?? current.RotateThresholdPercent;
         bool requeue = JsonText.Bool(body, "requeueLimitFailedRuns") ?? current.RequeueLimitFailedRuns;
         bool avoidLocal = JsonText.Bool(body, "avoidLocalLiveHolders") ?? current.AvoidLocalLiveHolders;
-        int staleMinutes = JsonText.Int(body, "staleThresholdMinutes") ?? current.StaleThresholdMinutes;
-        int burnNowHours = JsonText.Int(body, "burnNowWindowHours") ?? current.BurnNowWindowHours;
+        int staleMinutes = JsonText.ReadInt32(body, "staleThresholdMinutes") ?? current.StaleThresholdMinutes;
+        int burnNowHours = JsonText.ReadInt32(body, "burnNowWindowHours") ?? current.BurnNowWindowHours;
         bool allowMcpSmartRotate = JsonText.Bool(body, "allowMcpSmartRotate") ?? current.AllowMcpSmartRotate;
         string? webhookUrl = current.WebhookEndpoint;
         if (body.ContainsKey("webhookUrl"))

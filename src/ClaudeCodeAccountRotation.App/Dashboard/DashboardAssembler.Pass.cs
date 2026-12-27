@@ -1,5 +1,5 @@
 using System.Globalization;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 
 namespace ClaudeCodeAccountRotation.App.Dashboard;
 

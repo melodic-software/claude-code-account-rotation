@@ -1,10 +1,10 @@
 using System.Collections.Immutable;
 using ClaudeCodeAccountRotation.App.Accounts;
-using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 
@@ -31,7 +31,7 @@ internal sealed record DashboardView(
     IReadOnlyList<RemotePeerDashboardView>? RemotePeers = null,
     string? LocalSide = null,
     IReadOnlyList<CiLaneAttributionSummary>? CiLaneAttribution = null,
-    IReadOnlyList<SideEndpoints.SideLineView>? Sides = null,
+    IReadOnlyList<SideLineView>? Sides = null,
     CiRecommendationsView? CiRecommendations = null);
 
 internal sealed record CiRolePicksView(
@@ -388,6 +388,16 @@ internal sealed record DashboardSnapshot(
             ? this with { PreSwitchWindows = null }
             : this;
 }
+
+internal sealed record SideLineView(
+    string Side,
+    bool Online,
+    string? LiveAccount,
+    string Detail,
+    bool CanStart,
+    string? VersionDrift = null,
+    string? MachineLabel = null,
+    string? Version = null);
 
 internal sealed class DashboardState
 {

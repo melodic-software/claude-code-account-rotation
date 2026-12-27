@@ -1,9 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Cli;
-using ClaudeCodeAccountRotation.App.Endpoints;
-using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Mcp;
@@ -112,7 +109,7 @@ internal sealed class McpStdioServer(
             return ErrorResponse(id, InvalidParamsCode, built.Error);
         }
 
-        CliCommands.CliRequest mcpRequest = built.Value with { Actor = AssignEndpoints.McpClientHeaderValue };
+        CliCommands.CliRequest mcpRequest = built.Value with { Actor = AppHeaders.McpClientHeaderValue };
         Result<CliCommands.CliResponse, string> answer = await CliCommands.SendAsync(client, url, token, mcpRequest, cancellationToken);
         if (answer.IsFailure)
         {
@@ -131,7 +128,7 @@ internal sealed class McpStdioServer(
         toolName switch
         {
             "get_status" => ReadRequest(CliCommands.BuildStatusPath(JsonText.ReadString(args, "machine")), JsonText.ReadString(args, "ifNoneMatch")),
-            "get_diagnostics" => ReadRequest(CliCommands.BuildDiagnosticsPath(JsonText.ReadString(args, "machine"), JsonText.Int(args, "limit"))),
+            "get_diagnostics" => ReadRequest(CliCommands.BuildDiagnosticsPath(JsonText.ReadString(args, "machine"), JsonText.ReadInt32(args, "limit"))),
             "get_burn_plan" => ReadRequest("/api/recommendations"),
             "get_recent_actions" => ReadRequest(CliCommands.BuildQueryPath("/api/actions", LimitOf(args), ("traceId", JsonText.ReadString(args, "traceId")))),
             "get_traces" => ReadRequest(CliCommands.BuildQueryPath("/api/traces", LimitOf(args), ("traceId", JsonText.ReadString(args, "traceId")))),
@@ -153,7 +150,7 @@ internal sealed class McpStdioServer(
         Result<CliCommands.CliRequest, string>.Success(new CliCommands.CliRequest(HttpMethod.Get, path, null, ifNoneMatch));
 
     private static (string Key, string? Value) LimitOf(JsonObject args) =>
-        ("limit", CliCommands.FormatPositiveInt(JsonText.Int(args, "limit")));
+        ("limit", CliCommands.FormatPositiveInt(JsonText.ReadInt32(args, "limit")));
 
     private static Result<CliCommands.CliRequest, string> BuildSmartRotateToolRequest(JsonObject args)
     {
@@ -182,7 +179,7 @@ internal sealed class McpStdioServer(
                 HttpMethod.Post,
                 "/api/ci/smart-rotate",
                 allowed,
-                ClientSource: AssignEndpoints.McpClientHeaderValue));
+                ClientSource: AppHeaders.McpClientHeaderValue));
 
         void CopyIfPresent(string key)
         {
@@ -212,7 +209,7 @@ internal sealed class McpStdioServer(
         ["serverInfo"] = new JsonObject
         {
             ["name"] = "claude-code-account-rotation",
-            ["version"] = AppComposition.Version,
+            ["version"] = AppVersion.Current,
         },
     };
 

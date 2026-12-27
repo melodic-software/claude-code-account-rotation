@@ -37,6 +37,12 @@ public sealed record CredentialPair
 
     public const string LacksTokensReason = "credential file lacks accessToken or refreshToken";
 
+    public static bool IsTokenAbsence(Exception exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+        return exception.Message.Contains(LacksTokensReason, StringComparison.Ordinal);
+    }
+
     public static bool IsLoggedOut(JsonObject raw)
     {
         ArgumentNullException.ThrowIfNull(raw);

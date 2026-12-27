@@ -4,7 +4,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Adapters.Peers;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -589,7 +590,7 @@ internal sealed partial class ParkedFamilyHandoffService
 
             OAuthAccountBlock? stateBlock = await _stateFile.ReadAccountBlockAsync(cancellationToken);
             WindowsHold liveHold = await ResolveLiveHoldAsync(stateBlock, livePair, cancellationToken);
-            IReadOnlyList<SessionFamilySlotDetail> existingSlots = await SessionFamilyStore.ReadSlotsAsync(
+            IReadOnlyList<SessionFamilySlotDetail> existingSlots = await SessionFamilySlotReader.ReadSlotsAsync(
                 email,
                 accountFolder,
                 liveHold,
@@ -650,7 +651,7 @@ internal sealed partial class ParkedFamilyHandoffService
             }
         }
 
-        IReadOnlyList<SessionFamilySlotDetail> slots = await SessionFamilyStore.ReadSlotsAsync(
+        IReadOnlyList<SessionFamilySlotDetail> slots = await SessionFamilySlotReader.ReadSlotsAsync(
             email,
             accountFolder,
             liveHold,

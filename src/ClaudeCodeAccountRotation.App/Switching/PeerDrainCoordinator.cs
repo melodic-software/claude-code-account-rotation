@@ -1,22 +1,12 @@
 using System.Security.Cryptography;
 using System.Text;
-using ClaudeCodeAccountRotation.App.Endpoints;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
+using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Extensions.Hosting;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
-
-internal interface IPeerDrainClient
-{
-    string Name { get; }
-
-    Task<Result<PeerDrainPrepareResult, string>> PrepareAsync(CancellationToken cancellationToken);
-
-    Task<Result<PeerDrainCommitResult, string>> CommitAsync(string token, CancellationToken cancellationToken);
-
-    Task<Result<Unit, string>> CancelAsync(string token, CancellationToken cancellationToken);
-}
 
 internal sealed class PeerDrainCoordinator : IDisposable
 {
@@ -24,7 +14,7 @@ internal sealed class PeerDrainCoordinator : IDisposable
 
     private readonly CredentialMutationGate _gate;
     private readonly Func<CancellationToken, Task<bool>> _isJournalOpen;
-    private readonly AssignJobs? _assignJobs;
+    private readonly IAssignAdmissionGate? _assignJobs;
     private readonly TimeProvider _clock;
     private readonly IHostApplicationLifetime _lifetime;
     private readonly SemaphoreSlim _prepareGate = new(1, 1);
@@ -36,7 +26,7 @@ internal sealed class PeerDrainCoordinator : IDisposable
     public PeerDrainCoordinator(
         CredentialMutationGate gate,
         Func<CancellationToken, Task<bool>> isJournalOpen,
-        AssignJobs? assignJobs,
+        IAssignAdmissionGate? assignJobs,
         TimeProvider clock,
         IHostApplicationLifetime lifetime)
     {

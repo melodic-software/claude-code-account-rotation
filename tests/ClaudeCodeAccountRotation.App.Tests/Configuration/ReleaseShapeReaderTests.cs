@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Platform;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.App.Tests.Switching;
@@ -12,6 +14,7 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
+using ClaudeCodeAccountRotation.Core.Routing;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -165,7 +168,7 @@ public sealed class ReleaseShapeReaderTests : IDisposable
                 folders,
                 new ClaudeStateFile(stateFilePath),
                 new SharedStoreSlots(profilesRoot, enabled: false, _gate, logins, NullLogger<SharedStoreSlots>.Instance),
-                new RecoveryFiles(options, pairs, folders, new QuotaState(), NullLogger<RecoveryFiles>.Instance)),
+                new RecoveryFiles(options.AppDataDirectory, pairs, folders, new QuotaState(), NullLogger<RecoveryFiles>.Instance, TimeProvider.System)),
             new SwitchGuards(_gate, logins, policy, new QuotaState(), options, TimeProvider.System),
             new SwitchJournal(appData),
             new CannedAuthStatus(),

@@ -1,6 +1,6 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -121,7 +121,8 @@ internal sealed partial class LiveDirectorySwitch
             live, incoming.Profile, liveCredentials, incoming.Credentials, policy, journalOpen, liveOwner?.Email, _options.ProfilesRoot, now, targetStranded,
             incoming.State, outgoing.InTransit, outgoing.HoldsPair,
             TargetLoginDead: _quota.IsLoginDead(target, incoming.Credentials?.Fingerprint, now),
-            OutgoingFolderPathOverride: outgoing.Path));
+            OutgoingFolderPathOverride: outgoing.Path,
+            CaseInsensitivePaths: OperatingSystem.IsWindows()));
         return planned.IsFailure
             ? Result<PlannedSwitch, SwitchRefusal>.Failure(planned.Error)
             : Result<PlannedSwitch, SwitchRefusal>.Success(new PlannedSwitch(
@@ -153,7 +154,7 @@ internal sealed partial class LiveDirectorySwitch
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<SessionFamilySlotDetail> families = await SessionFamilyStore.ReadSlotsAsync(
+        IReadOnlyList<SessionFamilySlotDetail> families = await SessionFamilySlotReader.ReadSlotsAsync(
             target.Email, target.FolderPath, hold, _slots, cancellationToken);
         SessionFamilySelector.SelectionContext selectionContext = new(_pairs, _recovery, _logins, _quota, now);
         SessionFamilySlotDetail? selected = await SessionFamilySelector.PickParkedAsync(
@@ -187,7 +188,7 @@ internal sealed partial class LiveDirectorySwitch
 
         string slot = _sessionFamilies.SlotPathFor(account, hold.EffectiveSessionFamily);
         bool inTransit = _slots.HasTransitFile(slot);
-        if (SwitchPlanner.SameDirectory(slot, incomingFolder))
+        if (SwitchPlanner.SameDirectory(slot, incomingFolder, caseInsensitive: OperatingSystem.IsWindows()))
         {
             return new OutgoingSlot(slot, inTransit, HoldsPair: true, OlderFamily: null);
         }

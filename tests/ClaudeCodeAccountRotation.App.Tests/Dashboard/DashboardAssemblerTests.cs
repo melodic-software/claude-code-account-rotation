@@ -2,15 +2,15 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Dashboard;
-using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Adapters;
 using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Quota;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -1341,7 +1341,7 @@ public sealed class DashboardAssemblerTests
         _ = await factory.ParkedProfileAsync(ParkedEmail, "refresh-parked", TestContext.Current.CancellationToken);
         await factory.HeldProfileAsync(
             HeldEmail,
-            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-held").Fingerprint, _teeCapturedAt),
+            new Core.Switching.HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-held").Fingerprint, _teeCapturedAt),
             TestContext.Current.CancellationToken);
         return factory;
     }
@@ -1352,7 +1352,7 @@ public sealed class DashboardAssemblerTests
         string folder = Path.Combine(factory.ProfilesRoot, email);
         await HolderRecordFile.WriteAsync(
             folder,
-            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-parked").Fingerprint, _teeCapturedAt),
+            new Core.Switching.HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-parked").Fingerprint, _teeCapturedAt),
             TestContext.Current.CancellationToken);
         string mailbox = FileSystemCredentialPairStore.MailboxPath(factory.ProfilesRoot, SideName.Wsl);
         Directory.CreateDirectory(mailbox);
@@ -1379,7 +1379,7 @@ public sealed class DashboardAssemblerTests
                 AccountEmail.Parse(email).Value,
                 CredentialFiles.Pair("refresh-held").Fingerprint,
                 Path.Combine(factory.ProfilesRoot, email),
-                WslSwitchStep.ExportVerified,
+                Core.Switching.WslSwitchStep.ExportVerified,
                 _teeCapturedAt),
             token);
     }

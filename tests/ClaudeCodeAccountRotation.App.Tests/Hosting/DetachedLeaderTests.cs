@@ -7,6 +7,7 @@ using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
@@ -178,7 +179,7 @@ public sealed class DetachedLeaderTests : IDisposable
 
         public int Id => 4242;
 
-        public bool Stop(TimeSpan wait)
+        public bool TryStop(TimeSpan wait)
         {
             StopRequested = true;
             return Stops;

@@ -2,16 +2,16 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.Process;
-using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
+using ClaudeCodeAccountRotation.Core.Routing;
 using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Accounts;
@@ -422,7 +422,7 @@ internal sealed partial class CiFailoverCoordinator(
             if (rateLimited)
             {
                 return Result<RotationPlan, SmartRotateResult>.Failure(
-                    Refuse(context.Request, "CostGateUnreadable", error ?? GhApiReader.RateLimitMessage, skippedRoles: rolePrefixes) with { RateLimited = true });
+                    Refuse(context.Request, "CostGateUnreadable", error ?? IGhApiReader.RateLimitMessage, skippedRoles: rolePrefixes) with { RateLimited = true });
             }
 
             if (runningOrgs.Count == 0 && !writesToken)
