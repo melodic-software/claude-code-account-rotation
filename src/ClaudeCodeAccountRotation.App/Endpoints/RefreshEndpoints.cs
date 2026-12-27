@@ -55,13 +55,22 @@ internal static class RefreshEndpoints
                 return refused;
             }
 
-            Task run = state.CurrentRun;
-            using var ceiling = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            bool finished = await Task.WhenAny(run, delay(CiRoleWait, ceiling.Token)) == run;
-            await ceiling.CancelAsync();
+            (bool finished, long elapsedMs, int waitLimitSeconds) = await WaitBoundedAsync(
+                state,
+                CiRoleWait,
+                delay,
+                timeProvider,
+                cancellationToken);
 
             return Results.Json(
-                CiUsageReport.For(finished, await rosterFile.ReadAsync(cancellationToken), state, timeProvider.GetUtcNow(), all == true),
+                CiUsageReport.For(
+                    finished,
+                    await rosterFile.ReadAsync(cancellationToken),
+                    state,
+                    timeProvider.GetUtcNow(),
+                    all == true,
+                    elapsedMs,
+                    waitLimitSeconds),
                 statusCode: finished ? StatusCodes.Status200OK : StatusCodes.Status202Accepted);
         });
 
@@ -119,17 +128,20 @@ internal static class RefreshEndpoints
             return refused;
         }
 
-        Task run = state.CurrentRun;
-        using var ceiling = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         CiRoleWaitDelay? delay = provider.GetService<CiRoleWaitDelay>();
-        Task timeoutTask = delay is null ? Task.Delay(DefaultBoundedWait, ceiling.Token) : delay(DefaultBoundedWait, ceiling.Token);
-        bool finished = await Task.WhenAny(run, timeoutTask) == run;
-        await ceiling.CancelAsync();
+        (bool finished, long elapsedMs, int waitLimitSeconds) = await WaitBoundedAsync(
+            state,
+            DefaultBoundedWait,
+            delay,
+            timeProvider,
+            cancellationToken);
         return Results.Json(
             new
             {
                 started = true,
                 finished,
+                elapsedMs,
+                waitLimitSeconds,
                 summary = state.LastPassSummary?.ToDictionary(static pair => pair.Key.ToString(), static pair => pair.Value),
             },
             statusCode: finished ? StatusCodes.Status200OK : StatusCodes.Status202Accepted);
@@ -163,22 +175,43 @@ internal static class RefreshEndpoints
             return refused;
         }
 
-        Task run = state.CurrentRun;
-        using var ceiling = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         CiRoleWaitDelay? delay = provider.GetService<CiRoleWaitDelay>();
-        Task timeoutTask = delay is null ? Task.Delay(DefaultBoundedWait, ceiling.Token) : delay(DefaultBoundedWait, ceiling.Token);
-        bool finished = await Task.WhenAny(run, timeoutTask) == run;
-        await ceiling.CancelAsync();
+        (bool finished, long elapsedMs, int waitLimitSeconds) = await WaitBoundedAsync(
+            state,
+            DefaultBoundedWait,
+            delay,
+            timeProvider,
+            cancellationToken);
         RefreshOutcome? outcome = state.OutcomeFor(target);
         return Results.Json(
             new
             {
                 started = true,
                 finished,
+                elapsedMs,
+                waitLimitSeconds,
                 email = target.Value,
                 refresh = DashboardAssembler.Refresh(outcome),
             },
             statusCode: finished ? StatusCodes.Status200OK : StatusCodes.Status202Accepted);
+    }
+
+    private static async Task<(bool Finished, long ElapsedMs, int WaitLimitSeconds)> WaitBoundedAsync(
+        QuotaState state,
+        TimeSpan limit,
+        CiRoleWaitDelay? delay,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
+    {
+        Task run = state.CurrentRun;
+        long started = timeProvider.GetTimestamp();
+        using var ceiling = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task timeoutTask = delay is null ? Task.Delay(limit, ceiling.Token) : delay(limit, ceiling.Token);
+        bool finished = await Task.WhenAny(run, timeoutTask) == run;
+        await ceiling.CancelAsync();
+        long elapsedMs = Math.Max(0L, (long)timeProvider.GetElapsedTime(started).TotalMilliseconds);
+        int waitLimitSeconds = (int)Math.Ceiling(limit.TotalSeconds);
+        return (finished, elapsedMs, waitLimitSeconds);
     }
 
     internal static IResult Start(QuotaRefreshWorker worker, QuotaState state, TimeProvider timeProvider, RefreshRequest request) =>

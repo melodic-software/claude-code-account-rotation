@@ -15,7 +15,7 @@ Source: [Program.cs](src/ClaudeCodeAccountRotation.App/Program.cs), [StartupArgu
 | `claude-code-account-rotation plan [--json]` | Reads `GET /api/recommendations` from the running leader to print the SSOT burn-order plan |
 | `claude-code-account-rotation rotate-ci [--account <email>] [--roles <csv>] [--role <name>] [--dry-run] [--force] [--requeue] [--no-requeue] [--allow-overlap]` | Calls `POST /api/ci/smart-rotate` on the running leader to preview or execute burn-order CI failover |
 | `claude-code-account-rotation diagnostics [--limit <n>] [--json]` | Reads `GET /api/diagnostics` from the running leader's in-memory structured ring buffer |
-| `claude-code-account-rotation mcp [--config <path>]` | Runs a stdio JSON-RPC 2.0 MCP server exposing `get_status`, `get_diagnostics`, `get_burn_plan`, `refresh_account`, and `smart_rotate_ci` backed by the running leader |
+| `claude-code-account-rotation mcp [--config <path>]` | Runs a stdio JSON-RPC 2.0 MCP server exposing `get_status`, `get_burn_plan`, `get_telemetry`, `refresh_account`, and `smart_rotate_ci` backed by the running leader |
 | `claude-code-account-rotation --version` | Prints informational version and exits `0` |
 | `claude-code-account-rotation --help` | Prints CLI usage and exits `0` |
 
