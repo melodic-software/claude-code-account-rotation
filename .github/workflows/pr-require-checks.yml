@@ -149,7 +149,7 @@ jobs:
 
   ci-status:
     name: CI Status
-    if: ${{ !cancelled() }}
+    if: always()
     needs:
       - detect-changes
       - build-and-test
