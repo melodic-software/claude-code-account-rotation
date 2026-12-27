@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
@@ -581,12 +582,13 @@ public sealed class PeerTests
     {
         using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
         {
+            string x64Binary = Path.Combine(prepared.Install, "claude-code-account-rotation-linux-x64");
             string arm64Binary = Path.Combine(prepared.Install, "claude-code-account-rotation-linux-arm64");
             string fakeBin = Path.Combine(prepared.Root, "fake-bin");
             Directory.CreateDirectory(fakeBin);
             string fakeUname = Path.Combine(fakeBin, "uname");
             await WriteScriptAsync(fakeUname, ["printf '%s\\n' aarch64"], TestContext.Current.CancellationToken);
-            await WriteSiblingBinaryAsync(prepared.Binary, "x64-binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
+            await WriteSiblingBinaryAsync(x64Binary, "x64-binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
             await WriteSiblingBinaryAsync(arm64Binary, "arm64-binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
 
             WrapperRun run = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken, pathPrefix: fakeBin);
@@ -604,12 +606,13 @@ public sealed class PeerTests
     {
         using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
         {
+            string x64Binary = Path.Combine(prepared.Install, "claude-code-account-rotation-linux-x64");
             string neutralBinary = Path.Combine(prepared.Install, "claude-code-account-rotation");
             string fakeBin = Path.Combine(prepared.Root, "fake-bin");
             Directory.CreateDirectory(fakeBin);
             string fakeUname = Path.Combine(fakeBin, "uname");
             await WriteScriptAsync(fakeUname, ["printf '%s\\n' aarch64"], TestContext.Current.CancellationToken);
-            await WriteSiblingBinaryAsync(prepared.Binary, "x64-binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
+            await WriteSiblingBinaryAsync(x64Binary, "x64-binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
             await WriteSiblingBinaryAsync(neutralBinary, "neutral-binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
 
             WrapperRun run = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken, pathPrefix: fakeBin);
@@ -647,7 +650,7 @@ public sealed class PeerTests
         Directory.CreateDirectory(appData);
         string wrapper = Path.Combine(install, "claude-code-account-rotation-follower-log");
         File.Copy(WrapperSource(), wrapper);
-        string binary = Path.Combine(install, "claude-code-account-rotation-linux-x64");
+        string binary = Path.Combine(install, HostLinuxBinaryName());
         string argvPath = Path.Combine(root, "argv");
         string witnessPath = Path.Combine(root, "witness");
         string configPath = Path.Combine(root, "follower.json");
@@ -657,6 +660,11 @@ public sealed class PeerTests
             cancellationToken);
         return new PreparedWrapper(root, appData, wrapper, binary, argvPath, witnessPath, configPath);
     }
+
+    private static string HostLinuxBinaryName() =>
+        RuntimeInformation.ProcessArchitecture == Architecture.Arm64
+            ? "claude-code-account-rotation-linux-arm64"
+            : "claude-code-account-rotation-linux-x64";
 
     private static void DeleteLogs(string appData)
     {
