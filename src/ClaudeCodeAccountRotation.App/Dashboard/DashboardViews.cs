@@ -186,7 +186,8 @@ internal sealed record AccountCardView(
     IReadOnlyList<RemoteSwitchTargetView>? RemoteTargets = null,
     IReadOnlyList<string>? BrowserProfileSharedWith = null,
     bool IsBurnNow = false,
-    int? BurnOrderRank = null);
+    int? BurnOrderRank = null,
+    bool IsInUse = false);
 
 internal sealed record RosterEntryView(
     string Email,

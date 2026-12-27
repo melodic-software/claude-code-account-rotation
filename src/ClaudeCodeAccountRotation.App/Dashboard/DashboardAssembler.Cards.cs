@@ -152,6 +152,7 @@ internal sealed partial class DashboardAssembler
                 LimitedModel = item.LimitedModel,
                 IsBurnNow = item.IsBurnNow,
                 BurnOrderRank = index + 1,
+                IsInUse = item.IsInUse,
             });
         }
 

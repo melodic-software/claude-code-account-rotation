@@ -469,8 +469,14 @@ export function spent(account) {
 }
 
 export function groupOf(account) {
-  if (account.standing === "unread" && (account.isLive || account.heldAway)) {
-    return "unread-in-use";
+  if (account.standing === "unread") {
+    const inUse =
+      typeof account.isInUse === "boolean"
+        ? account.isInUse
+        : Boolean(account.isLive || account.heldAway);
+    if (inUse) {
+      return "unread-in-use";
+    }
   }
   return account.standing;
 }

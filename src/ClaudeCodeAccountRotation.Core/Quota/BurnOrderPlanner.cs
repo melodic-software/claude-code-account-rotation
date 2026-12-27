@@ -218,7 +218,6 @@ public static class BurnOrderPlanner
 
     private static bool CanBackCi(BurnCandidate candidate, CiSecretNeeds needs) =>
         !candidate.IsPaused
-        && !candidate.CliLoggedOut
         && (!needs.CiToken || candidate.HasStoredCiToken)
         && (!needs.ApiKey || (candidate.HasStoredApiKey && !candidate.ApiCreditExhausted));
 

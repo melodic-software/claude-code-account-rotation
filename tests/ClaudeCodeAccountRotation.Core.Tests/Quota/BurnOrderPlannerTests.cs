@@ -214,4 +214,41 @@ public sealed class BurnOrderPlannerTests
             conflictPolicy: ConflictPolicy.AvoidLiveHolders)
             .ShouldBe(usable.Email);
     }
+
+    [Fact]
+    public void CliLoggedOutSuppressesInteractiveBurnNowWithoutBlockingStoredCiSecretPicks()
+    {
+        BurnCandidate loggedOut = new(
+            Email("loggedout-ci@example.com"),
+            IsPaused: false,
+            [Weekly(20, TimeSpan.FromHours(18))],
+            HasCredentials: false,
+            IsLive: false,
+            CliLoggedOut: true,
+            HasStoredCiToken: true,
+            HasStoredApiKey: true,
+            InUse: true);
+        FleetHolder[] holders = [new(loggedOut.Email, "desktop-01", "windows", Online: true, IsLocal: true)];
+
+        IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder([loggedOut], holders, _now);
+        ranked[0].IsBurnNow.ShouldBeFalse();
+
+        BurnOrderPlanner.SelectNextCiAccount(
+            [loggedOut],
+            holders,
+            excluded: null,
+            _now,
+            conflictPolicy: ConflictPolicy.AvoidLiveHolders,
+            needs: new CiSecretNeeds(CiToken: true, ApiKey: true))
+            .ShouldBeNull();
+
+        BurnOrderPlanner.SelectNextCiAccount(
+            [loggedOut],
+            holders,
+            excluded: null,
+            _now,
+            conflictPolicy: ConflictPolicy.AllowOverlap,
+            needs: new CiSecretNeeds(CiToken: true, ApiKey: true))
+            .ShouldBe(loggedOut.Email);
+    }
 }

@@ -206,15 +206,22 @@ test("domain.js omits duplicated client-side isBurnNow and ledger-grid projects 
   const { arrange } = await loadMod("roles.js");
   const arranged = arrange(
     [
-      makeAccount("usable@example.com", { standing: "usable" }),
-      makeAccount("mmm-offline@example.com", { standing: "unread", heldAway: true }),
+      makeAccount("usable@example.com", { standing: "usable", isInUse: false }),
+      makeAccount("mmm-offline@example.com", { standing: "unread", heldAway: true, isInUse: true }),
+      makeAccount("rrr-remote@example.com", {
+        standing: "unread",
+        isLive: false,
+        heldAway: false,
+        isInUse: true,
+      }),
       makeAccount("zzz-loggedout@example.com", {
         standing: "unread",
         isLive: true,
         cliLoggedOut: "The CLI logged out.",
+        isInUse: true,
       }),
-      makeAccount("exhausted@example.com", { standing: "exhausted" }),
-      makeAccount("aaa-idle@example.com", { standing: "unread" }),
+      makeAccount("exhausted@example.com", { standing: "exhausted", isInUse: false }),
+      makeAccount("aaa-idle@example.com", { standing: "unread", isInUse: false }),
     ],
     { order: "burn", show: "all", group: true },
     NOW,
@@ -225,7 +232,7 @@ test("domain.js omits duplicated client-side isBurnNow and ledger-grid projects 
     headings.map((heading) => [heading.key, heading.count]),
     [
       ["usable", 1],
-      ["unread-in-use", 2],
+      ["unread-in-use", 3],
       ["exhausted", 1],
       ["unread", 1],
     ],
