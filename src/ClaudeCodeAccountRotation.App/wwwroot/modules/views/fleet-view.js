@@ -510,6 +510,7 @@ function readOptionalEndpoint(api, path, signal) {
 }
 
 export function createFleetView() {
+  /** @type {any} */
   let config = null;
   let configError = "";
   let loading = false;
@@ -517,25 +518,38 @@ export function createFleetView() {
   let reloadQueuedBackground = true;
   let nextRetryAt = 0;
   let bundlePreviewOpen = false;
+  /** @type {any} */
   let draftMachineLabel = null;
+  /** @type {any} */
   let lastRerender = null;
+  /** @type {any} */
   let lastBackgroundRerender = null;
+  /** @type {any} */
   let lastOnAutomationChanged = null;
+  /** @type {any} */
   let lastApi = null;
+  /** @type {any} */
   let diagData = null;
   let diagError = "";
   let diagLoading = false;
   let diagReloadQueued = false;
   let diagReloadBackground = true;
+  /** @type {any} */
   let actionsData = null;
+  /** @type {any} */
   let tracesData = null;
+  /** @type {any} */
   let selectedTraceId = null;
+  /** @type {any} */
   let traceDetail = null;
+  /** @type {AbortController | null} */
   let traceAbort = null;
   let traceGen = 0;
+  /** @type {any} */
   let statusData = null;
   let statusError = "";
   let statusLoading = false;
+  /** @type {AbortController | null} */
   let statusAbort = null;
   let statusGen = 0;
   const testResults = {};

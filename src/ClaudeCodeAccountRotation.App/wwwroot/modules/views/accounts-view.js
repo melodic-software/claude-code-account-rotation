@@ -311,30 +311,34 @@ async function submitDeleteOldCreds(api, paths, actionKey) {
     return true;
   } catch (error) {
     if (!handledOutcome) {
-      api.showToast(
-        `Could not delete the selected old credential files: ${String(error?.message || error)}`,
-        "error",
-      );
+      const reason = error instanceof Error ? error.message : String(error);
+      api.showToast(`Could not delete the selected old credential files: ${reason}`, "error");
     }
     return false;
   }
 }
 
 export function createAccountsView() {
+  /** @type {any} */
   let oldCreds = null;
   let oldCredsLoaded = false;
+  /** @type {AbortController | null} */
   let oldCredsAbort = null;
   let oldCredsGen = 0;
+  /** @type {any} */
   let historyState = null;
   let historyLoaded = false;
   let historyTailLoaded = false;
   let historyFilter = "";
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let historyFilterTimer = null;
   let historyLoadingMore = false;
   let historyGen = 0;
   let invalidationInFlight = false;
   let invalidationQueued = false;
+  /** @type {any} */
   let lastApi = null;
+  /** @type {any} */
   let lastBackgroundRerender = null;
   const selectedOldCredPaths = new Set();
 
@@ -646,7 +650,7 @@ export function createAccountsView() {
       }
       list.replaceChildren();
       populateHistoryList(list, historyState, historyFilter, () => {
-        clearTimeout(historyFilterTimer);
+        clearTimeout(historyFilterTimer ?? undefined);
         historyFilter = "";
         filterInput.value = "";
         refreshHistoryList();
@@ -656,7 +660,7 @@ export function createAccountsView() {
 
     filterInput.addEventListener("input", () => {
       historyFilter = filterInput.value;
-      clearTimeout(historyFilterTimer);
+      clearTimeout(historyFilterTimer ?? undefined);
       historyFilterTimer = setTimeout(refreshHistoryList, HISTORY_FILTER_DEBOUNCE_MS);
     });
     toolbar.appendChild(filterInput);
@@ -682,7 +686,7 @@ export function createAccountsView() {
   }
 
   function render(ctx) {
-    clearTimeout(historyFilterTimer);
+    clearTimeout(historyFilterTimer ?? undefined);
     const {
       dashboard,
       sides,

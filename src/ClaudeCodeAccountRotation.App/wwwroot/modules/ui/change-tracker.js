@@ -188,6 +188,7 @@ function stampTemporaryAttr(node, attrSpec, durationMs, timerSet) {
   const { dataKey, attrName, value } = attrSpec;
   setAttr(node, dataKey, attrName, value);
   let cleared = false;
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
   function cleanup() {
     if (cleared) {
@@ -195,7 +196,7 @@ function stampTemporaryAttr(node, attrSpec, durationMs, timerSet) {
     }
     cleared = true;
     if (timer !== null) {
-      clearTimeout(timer);
+      clearTimeout(timer ?? undefined);
       timerSet?.delete(timer);
     }
     clearAttr(node, dataKey, attrName);
@@ -387,7 +388,7 @@ export function createChangeTracker(options = {}) {
 
   function clearActiveTimers() {
     for (const timer of activeTimers) {
-      clearTimeout(timer);
+      clearTimeout(timer ?? undefined);
     }
     activeTimers.clear();
   }

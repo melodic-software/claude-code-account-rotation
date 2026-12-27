@@ -164,6 +164,7 @@ export function buildLoginCodePanel(email, session, api, onDone) {
   panel.appendChild(status);
 
   let settled = false;
+  /** @type {any} */
   let cancelBtn = null;
   const restartFn = session.sessionFamily ? api.startTokenFamilyLogin : api.startLogin;
   const { form, code, submit, cancel } = buildCodeForm(async () => {
@@ -218,7 +219,7 @@ function waitWithAbort(ms, signal) {
   }
   return new Promise((resolve) => {
     const done = (ok) => {
-      clearTimeout(timer);
+      clearTimeout(timer ?? undefined);
       signal?.removeEventListener?.("abort", onAbort);
       resolve(ok);
     };

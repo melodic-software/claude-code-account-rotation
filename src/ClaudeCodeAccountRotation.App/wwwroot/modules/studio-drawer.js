@@ -383,14 +383,23 @@ export function createStudioDrawer(host, options = {}) {
   let savedPolicy = parseAutomationPolicy(DEFAULT_AUTOMATION_POLICY);
   let uiDirty = false;
   const dirtyPolicyKeys = new Set();
+  /** @type {any} */
   let lastState = null;
+  /** @type {any} */
   let openerEl = null;
+  /** @type {any} */
   let backdrop = null;
+  /** @type {any} */
   let drawer = null;
+  /** @type {any} */
   let bodyEl = null;
+  /** @type {any} */
   let closeBtn = null;
+  /** @type {any} */
   let saveBtn = null;
+  /** @type {any} */
   let dirtyPill = null;
+  /** @type {any} */
   let controls = null;
   const lifecycle = typeof AbortController === "function" ? new AbortController() : null;
 

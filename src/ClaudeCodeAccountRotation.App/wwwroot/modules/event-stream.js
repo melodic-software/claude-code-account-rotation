@@ -66,13 +66,16 @@ export function createEventStream(options = {}) {
   const win = options.win ?? (typeof window === "undefined" ? null : window);
   const doc = options.doc ?? (typeof document === "undefined" ? null : document);
 
+  /** @type {any} */
   let source = null;
   let connected = false;
   let hasConnectedOnce = false;
   let sawError = false;
   let stopped = false;
   let listenersBound = false;
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let debounceTimer = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
   let reconnectTimer = null;
   let reconnectAttempt = 0;
   const pendingTypes = new Set();
@@ -89,7 +92,7 @@ export function createEventStream(options = {}) {
 
   function schedule(eventType) {
     pendingTypes.add(eventType);
-    clearTimeout(debounceTimer);
+    clearTimeout(debounceTimer ?? undefined);
     debounceTimer = setTimeout(flush, debounceMs);
   }
 
@@ -152,7 +155,7 @@ export function createEventStream(options = {}) {
   }
 
   function handleOpen() {
-    clearTimeout(reconnectTimer);
+    clearTimeout(reconnectTimer ?? undefined);
     reconnectTimer = null;
     reconnectAttempt = 0;
     const isReconnect = hasConnectedOnce || sawError;
@@ -175,7 +178,7 @@ export function createEventStream(options = {}) {
 
   function start() {
     stopped = false;
-    clearTimeout(reconnectTimer);
+    clearTimeout(reconnectTimer ?? undefined);
     reconnectTimer = null;
     bindLifecycleListeners();
     if (source) {
@@ -197,9 +200,9 @@ export function createEventStream(options = {}) {
   function stop() {
     stopped = true;
     unbindLifecycleListeners();
-    clearTimeout(debounceTimer);
+    clearTimeout(debounceTimer ?? undefined);
     debounceTimer = null;
-    clearTimeout(reconnectTimer);
+    clearTimeout(reconnectTimer ?? undefined);
     reconnectTimer = null;
     reconnectAttempt = 0;
     pendingTypes.clear();
@@ -229,6 +232,7 @@ export function attachViewApi(api) {
   if (!api || typeof api !== "object") {
     return api;
   }
+  /** @type {any} */
   let lastRoleCheck = null;
   const toastResult = (res, okText, okKind = "ok") =>
     api.showToast?.(res.ok ? okText : refused(res.body), res.ok ? okKind : "error");

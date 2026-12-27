@@ -124,6 +124,7 @@ export function parseAutomationPolicy(raw) {
 }
 
 function parseJsonObject(raw) {
+  /** @type {any} */
   let stored = null;
   try {
     stored = JSON.parse(raw);

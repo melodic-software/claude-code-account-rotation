@@ -186,6 +186,7 @@ function mountCiTokenCodeStage(options) {
     `Sign in as ${account.email}, then paste the code#state that page shows. This expires in ten minutes.`,
   );
   let settled = false;
+  /** @type {any} */
   let cancelBtn = null;
   const { form, code, submit, cancel } = buildCodeForm(async () => {
     if (!settled) {
@@ -235,6 +236,7 @@ function mountCiTokenCodeStage(options) {
 export function buildGenerateCiTokenPanel(ctx) {
   const { account, dashboard, api, activeSession, onSessionStarted, onClose, onRerender, signal } =
     ctx;
+  /** @type {AbortController | null} */
   let activeSettleController = null;
   const abortSettle = () => {
     activeSettleController?.abort();

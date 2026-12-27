@@ -9,6 +9,7 @@ const PURE_DOMAIN_MODULES = [
   "modules/domain.js",
   "modules/format.js",
   "modules/roles.js",
+  "modules/roles-ci.js",
   "modules/assign-logic.js",
   "modules/fleet-domain.js",
 ];
