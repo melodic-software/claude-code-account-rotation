@@ -1,3 +1,4 @@
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Configuration;
@@ -13,6 +14,14 @@ internal static class ConfigurationDefaults
 
     public static string TeePathFor(string liveConfigDirectory) =>
         Path.Combine(liveConfigDirectory, TeeDirectoryName, TeeFileName);
+
+    public static RateLimitsTeeFileReader CreateTeeReader(ClaudeCodeAccountRotationConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        string path = configuration.StatuslineTeePath;
+        string live = configuration.LiveConfigDirectory;
+        return new RateLimitsTeeFileReader(path, path == TeePathFor(live) ? Path.Combine(live, "statusline", TeeFileName) : null);
+    }
 
     public static readonly TimeSpan DefaultRefreshLockWaitBound = TimeSpan.FromSeconds(10);
 

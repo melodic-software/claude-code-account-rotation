@@ -41,8 +41,7 @@ internal static partial class AssignEndpoints
                 return Results.BadRequest(new { error = parsed.Error });
             }
 
-            bool isMcpCaller = http.Request.Headers.TryGetValue(McpClientHeaderName, out Microsoft.Extensions.Primitives.StringValues clientHeader)
-                && string.Equals(clientHeader.ToString().Trim(), McpClientHeaderValue, StringComparison.OrdinalIgnoreCase);
+            bool isMcpCaller = AppHeaders.IsMcp(http.Request);
             if (isMcpCaller && !parsed.Value.DryRun && !runtimeConfig.CiAutomation.AllowMcpSmartRotate)
             {
                 const string msg = "Mutating MCP smart_rotate_ci calls are disabled by default. Set ciAutomation.allowMcpSmartRotate=true in config.json or pass dryRun=true.";

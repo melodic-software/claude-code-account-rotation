@@ -10,6 +10,9 @@ namespace ClaudeCodeAccountRotation.App.Cli;
 
 internal static class CliCommands
 {
+    internal const string SmartSwitchPath = "/api/local/smart-switch";
+    internal const string AutomationPath = "/api/settings/automation";
+
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromMinutes(2);
 
     public static bool IsSubcommand(string arg) => CliSubcommands.IsSubcommand(arg);
@@ -63,7 +66,9 @@ internal static class CliCommands
         command switch
         {
             "status" => BuildStatusRequest(args),
-            "plan" => BuildPlanRequest(args),
+            "plan" => BuildReadRequest(command, "/api/recommendations", args),
+            "automation" => BuildReadRequest(command, AutomationPath, args),
+            "switch" => BuildSwitchRequest(args),
             "diagnostics" => BuildDiagnosticsRequest(args),
             "refresh" => BuildRefreshRequest(args),
             "rotate-ci" => BuildRotateCiRequest(args),
@@ -99,7 +104,7 @@ internal static class CliCommands
 
         if (!string.IsNullOrWhiteSpace(spec.ClientSource))
         {
-            request.Headers.TryAddWithoutValidation(Endpoints.AssignEndpoints.McpClientHeaderName, spec.ClientSource);
+            request.Headers.TryAddWithoutValidation(AppHeaders.McpClientHeaderName, spec.ClientSource);
         }
 
         try
@@ -143,12 +148,49 @@ internal static class CliCommands
         return Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, BuildStatusPath(machine), null));
     }
 
-    private static Result<CliRequest, string> BuildPlanRequest(IReadOnlyList<string> args)
+    private static Result<CliRequest, string> BuildReadRequest(string command, string path, IReadOnlyList<string> args)
     {
         string? unknown = args.FirstOrDefault(static arg => !string.Equals(arg, "--json", StringComparison.Ordinal));
         return unknown is not null
-            ? Result<CliRequest, string>.Failure("unknown plan option: " + unknown)
-            : Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, "/api/recommendations", null));
+            ? Result<CliRequest, string>.Failure("unknown " + command + " option: " + unknown)
+            : Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Get, path, null));
+    }
+
+    private static Result<CliRequest, string> BuildSwitchRequest(IReadOnlyList<string> args)
+    {
+        JsonObject body = new() { ["dryRun"] = false };
+        int index = 0;
+        while (index < args.Count)
+        {
+            string arg = args[index++];
+            if (arg == "--dry-run")
+            {
+                body["dryRun"] = true;
+                continue;
+            }
+
+            string? key = arg switch
+            {
+                "--machine" => "machine",
+                "--side" => "side",
+                "--account" => "targetAccount",
+                _ => null,
+            };
+            if (key is null)
+            {
+                return Result<CliRequest, string>.Failure("unknown switch option: " + arg);
+            }
+
+            if (OptionValue(args, index - 1) is not string value)
+            {
+                return Result<CliRequest, string>.Failure(arg + " requires a value");
+            }
+
+            body[key] = value;
+            index++;
+        }
+
+        return Result<CliRequest, string>.Success(new CliRequest(HttpMethod.Post, SmartSwitchPath, body));
     }
 
     internal static string BuildStatusPath(string? machine) =>

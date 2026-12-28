@@ -273,6 +273,17 @@ function buildMutationMethods(api) {
   };
 }
 
+async function fetchAutomationSettings(api, opts) {
+  const res = await safeGet(api, "/api/settings/automation", opts);
+  if (!res.ok || !res.data) {
+    return res;
+  }
+  const { ciAutomation, ...flat } = res.data;
+  const { webhookUrl, ...data } = { ...flat, ...ciAutomation };
+  data.webhookConfigured = Boolean(data.webhookConfigured || webhookUrl?.trim());
+  return { ...res, data };
+}
+
 function buildQueryMethods(api) {
   return {
     fetchOldCredentials: async (opts) => {
@@ -294,7 +305,7 @@ function buildQueryMethods(api) {
     },
     fetchUiSettings: (opts) => safeGet(api, "/api/settings/ui", opts),
     saveUiSettings: (prefs) => safePut(api, "/api/settings/ui", prefs),
-    fetchAutomationSettings: (opts) => safeGet(api, "/api/settings/automation", opts),
+    fetchAutomationSettings: (opts) => fetchAutomationSettings(api, opts),
     saveAutomationSettings: (policy) => safePut(api, "/api/settings/automation", policy),
     fetchDiagnostics: (opts) => safeGet(api, "/api/diagnostics", opts),
     fetchCompactStatus: (opts) => safeGet(api, "/api/status", opts),

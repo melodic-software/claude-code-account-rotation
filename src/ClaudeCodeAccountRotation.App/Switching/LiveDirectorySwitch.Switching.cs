@@ -21,12 +21,17 @@ internal sealed partial class LiveDirectorySwitch
         RefreshTokenFingerprint? OlderFamily,
         DateTimeOffset PlannedAt);
 
-    private async Task<Result<SwitchOutcome, SwitchRefusal>> SwitchUnderGateAsync(AccountEmail target, CancellationToken cancellationToken)
+    private async Task<Result<SwitchOutcome, SwitchRefusal>> SwitchUnderGateAsync(AccountEmail target, AccountEmail? expected, CancellationToken cancellationToken)
     {
         Result<LiveAccountState, SwitchRefusal> live = await ReadNamedLiveAsync(cancellationToken);
         if (live.IsFailure)
         {
             return Refuse(target, live.Error);
+        }
+
+        if (expected is not null && live.Value.Account?.Email != expected)
+        {
+            return Refuse(target, SwitchRefusal.LiveNameStale);
         }
 
         Result<PlannedSwitch, SwitchRefusal> planned = await PlanSwitchAsync(target, live.Value, cancellationToken);

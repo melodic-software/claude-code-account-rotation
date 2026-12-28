@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Cli;
+using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Mcp;
@@ -150,6 +151,9 @@ internal sealed class McpStdioServer(
             "get_telemetry" => BuildTelemetryToolRequest(args),
             "refresh_account" => BuildRefreshToolRequest(args),
             "smart_rotate_ci" => BuildSmartRotateToolRequest(args),
+            "switch_side" => BuildSwitchToolRequest(args),
+            "get_automation_policy" => ReadRequest(CliCommands.AutomationPath),
+            "update_automation_policy" => BuildPolicyToolRequest(args),
             _ => Result<CliCommands.CliRequest, string>.Failure("Unknown tool: " + toolName),
         };
 
@@ -186,6 +190,42 @@ internal sealed class McpStdioServer(
 
     private static (string Key, string? Value) LimitOf(JsonObject args) =>
         ("limit", CliCommands.FormatPositiveInt(JsonText.ReadInt32(args, "limit")));
+
+    private static Result<CliCommands.CliRequest, string> BuildSwitchToolRequest(JsonObject args)
+    {
+        JsonObject body = new() { ["dryRun"] = true };
+        foreach ((string key, JsonNode? node) in args)
+        {
+            if (key == "dryRun" && node is JsonValue flag && flag.TryGetValue(out bool dryRun))
+            {
+                body[key] = dryRun;
+            }
+            else if (key is "machine" or "side" or "email" && node is JsonValue value
+                && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text))
+            {
+                body[key == "email" ? "targetAccount" : key] = text;
+            }
+            else
+            {
+                return Result<CliCommands.CliRequest, string>.Failure("Invalid switch_side argument: " + key);
+            }
+        }
+
+        return Result<CliCommands.CliRequest, string>.Success(new CliCommands.CliRequest(
+            HttpMethod.Post, CliCommands.SmartSwitchPath, body, ClientSource: AppHeaders.McpClientHeaderValue));
+    }
+
+    private static Result<CliCommands.CliRequest, string> BuildPolicyToolRequest(JsonObject args)
+    {
+        if (args.Count == 0 || args.Any(static pair => pair.Key is not ("ciAutomation" or "localAutomation"))
+            || !McpPolicyFields.Allows(args))
+        {
+            return Result<CliCommands.CliRequest, string>.Failure("Pass ciAutomation or localAutomation as a policy patch.");
+        }
+
+        return Result<CliCommands.CliRequest, string>.Success(new CliCommands.CliRequest(
+            HttpMethod.Put, CliCommands.AutomationPath, args, ClientSource: AppHeaders.McpClientHeaderValue));
+    }
 
     private static Result<CliCommands.CliRequest, string> BuildSmartRotateToolRequest(JsonObject args)
     {
@@ -345,16 +385,69 @@ internal sealed class McpStdioServer(
                     ["force"] = new JsonObject { ["type"] = "boolean", ["description"] = "Rotate even when below threshold." },
                 },
             },
-            annotations: new JsonObject
+            annotations: WriteAnnotations(),
+            meta: InteractionRequired()),
+        ToolDef(
+            "switch_side",
+            "Preview or switch the native side, a WSL side or an authorized peer to an eligible spare. Execution requires localAutomation.allowMcpLocalSwitch.",
+            new JsonObject
             {
-                ["destructiveHint"] = true,
-                ["readOnlyHint"] = false,
+                ["type"] = "object",
+                ["additionalProperties"] = false,
+                ["properties"] = new JsonObject
+                {
+                    ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Machine id. Defaults to this leader." },
+                    ["side"] = new JsonObject { ["type"] = "string", ["description"] = "Side name. Defaults to the native side." },
+                    ["email"] = new JsonObject { ["type"] = "string", ["description"] = "Target account. Defaults to burn order." },
+                    ["dryRun"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                },
             },
-            meta: new JsonObject
+            annotations: WriteAnnotations(),
+            meta: InteractionRequired()),
+        ToolDef(
+            "get_automation_policy",
+            "Read CI and local rotation settings with webhook details redacted.",
+            new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
+            annotations: ReadOnlyAnnotations()),
+        ToolDef(
+            "update_automation_policy",
+            "Tune CI or local thresholds, intervals and cooldowns. Requires localAutomation.allowMcpPolicyUpdates.",
+            new JsonObject
             {
-                ["anthropic/requiresUserInteraction"] = true,
-            }),
+                ["type"] = "object",
+                ["additionalProperties"] = false,
+                ["minProperties"] = 1,
+                ["properties"] = PolicySections(),
+            },
+            annotations: WriteAnnotations(),
+            meta: InteractionRequired()),
     ];
+
+    private static JsonObject PolicySections() => new()
+    {
+        ["ciAutomation"] = PolicySchema(McpPolicyFields.Ci, nullableThresholds: true),
+        ["localAutomation"] = PolicySchema(McpPolicyFields.Local, nullableThresholds: false),
+    };
+
+    private static JsonObject PolicySchema(IReadOnlyList<string> numbers, bool nullableThresholds)
+    {
+        JsonObject properties = [];
+        foreach (string name in numbers)
+        {
+            bool nullable = nullableThresholds && name is "fiveHourThresholdPercent" or "sevenDayThresholdPercent";
+            properties[name] = new JsonObject { ["type"] = nullable ? new JsonArray("integer", "null") : "integer" };
+        }
+
+        return new JsonObject { ["type"] = "object", ["properties"] = properties, ["additionalProperties"] = false };
+    }
+
+    private static JsonObject WriteAnnotations() => new()
+    {
+        ["destructiveHint"] = true,
+        ["readOnlyHint"] = false,
+    };
+
+    private static JsonObject InteractionRequired() => new() { ["anthropic/requiresUserInteraction"] = true };
 
     private static JsonObject ReadOnlyAnnotations() => new()
     {

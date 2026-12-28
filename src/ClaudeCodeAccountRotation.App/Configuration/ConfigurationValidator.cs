@@ -97,6 +97,11 @@ internal static class ConfigurationValidator
             return ciError;
         }
 
+        if (ValidateLocalAutomation(configuration.LocalAutomation) is string localError)
+        {
+            return localError;
+        }
+
         if (ValidateUiPreferences(configuration.Ui) is string uiError)
         {
             return uiError;
@@ -429,16 +434,46 @@ internal static class ConfigurationValidator
         return null;
     }
 
-    private static string? ValidateCiAutomation(CiAutomationOptions? options)
+    internal static string? ValidateCiAutomation(CiAutomationOptions? options)
     {
         if (options is null)
         {
             return null;
         }
 
+        return ValidateCiThresholds(options) ?? ValidateCiSchedules(options);
+    }
+
+    private static string? ValidateCiThresholds(CiAutomationOptions options)
+    {
         if (options.RotateThresholdPercent is < CiAutomationOptions.MinRotateThresholdPercent or > CiAutomationOptions.MaxRotateThresholdPercent)
         {
             return $"ciAutomation.rotateThresholdPercent must be between {CiAutomationOptions.MinRotateThresholdPercent} and {CiAutomationOptions.MaxRotateThresholdPercent}";
+        }
+
+        if (options.FiveHourThresholdPercent is < CiAutomationOptions.MinRotateThresholdPercent or > CiAutomationOptions.MaxRotateThresholdPercent)
+        {
+            return $"ciAutomation.fiveHourThresholdPercent must be between {CiAutomationOptions.MinRotateThresholdPercent} and {CiAutomationOptions.MaxRotateThresholdPercent}";
+        }
+
+        if (options.SevenDayThresholdPercent is < CiAutomationOptions.MinRotateThresholdPercent or > CiAutomationOptions.MaxRotateThresholdPercent)
+        {
+            return $"ciAutomation.sevenDayThresholdPercent must be between {CiAutomationOptions.MinRotateThresholdPercent} and {CiAutomationOptions.MaxRotateThresholdPercent}";
+        }
+
+        if (options.OverlapMaxUsedPercent is < CiAutomationOptions.MinOverlapMaxUsedPercent or > CiAutomationOptions.MaxOverlapMaxUsedPercent)
+        {
+            return $"ciAutomation.overlapMaxUsedPercent must be between {CiAutomationOptions.MinOverlapMaxUsedPercent} and {CiAutomationOptions.MaxOverlapMaxUsedPercent}";
+        }
+
+        return null;
+    }
+
+    private static string? ValidateCiSchedules(CiAutomationOptions options)
+    {
+        if (options.ActiveRefreshIntervalMinutes is < CiAutomationOptions.MinActiveRefreshIntervalMinutes or > CiAutomationOptions.MaxActiveRefreshIntervalMinutes)
+        {
+            return $"ciAutomation.activeRefreshIntervalMinutes must be between {CiAutomationOptions.MinActiveRefreshIntervalMinutes} and {CiAutomationOptions.MaxActiveRefreshIntervalMinutes}";
         }
 
         if (options.StaleThresholdMinutes is < CiAutomationOptions.MinStaleThresholdMinutes or > CiAutomationOptions.MaxStaleThresholdMinutes)
@@ -455,6 +490,36 @@ internal static class ConfigurationValidator
             && !CiAutomationOptions.TryParseWebhookUrl(options.WebhookEndpoint, out _))
         {
             return "ciAutomation.webhookUrl must be an https URL (or http on loopback) without embedded credentials";
+        }
+
+        return null;
+    }
+
+    internal static string? ValidateLocalAutomation(LocalAutomationOptions? options)
+    {
+        if (options is null)
+        {
+            return null;
+        }
+
+        if (options.FiveHourThresholdPercent is < LocalAutomationOptions.MinThresholdPercent or > LocalAutomationOptions.MaxThresholdPercent)
+        {
+            return $"localAutomation.fiveHourThresholdPercent must be between {LocalAutomationOptions.MinThresholdPercent} and {LocalAutomationOptions.MaxThresholdPercent}";
+        }
+
+        if (options.SevenDayThresholdPercent is < LocalAutomationOptions.MinThresholdPercent or > LocalAutomationOptions.MaxThresholdPercent)
+        {
+            return $"localAutomation.sevenDayThresholdPercent must be between {LocalAutomationOptions.MinThresholdPercent} and {LocalAutomationOptions.MaxThresholdPercent}";
+        }
+
+        if (options.ActiveRefreshIntervalMinutes is < LocalAutomationOptions.MinActiveRefreshIntervalMinutes or > LocalAutomationOptions.MaxActiveRefreshIntervalMinutes)
+        {
+            return $"localAutomation.activeRefreshIntervalMinutes must be between {LocalAutomationOptions.MinActiveRefreshIntervalMinutes} and {LocalAutomationOptions.MaxActiveRefreshIntervalMinutes}";
+        }
+
+        if (options.CooldownMinutes is < LocalAutomationOptions.MinCooldownMinutes or > LocalAutomationOptions.MaxCooldownMinutes)
+        {
+            return $"localAutomation.cooldownMinutes must be between {LocalAutomationOptions.MinCooldownMinutes} and {LocalAutomationOptions.MaxCooldownMinutes}";
         }
 
         return null;

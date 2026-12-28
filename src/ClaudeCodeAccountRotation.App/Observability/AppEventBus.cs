@@ -17,6 +17,8 @@ internal sealed record AppEvent(
     DateTimeOffset Timestamp,
     JsonObject Payload)
 {
+    public const string StatuslineSource = "statusline";
+
     public JsonObject ToJson() => new()
     {
         ["id"] = Sequence,
@@ -31,6 +33,11 @@ internal static class AppEventTypes
     public const string BurnNow = "burn_now";
     public const string CiThresholdHit = "ci_threshold_hit";
     public const string CiExhausted = "ci_exhausted";
+    public const string LocalThresholdHit = "local_threshold_hit";
+    public const string LocalRotationFailed = "local_rotation_failed";
+    public const string CiRotationFailed = "ci_rotation_failed";
+    public const string OverlapFallbackUsed = "overlap_fallback_used";
+    public const string FleetExhausted = "fleet_exhausted";
     public const string RefreshFailed = "refresh_failed";
     public const string PeerOffline = "peer_offline";
     public const string CiRotated = "ci_rotated";
@@ -53,6 +60,11 @@ internal static class AppEventTypes
         BurnNow,
         CiThresholdHit,
         CiExhausted,
+        LocalThresholdHit,
+        LocalRotationFailed,
+        CiRotationFailed,
+        OverlapFallbackUsed,
+        FleetExhausted,
         RefreshFailed,
         PeerOffline,
         CiRotated,
@@ -66,6 +78,16 @@ internal sealed partial class AppEventBus : IAppEventPublisher, IDisposable
 {
     void IAppEventPublisher.PublishRosterChanged(JsonObject payload) =>
         _ = Publish(AppEventTypes.RosterChanged, payload);
+    public void PublishSwitch(string? trigger, JsonObject payload)
+    {
+        if (trigger is not null)
+        {
+            payload["trigger"] = trigger;
+        }
+
+        _ = Publish(AppEventTypes.AccountSwitched, payload);
+    }
+
     public const string WebhookEnvVariable = "CCAR_WEBHOOK_URL";
 
     private const int HistoryCapacity = 100;
@@ -243,6 +265,14 @@ internal sealed partial class AppEventBus : IAppEventPublisher, IDisposable
         lock (_handlersLock)
         {
             _handlers.Add(handler);
+        }
+    }
+
+    internal Func<AppEvent, CancellationToken, Task>[] SnapshotHandlers()
+    {
+        lock (_handlersLock)
+        {
+            return [.. _handlers];
         }
     }
 
@@ -440,13 +470,7 @@ internal sealed partial class AppEventBus : IAppEventPublisher, IDisposable
         {
             await foreach (AppEvent evt in _handlerChannel.Reader.ReadAllAsync(token))
             {
-                Func<AppEvent, CancellationToken, Task>[] snapshot;
-                lock (_handlersLock)
-                {
-                    snapshot = [.. _handlers];
-                }
-
-                foreach (Func<AppEvent, CancellationToken, Task> handler in snapshot)
+                foreach (Func<AppEvent, CancellationToken, Task> handler in SnapshotHandlers())
                 {
                     try
                     {

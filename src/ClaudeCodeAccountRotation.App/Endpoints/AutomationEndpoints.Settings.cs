@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Configuration;
+using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.Core;
@@ -38,34 +40,41 @@ internal static partial class AutomationEndpoints
             return Results.Ok(UiView(saved.Value, configured: true));
         });
 
-        routes.MapGet("/api/settings/automation", static (FleetRuntimeConfig runtimeConfig) =>
-            Results.Ok(AutomationView(runtimeConfig.CiAutomation)));
+        routes.MapGet("/api/settings/automation", static (FleetRuntimeConfig runtimeConfig, AppEventBus eventBus) =>
+            Results.Ok(AutomationView(runtimeConfig.Automation, eventBus)));
+        mutations.MapPut("/settings/automation", SaveAutomationAsync);
+    }
 
-        mutations.MapPut("/settings/automation", static async (
-            JsonObject body,
-            FleetRuntimeConfig runtimeConfig,
-            AppEventBus eventBus,
-            CancellationToken cancellationToken) =>
+    private static async Task<IResult> SaveAutomationAsync(
+        HttpRequest request,
+        JsonObject body,
+        FleetRuntimeConfig runtimeConfig,
+        AppEventBus eventBus,
+        DiagnosticsRingBuffer diagnostics,
+        CancellationToken cancellationToken)
+    {
+        bool isMcp = AppHeaders.IsMcp(request);
+        const string key = "apiKeyAutoRotationEnabled";
+        bool updateLegacy = body.ContainsKey(key) || (body["ciAutomation"] as JsonObject)?.ContainsKey(key) == true;
+        Result<AutomationSettings, (int StatusCode, string Error)> saved = await runtimeConfig.UpdateAutomationAsync(
+            current => ParseAutomationPatch(current, body, isMcp),
+            updateLegacy,
+            cancellationToken);
+        if (saved.IsFailure)
         {
-            Result<CiAutomationOptions, string> parsed = ParseAutomationPatch(runtimeConfig.CiAutomation, body);
-            if (parsed.IsFailure)
+            (int status, string message) = saved.Error;
+            if (status == StatusCodes.Status403Forbidden)
             {
-                return Results.BadRequest(new { error = parsed.Error });
+                const string refusal = "McpPolicyUpdatesDisabled";
+                diagnostics.RecordRefusal(nameof(AutomationEndpoints), refusal, message, status);
+                return Results.Json(new SwitchRefusalView(refusal, message), statusCode: status);
             }
 
-            bool updateLegacyApiKey = body.ContainsKey("apiKeyAutoRotationEnabled");
-            Result<CiAutomationOptions, string> saved = await runtimeConfig.UpdateCiAutomationAsync(
-                parsed.Value,
-                cancellationToken,
-                updateLegacyApiKeyAutoRotation: updateLegacyApiKey);
-            if (saved.IsFailure)
-            {
-                return Results.Json(new { error = saved.Error }, statusCode: StatusCodes.Status500InternalServerError);
-            }
+            return Results.Json(new { error = message }, statusCode: status);
+        }
 
-            _ = eventBus.Publish(AppEventTypes.SettingsChanged, new JsonObject { ["section"] = "automation" });
-            return Results.Ok(AutomationView(saved.Value));
-        });
+        _ = eventBus.Publish(AppEventTypes.SettingsChanged, new JsonObject { ["section"] = "automation" });
+        return Results.Ok(AutomationView(saved.Value, eventBus));
     }
 
     private static object UiView(UiPreferencesOptions ui, bool configured) => new
@@ -80,18 +89,16 @@ internal static partial class AutomationEndpoints
         radiusLg = ui.RadiusLg,
     };
 
-    private static object AutomationView(CiAutomationOptions ci) => new
+    private static JsonObject AutomationView(AutomationSettings settings, AppEventBus eventBus)
     {
-        apiKeyAutoRotationEnabled = ci.ApiKeyAutoRotationEnabled,
-        oauthCiAutoRotationEnabled = ci.OAuthCiAutoRotationEnabled,
-        rotateThresholdPercent = ci.RotateThresholdPercent,
-        requeueLimitFailedRuns = ci.RequeueLimitFailedRuns,
-        avoidLocalLiveHolders = ci.AvoidLocalLiveHolders,
-        staleThresholdMinutes = ci.StaleThresholdMinutes,
-        burnNowWindowHours = ci.BurnNowWindowHours,
-        webhookUrl = ci.WebhookEndpoint,
-        allowMcpSmartRotate = ci.AllowMcpSmartRotate,
-    };
+        JsonObject ci = ConfigurationFile.ToJson(settings.Ci);
+        ci.Remove("webhookUrl");
+        ci["webhookConfigured"] = eventBus.ResolvedWebhookEndpoint is not null;
+        JsonObject view = ci.DeepClone().AsObject();
+        view["ciAutomation"] = ci;
+        view["localAutomation"] = ConfigurationFile.ToJson(settings.Local);
+        return view;
+    }
 
     private static Result<UiPreferencesOptions, string> ParseUiPatch(UiPreferencesOptions current, JsonObject body)
     {
@@ -141,53 +148,75 @@ internal static partial class AutomationEndpoints
         return Result<UiPreferencesOptions, string>.Success(new UiPreferencesOptions(preset, mode, accentHue, shell, density, typography, radiusLg));
     }
 
-    private static Result<CiAutomationOptions, string> ParseAutomationPatch(CiAutomationOptions current, JsonObject body)
+    private static Result<AutomationSettings, (int StatusCode, string Error)> ParseAutomationPatch(
+        AutomationSettings current,
+        JsonObject body,
+        bool isMcp)
     {
-        bool apiKeyAuto = JsonText.Bool(body, "apiKeyAutoRotationEnabled") ?? current.ApiKeyAutoRotationEnabled;
-        bool oauthAuto = JsonText.Bool(body, "oauthCiAutoRotationEnabled") ?? current.OAuthCiAutoRotationEnabled;
-        int rotateThreshold = JsonText.ReadInt32(body, "rotateThresholdPercent") ?? current.RotateThresholdPercent;
-        bool requeue = JsonText.Bool(body, "requeueLimitFailedRuns") ?? current.RequeueLimitFailedRuns;
-        bool avoidLocal = JsonText.Bool(body, "avoidLocalLiveHolders") ?? current.AvoidLocalLiveHolders;
-        int staleMinutes = JsonText.ReadInt32(body, "staleThresholdMinutes") ?? current.StaleThresholdMinutes;
-        int burnNowHours = JsonText.ReadInt32(body, "burnNowWindowHours") ?? current.BurnNowWindowHours;
-        bool allowMcpSmartRotate = JsonText.Bool(body, "allowMcpSmartRotate") ?? current.AllowMcpSmartRotate;
-        string? webhookUrl = current.WebhookEndpoint;
-        if (body.ContainsKey("webhookUrl"))
+        if (isMcp && (!current.Local.AllowMcpPolicyUpdates || !McpPolicyFields.Allows(body)))
         {
-            string? rawWebhook = JsonText.ReadString(body, "webhookUrl");
-            webhookUrl = string.IsNullOrWhiteSpace(rawWebhook) ? null : rawWebhook.Trim();
+            return Result<AutomationSettings, (int, string)>.Failure((
+                StatusCodes.Status403Forbidden,
+                current.Local.AllowMcpPolicyUpdates
+                    ? "MCP may tune only thresholds, intervals and cooldowns. Change permissions and automation flags in Studio or config.json."
+                    : "MCP policy changes are disabled. Enable localAutomation.allowMcpPolicyUpdates first."));
         }
 
-        if (rotateThreshold is < CiAutomationOptions.MinRotateThresholdPercent or > CiAutomationOptions.MaxRotateThresholdPercent)
+        if ((body.ContainsKey("ciAutomation") && body["ciAutomation"] is not JsonObject)
+            || (body.ContainsKey("localAutomation") && body["localAutomation"] is not JsonObject))
         {
-            return Result<CiAutomationOptions, string>.Failure($"rotateThresholdPercent must be between {CiAutomationOptions.MinRotateThresholdPercent} and {CiAutomationOptions.MaxRotateThresholdPercent}");
+            return Invalid("ciAutomation and localAutomation must be JSON objects.");
         }
 
-        if (staleMinutes is < CiAutomationOptions.MinStaleThresholdMinutes or > CiAutomationOptions.MaxStaleThresholdMinutes)
+        JsonObject ci = ConfigurationFile.ToJson(current.Ci);
+        JsonObject local = ConfigurationFile.ToJson(current.Local);
+        string? fieldError = ApplyFields(ci, body, allowCiOverrides: true)
+            ?? ApplyFields(ci, body["ciAutomation"] as JsonObject, allowCiOverrides: true)
+            ?? ApplyFields(local, body["localAutomation"] as JsonObject, allowCiOverrides: false);
+        if (fieldError is not null)
         {
-            return Result<CiAutomationOptions, string>.Failure($"staleThresholdMinutes must be between {CiAutomationOptions.MinStaleThresholdMinutes} and {CiAutomationOptions.MaxStaleThresholdMinutes}");
+            return Invalid(fieldError);
         }
 
-        if (burnNowHours is < CiAutomationOptions.MinBurnNowWindowHours or > CiAutomationOptions.MaxBurnNowWindowHours)
+        if (ConfigurationFile.ParseCiAutomation(ci) is not CiAutomationOptions nextCi
+            || ConfigurationFile.ParseLocalAutomation(local) is not LocalAutomationOptions nextLocal)
         {
-            return Result<CiAutomationOptions, string>.Failure($"burnNowWindowHours must be between {CiAutomationOptions.MinBurnNowWindowHours} and {CiAutomationOptions.MaxBurnNowWindowHours}");
+            return Invalid("Invalid automation field type. Use JSON booleans, integer thresholds and intervals, and a string webhook URL.");
         }
 
-        if (!string.IsNullOrWhiteSpace(webhookUrl)
-            && !CiAutomationOptions.TryParseWebhookUrl(webhookUrl, out _))
+        string? error = ConfigurationValidator.ValidateCiAutomation(nextCi)
+            ?? ConfigurationValidator.ValidateLocalAutomation(nextLocal);
+        return error is null
+            ? Result<AutomationSettings, (int, string)>.Success(new AutomationSettings(nextCi, nextLocal))
+            : Invalid(error);
+
+        static Result<AutomationSettings, (int, string)> Invalid(string message) =>
+            Result<AutomationSettings, (int, string)>.Failure((StatusCodes.Status400BadRequest, message));
+    }
+
+    private static string? ApplyFields(JsonObject settings, JsonObject? patch, bool allowCiOverrides)
+    {
+        if (patch is null)
         {
-            return Result<CiAutomationOptions, string>.Failure("webhookUrl must be an https URL (or http on loopback) without embedded credentials");
+            return null;
         }
 
-        return Result<CiAutomationOptions, string>.Success(new CiAutomationOptions(
-            apiKeyAuto,
-            oauthAuto,
-            rotateThreshold,
-            requeue,
-            avoidLocal,
-            staleMinutes,
-            burnNowHours,
-            webhookUrl,
-            allowMcpSmartRotate));
+        foreach ((string key, JsonNode? value) in patch)
+        {
+            if (!settings.ContainsKey(key))
+            {
+                continue;
+            }
+
+            bool nullable = allowCiOverrides && key is "fiveHourThresholdPercent" or "sevenDayThresholdPercent" or "webhookUrl";
+            if (value is null && !nullable)
+            {
+                return key + " cannot be null.";
+            }
+
+            settings[key] = value?.DeepClone();
+        }
+
+        return null;
     }
 }

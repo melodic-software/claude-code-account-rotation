@@ -250,13 +250,39 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
     public void RecordObservation(UsageSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        bool advanced;
         lock (_mutex)
         {
-            if (_observed.GetValueOrDefault(snapshot.Account) is not { } held || snapshot.CapturedAt > held.CapturedAt)
+            UsageSnapshot? held = _observed.GetValueOrDefault(snapshot.Account);
+            bool statusline = snapshot.Source == QuotaSource.StatuslineSnapshot;
+            if ((statusline && snapshot.Limits.Count == 0) || snapshot.CapturedAt < held?.CapturedAt)
+            {
+                return;
+            }
+
+            advanced = statusline && (held is null || snapshot.Limits.Any(limit => AdvancesWindow(limit, held)));
+            if (held is null || advanced || snapshot.CapturedAt > held.CapturedAt)
             {
                 _observed[snapshot.Account] = snapshot;
             }
         }
+
+        if (advanced)
+        {
+            _ = Volatile.Read(ref _eventBus)?.Publish(AppEventTypes.QuotaUpdated, new JsonObject
+            {
+                ["account"] = snapshot.Account.Value,
+                ["source"] = AppEvent.StatuslineSource,
+            });
+        }
+    }
+
+    private static bool AdvancesWindow(UsageLimit incoming, UsageSnapshot held)
+    {
+        UsageLimit? previous = held.Limits.FirstOrDefault(limit => limit.Kind == incoming.Kind);
+        return previous is null
+            || (incoming.ResetsAt == previous.ResetsAt && incoming.Percent > previous.Percent)
+            || (incoming.ResetsAt is not null && (previous.ResetsAt is null || incoming.ResetsAt > previous.ResetsAt));
     }
 
     public RefreshOutcome? OutcomeFor(AccountEmail account)

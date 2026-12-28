@@ -93,7 +93,11 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
 
     internal Func<string, string, int>? Rename { get; init; }
 
-    public async Task<Result<SwitchOutcome, SwitchRefusal>> SwitchToAsync(AccountEmail target, CancellationToken cancellationToken)
+    public Task<Result<SwitchOutcome, SwitchRefusal>> SwitchToAsync(AccountEmail target, CancellationToken cancellationToken) =>
+        SwitchToAsync(target, null, cancellationToken);
+
+    public async Task<Result<SwitchOutcome, SwitchRefusal>> SwitchToAsync(
+        AccountEmail target, AccountEmail? expected, CancellationToken cancellationToken)
     {
         using IDisposable? permit = await _gate.TryAcquireAsync(_options.MutationGateTimeout, cancellationToken);
         if (permit is null)
@@ -103,7 +107,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
 
         return _quota.InProgress
             ? Refuse(target, SwitchRefusal.RefreshInProgress)
-            : await SwitchUnderGateAsync(target, cancellationToken);
+            : await SwitchUnderGateAsync(target, expected, cancellationToken);
     }
 
     private Result<SwitchOutcome, SwitchRefusal> Refuse(AccountEmail target, SwitchRefusal refusal)

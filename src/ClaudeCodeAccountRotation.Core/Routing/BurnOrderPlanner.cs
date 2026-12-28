@@ -44,7 +44,10 @@ public sealed record CiSpareRules(ConflictPolicy Conflict = ConflictPolicy.Avoid
         ArgumentNullException.ThrowIfNull(options);
         return new CiSpareRules(
             options.AvoidLocalLiveHolders ? ConflictPolicy.AvoidLiveHolders : ConflictPolicy.AllowOverlap,
-            new BurnPolicy(BurnNowWindowHours: options.BurnNowWindowHours));
+            new BurnPolicy(
+                BurnNowWindowHours: options.BurnNowWindowHours,
+                EligibleFiveHourMaxPercent: options.EffectiveFiveHourThresholdPercent,
+                EligibleSevenDayMaxPercent: options.EffectiveSevenDayThresholdPercent));
     }
 }
 

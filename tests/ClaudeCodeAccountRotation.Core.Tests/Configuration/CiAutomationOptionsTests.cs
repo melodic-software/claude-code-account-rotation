@@ -4,6 +4,23 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Configuration;
 
 public sealed class CiAutomationOptionsTests
 {
+    [Fact]
+    public void UnsetWindowThresholdsInheritTheCiThreshold()
+    {
+        typeof(CiAutomationOptions).GetFields()
+            .Where(field => field.IsLiteral && field.Name.StartsWith("Default", StringComparison.Ordinal)
+                && field.Name.EndsWith("ThresholdPercent", StringComparison.Ordinal))
+            .Select(field => field.Name).ShouldBe([nameof(CiAutomationOptions.DefaultRotateThresholdPercent)]);
+        CiAutomationOptions options = CiAutomationOptions.Default;
+        options.FiveHourThresholdPercent.ShouldBeNull();
+        options.SevenDayThresholdPercent.ShouldBeNull();
+        options.EffectiveFiveHourThresholdPercent.ShouldBe(95);
+        options.EffectiveSevenDayThresholdPercent.ShouldBe(95);
+        CiAutomationOptions tuned = options with { RotateThresholdPercent = 84 };
+        tuned.EffectiveFiveHourThresholdPercent.ShouldBe(84);
+        tuned.EffectiveSevenDayThresholdPercent.ShouldBe(84);
+    }
+
     [Theory]
     [InlineData("https://hooks.example.com/path", "https://hooks.example.com/path")]
     [InlineData("http://127.0.0.1:49999/hook", "http://127.0.0.1:49999/hook")]

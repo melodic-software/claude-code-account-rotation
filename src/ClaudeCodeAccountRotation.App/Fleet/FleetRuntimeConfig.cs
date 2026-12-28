@@ -8,6 +8,11 @@ using ClaudeCodeAccountRotation.Core.Fleet;
 
 namespace ClaudeCodeAccountRotation.App.Fleet;
 
+internal sealed record AutomationSettings(CiAutomationOptions Ci, LocalAutomationOptions Local)
+{
+    public bool ActiveRefreshEnabled => Local.Enabled || Ci.ActiveRefreshEnabled;
+}
+
 internal sealed class FleetRuntimeConfig : IDisposable
 {
     private static readonly JsonDocumentOptions _readOptions = new()
@@ -24,7 +29,7 @@ internal sealed class FleetRuntimeConfig : IDisposable
     private bool _apiKeyAutoRotationEnabled;
     private UiPreferencesOptions _ui;
     private bool _uiConfigured;
-    private CiAutomationOptions _ciAutomation;
+    private AutomationSettings _automation;
 
     public FleetRuntimeConfig(
         ClaudeCodeAccountRotationConfiguration configuration,
@@ -43,9 +48,9 @@ internal sealed class FleetRuntimeConfig : IDisposable
         _apiKeyAutoRotationEnabled = configuration.ApiKeyAutoRotation is { } legacyAuto
             ? legacyAuto.Enabled
             : configuredAuto.ApiKeyAutoRotationEnabled;
-        _ciAutomation = explicitLegacyOff
-            ? configuredAuto with { ApiKeyAutoRotationEnabled = false }
-            : configuredAuto;
+        _automation = new AutomationSettings(
+            explicitLegacyOff ? configuredAuto with { ApiKeyAutoRotationEnabled = false } : configuredAuto,
+            configuration.EffectiveLocalAutomation);
         ApiKeyAutoRotationPollIntervalMinutes = configuration.ApiKeyAutoRotation?.PollIntervalMinutes
             ?? ApiKeyAutoRotationConfiguration.DefaultPollIntervalMinutes;
     }
@@ -134,16 +139,20 @@ internal sealed class FleetRuntimeConfig : IDisposable
         }
     }
 
-    public CiAutomationOptions CiAutomation
+    public AutomationSettings Automation
     {
         get
         {
             lock (_stateLock)
             {
-                return _ciAutomation;
+                return _automation;
             }
         }
     }
+
+    public CiAutomationOptions CiAutomation => Automation.Ci;
+
+    public LocalAutomationOptions LocalAutomation => Automation.Local;
 
     public int ApiKeyAutoRotationPollIntervalMinutes { get; }
 
@@ -193,7 +202,7 @@ internal sealed class FleetRuntimeConfig : IDisposable
                 _apiKeyAutoRotationEnabled = nextAutoRotation;
                 if (apiKeyAutoRotationEnabled == false)
                 {
-                    _ciAutomation = _ciAutomation with { ApiKeyAutoRotationEnabled = false };
+                    _automation = _automation with { Ci = _automation.Ci with { ApiKeyAutoRotationEnabled = false } };
                 }
             }
 
@@ -289,58 +298,80 @@ internal sealed class FleetRuntimeConfig : IDisposable
         bool updateLegacyApiKeyAutoRotation = false)
     {
         ArgumentNullException.ThrowIfNull(nextAutomation);
+        Result<AutomationSettings, (int StatusCode, string Error)> saved = await UpdateAutomationAsync(
+            current => Result<AutomationSettings, (int, string)>.Success(current with { Ci = nextAutomation }),
+            updateLegacyApiKeyAutoRotation,
+            cancellationToken);
+        return saved.IsSuccess
+            ? Result<CiAutomationOptions, string>.Success(saved.Value.Ci)
+            : Result<CiAutomationOptions, string>.Failure(saved.Error.Error);
+    }
+
+    public async Task<Result<LocalAutomationOptions, string>> UpdateLocalAutomationAsync(
+        LocalAutomationOptions nextLocal,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(nextLocal);
+        Result<AutomationSettings, (int StatusCode, string Error)> saved = await UpdateAutomationAsync(
+            current => Result<AutomationSettings, (int, string)>.Success(current with { Local = nextLocal }),
+            updateLegacyApiKeyAutoRotation: false,
+            cancellationToken);
+        return saved.IsSuccess
+            ? Result<LocalAutomationOptions, string>.Success(saved.Value.Local)
+            : Result<LocalAutomationOptions, string>.Failure(saved.Error.Error);
+    }
+
+    public async Task<Result<AutomationSettings, (int StatusCode, string Error)>> UpdateAutomationAsync(
+        Func<AutomationSettings, Result<AutomationSettings, (int StatusCode, string Error)>> patch,
+        bool updateLegacyApiKeyAutoRotation,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patch);
         await _fileGate.WaitAsync(cancellationToken);
         try
         {
+            AutomationSettings current = Automation;
+            Result<AutomationSettings, (int StatusCode, string Error)> planned = patch(current);
+            if (planned.IsFailure)
+            {
+                return planned;
+            }
+
+            AutomationSettings next = planned.Value;
             Result<Unit, string> persisted = await PatchConfigFileUnguardedAsync(
                 root =>
                 {
-                    JsonObject ciObj = new()
+                    if (next.Ci != current.Ci || updateLegacyApiKeyAutoRotation)
                     {
-                        ["apiKeyAutoRotationEnabled"] = nextAutomation.ApiKeyAutoRotationEnabled,
-                        ["oauthCiAutoRotationEnabled"] = nextAutomation.OAuthCiAutoRotationEnabled,
-                        ["rotateThresholdPercent"] = nextAutomation.RotateThresholdPercent,
-                        ["requeueLimitFailedRuns"] = nextAutomation.RequeueLimitFailedRuns,
-                        ["avoidLocalLiveHolders"] = nextAutomation.AvoidLocalLiveHolders,
-                        ["staleThresholdMinutes"] = nextAutomation.StaleThresholdMinutes,
-                        ["burnNowWindowHours"] = nextAutomation.BurnNowWindowHours,
-                        ["allowMcpSmartRotate"] = nextAutomation.AllowMcpSmartRotate,
-                    };
-                    if (!string.IsNullOrWhiteSpace(nextAutomation.WebhookEndpoint))
-                    {
-                        ciObj["webhookUrl"] = nextAutomation.WebhookEndpoint;
+                        root["ciAutomation"] = ConfigurationFile.ToJson(next.Ci);
                     }
 
-                    root["ciAutomation"] = ciObj;
+                    if (next.Local != current.Local)
+                    {
+                        root["localAutomation"] = ConfigurationFile.ToJson(next.Local);
+                    }
 
                     if (updateLegacyApiKeyAutoRotation)
                     {
-                        JsonObject autoObj = root["apiKeyAutoRotation"] as JsonObject ?? [];
-                        autoObj["enabled"] = nextAutomation.ApiKeyAutoRotationEnabled;
-                        if (autoObj["pollIntervalMinutes"] is null)
-                        {
-                            autoObj["pollIntervalMinutes"] = ApiKeyAutoRotationPollIntervalMinutes;
-                        }
-
-                        root["apiKeyAutoRotation"] = autoObj;
+                        WriteApiKeyAutoRotation(root, next.Ci.ApiKeyAutoRotationEnabled);
                     }
                 },
                 cancellationToken);
             if (persisted.IsFailure)
             {
-                return Result<CiAutomationOptions, string>.Failure(persisted.Error);
+                return Result<AutomationSettings, (int, string)>.Failure((500, persisted.Error));
             }
 
             lock (_stateLock)
             {
-                _ciAutomation = nextAutomation;
+                _automation = next;
                 if (updateLegacyApiKeyAutoRotation)
                 {
-                    _apiKeyAutoRotationEnabled = nextAutomation.ApiKeyAutoRotationEnabled;
+                    _apiKeyAutoRotationEnabled = next.Ci.ApiKeyAutoRotationEnabled;
                 }
             }
 
-            return Result<CiAutomationOptions, string>.Success(nextAutomation);
+            return planned;
         }
         finally
         {

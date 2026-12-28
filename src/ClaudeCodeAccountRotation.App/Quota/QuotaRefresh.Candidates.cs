@@ -37,14 +37,17 @@ internal sealed partial class QuotaRefresh
 
         foreach (ParkedProfile profile in parked.Where(profile => profile.Email != liveEmail && IsWanted(request, roster, profile.Email)))
         {
-            found.Add(await ClassifyParkedAccountAsync(profile, hold, roster, summary, stopping));
+            found.Add(await ClassifyParkedAccountAsync(profile, hold, roster, request, summary, stopping));
         }
 
-        foreach (RosterEntry entry in roster.Entries.Where(entry => entry.Email != liveEmail
+        IEnumerable<RosterEntry> targets = request.ActiveAccounts is { } active
+            ? active.Select(email => roster.Find(email) ?? new RosterEntry(email))
+            : roster.Entries;
+        foreach (RosterEntry entry in targets.Where(entry => entry.Email != liveEmail
             && IsWanted(request, roster, entry.Email)
             && !parked.Any(profile => profile.Email == entry.Email)))
         {
-            found.Add(ClassifyFolderlessAccount(entry, summary));
+            found.Add(ClassifyFolderlessAccount(entry, request, summary));
         }
 
         List<Candidate> candidates = [.. found.OfType<Candidate>()];
@@ -70,10 +73,17 @@ internal sealed partial class QuotaRefresh
         }
     }
 
-    private static bool IsWanted(RefreshRequest request, Roster roster, AccountEmail email) =>
-        request.CiRoles
+    private static bool IsWanted(RefreshRequest request, Roster roster, AccountEmail email)
+    {
+        if (request.ActiveAccounts is { } active)
+        {
+            return active.Contains(email) && roster.Find(email) is not { Paused: true };
+        }
+
+        return request.CiRoles
             ? roster.Find(email) is { BacksCiRole: true }
             : request.Account is null || request.Account == email;
+    }
 
     private Candidate? ClassifyLiveAccount(
         AccountEmail live,
@@ -98,7 +108,7 @@ internal sealed partial class QuotaRefresh
         }
     }
 
-    private Candidate? ClassifyFolderlessAccount(RosterEntry entry, Dictionary<RefreshOutcomeKind, int> summary)
+    private Candidate? ClassifyFolderlessAccount(RosterEntry entry, RefreshRequest request, Dictionary<RefreshOutcomeKind, int> summary)
     {
         if (entry.Paused)
         {
@@ -106,9 +116,10 @@ internal sealed partial class QuotaRefresh
             return null;
         }
 
-        if (FindOnlineRemoteMeshHolder(entry.Email, familySlots: []) is RemotePeerConfiguration meshPeer)
+        bool allowParked = request.AllowParked(entry.BacksCiRole);
+        if (FindOnlineRemoteMeshHolder(entry.Email, familySlots: [], allowParked) is RemotePeerConfiguration meshPeer)
         {
-            return new Candidate(entry.Email, FolderPath: null, IsLive: false, RemoteMeshPeer: meshPeer);
+            return new Candidate(entry.Email, FolderPath: null, IsLive: false, RemoteMeshPeer: meshPeer, LiveOnly: !allowParked);
         }
 
         Record(entry.Email, Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin), summary);
@@ -119,13 +130,16 @@ internal sealed partial class QuotaRefresh
         ParkedProfile profile,
         WindowsHold hold,
         Roster roster,
+        RefreshRequest request,
         Dictionary<RefreshOutcomeKind, int> summary,
         CancellationToken stopping)
     {
         IReadOnlyList<SessionFamilySlotDetail> familySlots = await TokenFamilySlotReader.ReadSlotsAsync(
             profile.Email, profile.FolderPath, hold, _slots, stopping);
-        bool isPaused = roster.Find(profile.Email) is { Paused: true };
-        if (!isPaused && await RefreshableCandidateAsync(profile, familySlots, stopping) is Candidate candidate)
+        RosterEntry? entry = roster.Find(profile.Email);
+        bool isPaused = entry is { Paused: true };
+        bool allowParked = request.AllowParked(entry is { BacksCiRole: true });
+        if (!isPaused && await RefreshableCandidateAsync(profile, familySlots, allowParked, stopping) is Candidate candidate)
         {
             return candidate;
         }
@@ -137,10 +151,11 @@ internal sealed partial class QuotaRefresh
     private async Task<Candidate?> RefreshableCandidateAsync(
         ParkedProfile profile,
         IReadOnlyList<SessionFamilySlotDetail> familySlots,
+        bool allowParked,
         CancellationToken stopping)
     {
         (SessionFamilySlotDetail? usableParked, SessionFamilySlotDetail? fallbackParked) =
-            await SelectParkedRefreshSlotAsync(profile.Email, familySlots, stopping);
+            allowParked ? await SelectParkedRefreshSlotAsync(profile.Email, familySlots, stopping) : default;
         if (usableParked is not null)
         {
             return new Candidate(profile.Email, usableParked.SlotPath, IsLive: false);
@@ -156,8 +171,8 @@ internal sealed partial class QuotaRefresh
             return new Candidate(profile.Email, fallbackParked.SlotPath, IsLive: false);
         }
 
-        return FindOnlineRemoteMeshHolder(profile.Email, familySlots) is RemotePeerConfiguration meshPeer
-            ? new Candidate(profile.Email, profile.FolderPath, IsLive: false, RemoteMeshPeer: meshPeer)
+        return FindOnlineRemoteMeshHolder(profile.Email, familySlots, allowParked) is RemotePeerConfiguration meshPeer
+            ? new Candidate(profile.Email, profile.FolderPath, IsLive: false, RemoteMeshPeer: meshPeer, LiveOnly: !allowParked)
             : null;
     }
 
@@ -213,17 +228,19 @@ internal sealed partial class QuotaRefresh
 
     private RemotePeerConfiguration? FindOnlineRemoteMeshHolder(
         AccountEmail email,
-        IReadOnlyList<SessionFamilySlotDetail> familySlots)
+        IReadOnlyList<SessionFamilySlotDetail> familySlots,
+        bool allowParked)
     {
         if (_peerTransport is null || _remotePeers is null || _peerTelemetry is null || _fleetRuntimeConfig?.SyncPaused == true)
         {
             return null;
         }
 
-        return familySlots
+        IEnumerable<SessionFamilySlotDetail> slots = allowParked ? familySlots : [];
+        return slots
             .Select(slot => RemoteHolderOf(slot, _remotePeers))
             .Concat(_remotePeers.All
-                .Where(peer => _peerTelemetry.TryGet(peer.Machine) is PeerTelemetrySnapshot telemetry && HasAccount(telemetry, email))
+                .Where(peer => _peerTelemetry.TryGet(peer.Machine) is PeerTelemetrySnapshot telemetry && HasAccount(telemetry, email, allowParked))
                 .OrderBy(static peer => peer.Machine.Value, StringComparer.Ordinal))
             .FirstOrDefault(peer => peer is { Paused: false }
                 && PeerScopePolicy.CanMutateControlPlane(peer.Policy.Scope)
@@ -238,12 +255,11 @@ internal sealed partial class QuotaRefresh
             ? remotePeers.ForMachine(holderMachine)
             : null;
 
-    private static bool HasAccount(PeerTelemetrySnapshot telemetry, AccountEmail email)
+    private static bool HasAccount(PeerTelemetrySnapshot telemetry, AccountEmail email, bool allowParked)
     {
         bool IsAccount(string? account) => string.Equals(account, email.Value, StringComparison.OrdinalIgnoreCase);
 
         return telemetry.Sides.Any(side => side.Online && IsAccount(side.LiveAccount))
-            || telemetry.LoggedInAccounts.Any(IsAccount)
-            || telemetry.ParkedPullableAccounts?.Any(IsAccount) == true;
+            || (allowParked && (telemetry.LoggedInAccounts.Any(IsAccount) || telemetry.ParkedPullableAccounts?.Any(IsAccount) == true));
     }
 }

@@ -32,7 +32,7 @@ internal sealed partial class QuotaRefresh
             await PaceReadAsync(candidate.Email, releaseOnCancel: true, stopping);
         }
 
-        Result<PeerTransportResponse, string> response = await RequestMeshRefreshAsync(candidate.Email, peer.Machine, stopping);
+        Result<PeerTransportResponse, string> response = await RequestMeshRefreshAsync(candidate, peer.Machine, stopping);
         if (response.IsFailure)
         {
             return MeshPeerUnreachable(candidate.Email, peer, response.Error);
@@ -56,11 +56,12 @@ internal sealed partial class QuotaRefresh
         };
     }
 
-    private Task<Result<PeerTransportResponse, string>> RequestMeshRefreshAsync(AccountEmail account, MachineId machine, CancellationToken stopping)
+    private Task<Result<PeerTransportResponse, string>> RequestMeshRefreshAsync(Candidate candidate, MachineId machine, CancellationToken stopping)
     {
         byte[] payload = Encoding.UTF8.GetBytes(new JsonObject
         {
-            ["email"] = account.Value,
+            ["email"] = candidate.Email.Value,
+            ["liveOnly"] = candidate.LiveOnly,
             ["wait"] = true,
         }.ToJsonString());
         return _peerTransport!.SendAsync(

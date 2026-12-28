@@ -13,9 +13,7 @@ using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
-using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
-using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.DependencyInjection;
@@ -35,6 +33,9 @@ internal static partial class AppComposition
             return false;
         }
 
+        (string Url, string Token)? ResolveLeader() =>
+            InstanceLock.ReadLeader(configuration, arguments.IsSandbox ? static _ => null : Environment.GetEnvironmentVariable);
+
         if (string.Equals(arguments.Subcommand, "mcp", StringComparison.Ordinal))
         {
             if (arguments.SubcommandArgs is { Count: > 0 } mcpArgs)
@@ -45,7 +46,7 @@ internal static partial class AppComposition
             }
 
             using HttpClient mcpClient = new() { Timeout = CliCommands.DefaultTimeout };
-            McpStdioServer server = new(mcpClient, () => InstanceLock.ReadRunning(configuration.AppDataDirectory));
+            McpStdioServer server = new(mcpClient, ResolveLeader);
             await server.RunAsync(Console.In, Console.Out, cancellationToken);
             Environment.ExitCode = 0;
             return true;
@@ -56,7 +57,7 @@ internal static partial class AppComposition
             arguments.Subcommand,
             arguments.SubcommandArgs ?? [],
             cliClient,
-            InstanceLock.ReadRunning(configuration.AppDataDirectory),
+            ResolveLeader(),
             Console.Out,
             Console.Error,
             cancellationToken);
@@ -128,6 +129,12 @@ internal static partial class AppComposition
             configuration.AppDataDirectory,
             provider.GetRequiredService<ILogger<CiLaneAttributionStore>>()));
         services.AddSingleton<FleetHolderReader>();
+        services.AddSingleton<RotationFleet>();
+        services.AddSingleton<SwitchEndpoints.LocalSwitchServices>();
+        services.AddSingleton<SideEndpoints.SideSwitchServices>();
+        services.AddSingleton<SideEndpoints.RemoteSideServices>();
+        services.AddSingleton<ISideSwitch, SmartSideSwitch>();
+        services.AddSingleton<LocalAutoRotator>();
         services.AddSingleton(provider => gh.Value.Match<IGhActionsRerunClient>(
             path => new GhActionsRerunClient(path, _ghTimeout, provider.GetRequiredService<GhWriteGate>()),
             static reason => new UnavailableGhActionsRerunClient(reason)));
@@ -157,25 +164,8 @@ internal static partial class AppComposition
             app.Services.GetService<PeerTelemetryCache>());
 
         AppEventBus eventBus = app.Services.GetRequiredService<AppEventBus>();
-        QuotaState quota = app.Services.GetRequiredService<QuotaState>();
-        CiFailoverRunner failover = app.Services.GetRequiredService<CiFailoverRunner>();
-        eventBus.RegisterHandler(async (evt, ct) =>
-        {
-            if (!string.Equals(evt.Type, AppEventTypes.QuotaUpdated, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            string? emailText = evt.Payload["account"]?.GetValue<string>();
-            if (string.IsNullOrWhiteSpace(emailText)
-                || AccountEmail.Parse(emailText) is not { IsSuccess: true } parsed
-                || quota.LatestFor(parsed.Value) is not UsageSnapshot snapshot)
-            {
-                return;
-            }
-
-            _ = await failover.EvaluateAccountAsync(parsed.Value, snapshot, ct);
-        });
+        eventBus.RegisterHandler(app.Services.GetRequiredService<LocalAutoRotator>().HandleAsync);
+        eventBus.RegisterHandler(app.Services.GetRequiredService<CiFailoverRunner>().HandleAsync);
 
         AutomationEndpoints.Map(app);
     }

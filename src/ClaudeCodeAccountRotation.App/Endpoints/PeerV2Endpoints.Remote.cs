@@ -72,12 +72,13 @@ internal static partial class PeerV2Endpoints
         Result<AccountEmail, string> target = AccountEmail.Parse(emailText);
         return target.IsFailure
             ? Results.BadRequest(new { error = target.Error })
-            : await RefreshOneAsync(target.Value, wait, services, cancellationToken);
+            : await RefreshOneAsync(target.Value, wait, body is not null && PeerSyncJson.Bool(body, "liveOnly"), services, cancellationToken);
     }
 
     private static async Task<IResult> RefreshOneAsync(
         AccountEmail target,
         bool wait,
+        bool liveOnly,
         PeerRefreshServices services,
         CancellationToken cancellationToken)
     {
@@ -100,7 +101,7 @@ internal static partial class PeerV2Endpoints
                 statusCode: StatusCodes.Status409Conflict);
         }
 
-        if (RefreshEndpoints.Claim(services.Worker, services.State, services.Clock, RefreshRequest.One(target)) is IResult refused)
+        if (RefreshEndpoints.Claim(services.Worker, services.State, services.Clock, RefreshRequest.One(target, liveOnly)) is IResult refused)
         {
             return refused;
         }
@@ -174,7 +175,19 @@ internal static partial class PeerV2Endpoints
             return ForbiddenSide(targetSide);
         }
 
-        await services.Worker.YieldAsync(cancellationToken);
+        AccountEmail? expected = null;
+        if (PeerSyncJson.Text(body, "expectedCurrentAccount") is string current)
+        {
+            Result<AccountEmail, string> parsed = AccountEmail.Parse(current);
+            if (parsed.IsFailure)
+            {
+                return Results.BadRequest(new { error = parsed.Error });
+            }
+
+            expected = parsed.Value;
+        }
+
+        await services.Worker.PrepareForSwitchAsync(PeerSyncJson.Bool(body, "automatic"), cancellationToken);
         Result<Unit, SwitchRefusal> retried = await services.Refresh.RetryPausedLoginAsync(parsedEmail.Value, cancellationToken);
         if (retried.IsFailure)
         {
@@ -182,12 +195,13 @@ internal static partial class PeerV2Endpoints
         }
 
         return targetSide == PeerV2ImportHandler.LocalSideName
-            ? await SwitchLocalSideAsync(parsedEmail.Value, caller, services, cancellationToken)
-            : await SwitchWslSideAsync(targetSide, parsedEmail.Value, caller, services, cancellationToken);
+            ? await SwitchLocalSideAsync(parsedEmail.Value, expected, caller, services, cancellationToken)
+            : await SwitchWslSideAsync(targetSide, parsedEmail.Value, expected, caller, services, cancellationToken);
     }
 
     private static async Task<IResult> SwitchLocalSideAsync(
         AccountEmail email,
+        AccountEmail? expected,
         AuthenticatedPeerContext caller,
         RemoteSwitchServices services,
         CancellationToken cancellationToken)
@@ -202,10 +216,10 @@ internal static partial class PeerV2Endpoints
             Result<bool, string> remoteControlState = await services.RemoteControl.IsRunningAsync(cancellationToken);
             StatuslineSnapshot? before = await services.Tee.ReadAsync(cancellationToken);
 
-            Result<SwitchOutcome, SwitchRefusal> outcome = await services.LiveSwitch.SwitchToAsync(email, cancellationToken);
+            Result<SwitchOutcome, SwitchRefusal> outcome = await services.LiveSwitch.SwitchToAsync(email, expected, cancellationToken);
             if (outcome.IsFailure && await PullFamilyAsync(outcome.Error, email, caller, services, cancellationToken))
             {
-                outcome = await services.LiveSwitch.SwitchToAsync(email, cancellationToken);
+                outcome = await services.LiveSwitch.SwitchToAsync(email, expected, cancellationToken);
             }
 
             if (outcome.IsFailure)
@@ -246,6 +260,7 @@ internal static partial class PeerV2Endpoints
     private static async Task<IResult> SwitchWslSideAsync(
         SideName side,
         AccountEmail email,
+        AccountEmail? expected,
         AuthenticatedPeerContext caller,
         RemoteSwitchServices services,
         CancellationToken cancellationToken)
@@ -257,10 +272,10 @@ internal static partial class PeerV2Endpoints
 
         StatuslineSnapshot? before = (await services.WslSwitch.ReadSideAsync(side, cancellationToken)).Usage;
         Result<WslSwitchOutcome, SwitchRefusal> outcome = await services.WslSwitch.SwitchToAsync(
-            side, email, quarantineForeignFamily: false, cancellationToken);
+            side, email, quarantineForeignFamily: false, expected, cancellationToken);
         if (outcome.IsFailure && await PullFamilyAsync(outcome.Error, email, caller, services, cancellationToken))
         {
-            outcome = await services.WslSwitch.SwitchToAsync(side, email, quarantineForeignFamily: false, cancellationToken);
+            outcome = await services.WslSwitch.SwitchToAsync(side, email, quarantineForeignFamily: false, expected, cancellationToken);
         }
 
         if (outcome.IsFailure)

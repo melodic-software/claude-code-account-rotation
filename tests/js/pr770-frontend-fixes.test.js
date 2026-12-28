@@ -1,12 +1,10 @@
-import assert from "node:assert/strict";
-import fs from "node:fs";
-import { createRequire } from "node:module";
-import path from "node:path";
-import test from "node:test";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
 
-import { loadMod, WWWROOT, withFakeDom } from "./fleet-test-harness.js";
+const { loadMod, WWWROOT, withFakeDom } = require("./fleet-test-harness.js");
 
-const require = createRequire(import.meta.url);
 const {
   makeAccount,
   makeSampleDashboard,

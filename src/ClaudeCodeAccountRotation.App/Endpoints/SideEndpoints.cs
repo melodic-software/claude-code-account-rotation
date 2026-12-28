@@ -157,24 +157,30 @@ internal static class SideEndpoints
             return Results.BadRequest(new { error = target.Error });
         }
 
-        await services.Worker.YieldAsync(cancellationToken);
+        return await ExecuteSideAsync(new SideName(side), target.Value, quarantineForeignFamily == true, services, null, cancellationToken);
+    }
 
-        Result<Unit, SwitchRefusal> retried = await services.Refresh.RetryPausedLoginAsync(target.Value, cancellationToken);
+    internal static async Task<IResult> ExecuteSideAsync(
+        SideName named, AccountEmail email, bool quarantineForeignFamily, SideSwitchServices services,
+        SideSwitchPlan? plan, CancellationToken cancellationToken)
+    {
+        await services.Worker.PrepareForSwitchAsync(plan?.Automatic == true, cancellationToken);
+
+        Result<Unit, SwitchRefusal> retried = await services.Refresh.RetryPausedLoginAsync(email, cancellationToken);
         if (retried.IsFailure)
         {
             return View(Result<WslSwitchOutcome, SwitchRefusal>.Failure(retried.Error));
         }
 
-        SideName named = new(side);
         StatuslineSnapshot? before = (await services.Coordinator.ReadSideAsync(named, cancellationToken)).Usage;
         Result<WslSwitchOutcome, SwitchRefusal> outcome = await SwitchWithFleetPullAsync(
-            services, named, target.Value, quarantineForeignFamily == true, cancellationToken);
+            services, named, email, quarantineForeignFamily, plan?.PreviousAccount, cancellationToken);
 
         if (outcome.IsSuccess)
         {
             PublishSideWindows(services.State, named, before, inTransitBanner: null);
             services.SyncTrigger.NotifyLocalMutation();
-            PublishSideSwitch(services.EventBus, named, outcome.Value.Now?.Value ?? target.Value.Value, outcome.Value.ParkedAs?.Value);
+            PublishSideSwitch(services.EventBus, named, outcome.Value.Now?.Value ?? email.Value, outcome.Value.ParkedAs?.Value, plan?.Trigger);
             return View(outcome);
         }
 
@@ -184,22 +190,22 @@ internal static class SideEndpoints
                 services.State,
                 named,
                 before,
-                target.Value.Value + " is in transit to " + named.Value + "; waiting for " + named.Value + " to reconcile");
+                email.Value + " is in transit to " + named.Value + "; waiting for " + named.Value + " to reconcile");
         }
 
         if (outcome.Error == SwitchRefusal.NoFreeSessionFamily)
         {
             IReadOnlyList<string> holders = await SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
-                target.Value, services.Profiles, services.StateFile, services.Pairs, services.Slots, services.LiveOwner, cancellationToken);
+                email, services.Profiles, services.StateFile, services.Pairs, services.Slots, services.LiveOwner, cancellationToken);
             return Refused(outcome.Error, holders);
         }
 
         return View(outcome);
     }
 
-    internal static void PublishSideSwitch(AppEventBus eventBus, SideName side, string account, string? previousAccount)
+    internal static void PublishSideSwitch(AppEventBus eventBus, SideName side, string account, string? previousAccount, string? trigger = null)
     {
-        _ = eventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
+        eventBus.PublishSwitch(trigger, new JsonObject
         {
             ["scope"] = "side",
             ["side"] = side.Value,
@@ -228,10 +234,11 @@ internal static class SideEndpoints
         SideName side,
         AccountEmail target,
         bool quarantineForeignFamily,
+        AccountEmail? expected,
         CancellationToken cancellationToken)
     {
         Result<WslSwitchOutcome, SwitchRefusal> outcome =
-            await services.Coordinator.SwitchToAsync(side, target, quarantineForeignFamily, cancellationToken);
+            await services.Coordinator.SwitchToAsync(side, target, quarantineForeignFamily, expected, cancellationToken);
         if (outcome.IsSuccess
             || !NeedsCredentials(outcome.Error)
             || (await services.RosterFile.ReadAsync(cancellationToken)).Find(target) is null)
@@ -241,7 +248,7 @@ internal static class SideEndpoints
 
         Result<ParkedFamilyPullResult, string> pulled = await services.HandoffService.TryPullFromFleetAsync(target, cancellationToken);
         return pulled.IsSuccess
-            ? await services.Coordinator.SwitchToAsync(side, target, quarantineForeignFamily, cancellationToken)
+            ? await services.Coordinator.SwitchToAsync(side, target, quarantineForeignFamily, expected, cancellationToken)
             : outcome;
     }
 
@@ -309,18 +316,26 @@ internal static class SideEndpoints
             return authorized.Error;
         }
 
-        RemotePeerConfiguration peer = authorized.Value;
+        return await ExecuteRemoteAsync(
+            target, parsedEmail.Value, authorized.Value.Policy.Scope == PeerScope.FullOperator,
+            http.RequestServices.GetRequiredService<RemoteSideServices>(), null, cancellationToken);
+    }
 
-        QuotaRefreshWorker worker = http.RequestServices.GetRequiredService<QuotaRefreshWorker>();
-        QuotaRefresh refresh = http.RequestServices.GetRequiredService<QuotaRefresh>();
-        RemotePeerSwitch remoteSwitch = http.RequestServices.GetRequiredService<RemotePeerSwitch>();
+    internal sealed record RemoteSideServices(
+        IPeerTransport Transport, TimeProvider Clock, PeerSynchronizer Sync, AppEventBus EventBus,
+        QuotaRefreshWorker Worker, QuotaRefresh Refresh, RemotePeerSwitch Switch);
 
-        if (peer.Policy.Scope == PeerScope.FullOperator)
+    internal static async Task<IResult> ExecuteRemoteAsync(
+        TargetId target, AccountEmail email, bool fullOperator, RemoteSideServices services,
+        SideSwitchPlan? plan, CancellationToken cancellationToken)
+    {
+        if (fullOperator)
         {
             IResult? tokenFreeResult = await TryTokenFreeRemoteSwitchAsync(
                 target,
-                parsedEmail.Value,
-                http.RequestServices,
+                email,
+                services,
+                plan,
                 cancellationToken);
             if (tokenFreeResult is not null)
             {
@@ -328,18 +343,18 @@ internal static class SideEndpoints
             }
         }
 
-        await worker.YieldAsync(cancellationToken);
-        Result<Unit, SwitchRefusal> retried = await refresh.RetryPausedLoginAsync(parsedEmail.Value, cancellationToken);
+        await services.Worker.PrepareForSwitchAsync(plan?.Automatic == true, cancellationToken);
+        Result<Unit, SwitchRefusal> retried = await services.Refresh.RetryPausedLoginAsync(email, cancellationToken);
         if (retried.IsFailure)
         {
             return Refused(retried.Error);
         }
 
         Result<RemoteSwitchOutcome, SwitchRefusal> outcome =
-            await remoteSwitch.SwitchToAsync(target, parsedEmail.Value, cancellationToken);
-        if (outcome.IsSuccess && http.RequestServices.GetService<AppEventBus>() is AppEventBus eventBus)
+            await services.Switch.SwitchToAsync(target, email, plan?.PreviousAccount, cancellationToken);
+        if (outcome.IsSuccess)
         {
-            _ = eventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
+            services.EventBus.PublishSwitch(plan?.Trigger, new JsonObject
             {
                 ["scope"] = "remote",
                 ["machine"] = outcome.Value.Target.Machine.Value,
@@ -363,21 +378,20 @@ internal static class SideEndpoints
     private static async Task<IResult?> TryTokenFreeRemoteSwitchAsync(
         TargetId target,
         AccountEmail email,
-        IServiceProvider services,
+        RemoteSideServices services,
+        SideSwitchPlan? plan,
         CancellationToken cancellationToken)
     {
-        IPeerTransport transport = services.GetRequiredService<IPeerTransport>();
-        TimeProvider clock = services.GetRequiredService<TimeProvider>();
-        PeerSynchronizer syncService = services.GetRequiredService<PeerSynchronizer>();
-
         byte[] payload = Encoding.UTF8.GetBytes(new JsonObject
         {
             ["side"] = target.Side.Value,
             ["email"] = email.Value,
+            ["expectedCurrentAccount"] = plan?.PreviousAccount?.Value,
+            ["automatic"] = plan?.Automatic == true,
         }.ToJsonString());
 
-        Result<PeerTransportResponse, string> response = await transport.SendAsync(
-            new PeerTransportRequest(target, "POST /api/peer/remote-switch", payload, clock.GetUtcNow()),
+        Result<PeerTransportResponse, string> response = await services.Transport.SendAsync(
+            new PeerTransportRequest(target, "POST /api/peer/remote-switch", payload, services.Clock.GetUtcNow()),
             cancellationToken);
         if (response.IsFailure)
         {
@@ -401,19 +415,16 @@ internal static class SideEndpoints
         {
             string nowEmail = PeerSyncJson.Text(body, "now") ?? email.Value;
             string? parkedAs = PeerSyncJson.Text(body, "parkedAs");
-            DateTimeOffset at = PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at")) ?? clock.GetUtcNow();
-            await syncService.SyncPeerBestEffortAsync(target.Machine, cancellationToken);
-            if (services.GetService<AppEventBus>() is AppEventBus eventBus)
+            DateTimeOffset at = PeerSyncJson.ParseInstant(PeerSyncJson.Text(body, "at")) ?? services.Clock.GetUtcNow();
+            await services.Sync.SyncPeerBestEffortAsync(target.Machine, cancellationToken);
+            services.EventBus.PublishSwitch(plan?.Trigger, new JsonObject
             {
-                _ = eventBus.Publish(AppEventTypes.AccountSwitched, new JsonObject
-                {
-                    ["scope"] = "remote",
-                    ["machine"] = target.Machine.Value,
-                    ["side"] = target.Side.Value,
-                    ["account"] = nowEmail,
-                    ["previousAccount"] = parkedAs,
-                });
-            }
+                ["scope"] = "remote",
+                ["machine"] = target.Machine.Value,
+                ["side"] = target.Side.Value,
+                ["account"] = nowEmail,
+                ["previousAccount"] = parkedAs,
+            });
 
             return Results.Ok(new RemoteSideSwitchView(
                 target.Machine.Value,
