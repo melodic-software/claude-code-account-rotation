@@ -45,7 +45,7 @@ jobs:
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.check-delta.outputs.should-run == 'true') }}
     permissions:
       contents: read
-    uses: melodic-software/ci-workflows/.github/workflows/pr-run-checks-dotnet-mutation.yml@main
+    uses: melodic-software/ci-workflows/.github/workflows/pr-run-checks-dotnet-mutation.yml@v1
     with:
       working-directory: tests/ClaudeCodeAccountRotation.Core.Tests
       solution: ../../ClaudeCodeAccountRotation.slnx
