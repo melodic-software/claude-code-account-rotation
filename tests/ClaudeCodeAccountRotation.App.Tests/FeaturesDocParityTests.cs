@@ -1,4 +1,6 @@
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using ClaudeCodeAccountRotation.App.Mcp;
 using ClaudeCodeAccountRotation.App.Tests.Endpoints;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -9,8 +11,16 @@ namespace ClaudeCodeAccountRotation.App.Tests;
 public sealed partial class FeaturesDocParityTests
 {
     private const string FeaturesFileName = "FEATURES.md";
-    private const string McpServerRelativePath = "src/ClaudeCodeAccountRotation.App/Mcp/McpStdioServer.cs";
     private const string McpRowPrefix = "| `claude-code-account-rotation mcp ";
+    private const string ToolsListRequest = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""";
+    private const string TelemetryToolName = "get_telemetry";
+    private const string ResultProperty = "result";
+    private const string ToolsProperty = "tools";
+    private const string NameProperty = "name";
+    private const string InputSchemaProperty = "inputSchema";
+    private const string PropertiesProperty = "properties";
+    private const string StreamProperty = "stream";
+    private const string EnumProperty = "enum";
     private const string HttpSectionHeading = "## HTTP Endpoints";
     private const string SectionHeadingPrefix = "## ";
     private const string LeaderMode = "Leader";
@@ -20,27 +30,24 @@ public sealed partial class FeaturesDocParityTests
     private const string MissingMethod = "<no method>";
     private const int RouteColumn = 1;
     private const int ModeColumn = 2;
+    private const int CliBehaviorColumn = 2;
 
-    private static readonly HashSet<string> _jsonRpcProtocolMethods = new(StringComparer.Ordinal) { "initialize", "ping" };
     private static readonly char[] _querySuffixStarts = ['[', '?'];
 
     [Fact]
-    public void FeaturesDocListsEveryMcpToolAndTelemetryStream()
+    public async Task FeaturesDocListsEveryMcpToolAndTelemetryStream()
     {
-        string source = ReadRepositoryFile(McpServerRelativePath);
-        HashSet<string> tools = NamesIn(ToolDefinitionPattern().Matches(source));
-        HashSet<string> streams = NamesIn(SwitchArmPattern().Matches(source));
-        streams.ExceptWith(_jsonRpcProtocolMethods);
-        streams.ExceptWith(tools);
+        (HashSet<string> tools, HashSet<string> streams) = await LiveMcpContractAsync();
         tools.ShouldNotBeEmpty();
         streams.ShouldNotBeEmpty();
 
-        string mcpRow = ReadRepositoryFile(FeaturesFileName)
+        string mcpBehavior = ReadRepositoryFile(FeaturesFileName)
             .Split('\n')
-            .Single(static line => line.StartsWith(McpRowPrefix, StringComparison.Ordinal));
-        string streamList = StreamListPattern().Match(mcpRow).Value;
+            .Single(static line => line.StartsWith(McpRowPrefix, StringComparison.Ordinal))
+            .Split('|', StringSplitOptions.TrimEntries)[CliBehaviorColumn];
+        string streamList = StreamListPattern().Match(mcpBehavior).Value;
         HashSet<string> documentedStreams = NamesIn(DocumentedNamePattern().Matches(streamList));
-        HashSet<string> documentedTools = NamesIn(DocumentedNamePattern().Matches(mcpRow));
+        HashSet<string> documentedTools = NamesIn(DocumentedNamePattern().Matches(mcpBehavior));
         documentedTools.ExceptWith(documentedStreams);
 
         string[] drift =
@@ -50,9 +57,31 @@ public sealed partial class FeaturesDocParityTests
         ];
 
         drift.ShouldBeEmpty(
-            $"CC-01 MCP parity check failed: the mcp row in {FeaturesFileName} must match {McpServerRelativePath}. "
+            $"CC-01 MCP parity check failed: the mcp row in {FeaturesFileName} must match McpStdioServer tools/list. "
             + "Fix: add each missing name to that row and delete each stale one; list tools as `name` and "
             + "get_telemetry streams inside '(streams: `name`, ...)'.");
+    }
+
+    private static async Task<(HashSet<string> Tools, HashSet<string> Streams)> LiveMcpContractAsync()
+    {
+        using HttpClient client = new();
+        McpStdioServer server = new(client, static () => null);
+        JsonObject? response = await server.HandleLineAsync(ToolsListRequest, CancellationToken.None);
+        JsonArray toolNodes = response.ShouldNotBeNull()[ResultProperty]![ToolsProperty]!.AsArray();
+
+        var tools = toolNodes
+            .Select(static node => node![NameProperty]!.GetValue<string>())
+            .ToHashSet(StringComparer.Ordinal);
+
+        JsonNode telemetryTool = toolNodes
+            .Single(static node => string.Equals(node![NameProperty]!.GetValue<string>(), TelemetryToolName, StringComparison.Ordinal))
+            .ShouldNotBeNull();
+        var streams = telemetryTool[InputSchemaProperty]![PropertiesProperty]![StreamProperty]![EnumProperty]!
+            .AsArray()
+            .Select(static node => node!.GetValue<string>())
+            .ToHashSet(StringComparer.Ordinal);
+
+        return (tools, streams);
     }
 
     [Fact]
@@ -149,16 +178,10 @@ public sealed partial class FeaturesDocParityTests
     private static string ReadRepositoryFile(string relativePath) =>
         File.ReadAllText(Path.Combine(PublicHygieneContractTests.LocateRepositoryRoot(), relativePath));
 
-    [GeneratedRegex(@"\bToolDef\(\s*""(?<name>[a-z_]+)""", RegexOptions.CultureInvariant)]
-    private static partial Regex ToolDefinitionPattern();
-
-    [GeneratedRegex(@"^\s+""(?<name>[a-z_]+)"" =>", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
-    private static partial Regex SwitchArmPattern();
-
     [GeneratedRegex(@"\(streams: [^)]*\)", RegexOptions.CultureInvariant)]
     private static partial Regex StreamListPattern();
 
-    [GeneratedRegex("`(?<name>[a-z_]+)`", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("`(?<name>[a-z0-9_-]+)`", RegexOptions.CultureInvariant)]
     private static partial Regex DocumentedNamePattern();
 
     [GeneratedRegex("`(?<code>[^`]+)`", RegexOptions.CultureInvariant)]

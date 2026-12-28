@@ -21,9 +21,9 @@ Source: [Program.cs](src/ClaudeCodeAccountRotation.App/Program.cs), [StartupArgu
 
 ## HTTP Endpoints
 
-Source: `Endpoints/*.cs` and `Hosting/AppComposition*.cs`; [FeaturesDocParityTests.cs](tests/ClaudeCodeAccountRotation.App.Tests/FeaturesDocParityTests.cs) fails when this table and the mapped routes differ. Query and body contracts: [automation-and-observability.md](docs/automation-and-observability.md).
+Source: `Endpoints/*.cs` and `Hosting/AppComposition*.cs`; [FeaturesDocParityTests.cs](tests/ClaudeCodeAccountRotation.App.Tests/FeaturesDocParityTests.cs) fails when this table and the default leader/follower mapped routes differ (sandbox-only `/api/__sandbox/*` routes are outside this table and parity check). Query and body contracts: [automation-and-observability.md](docs/automation-and-observability.md).
 
-Auth by path: `/healthz`, `/` and static files are open to a loopback `Host`; `/api/peer/*` takes a signed peer request limited by the peer's scope; every other `/api/*` route takes the bearer token or cookie, and its mutations also pass [SameOriginMutationFilter](src/ClaudeCodeAccountRotation.App/Security/SameOriginMutationFilter.cs).
+Auth by path: `/healthz`, the leader's `/` and static files are open to a loopback `Host`; `/api/peer/*` takes a signed peer request limited by the peer's scope; every other `/api/*` route takes the bearer token or cookie, and its mutations also pass [SameOriginMutationFilter](src/ClaudeCodeAccountRotation.App/Security/SameOriginMutationFilter.cs).
 
 | Method & Path | Mode | Contract |
 |---|---|---|
