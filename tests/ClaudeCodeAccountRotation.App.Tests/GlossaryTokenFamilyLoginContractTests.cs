@@ -15,6 +15,7 @@ public sealed partial class GlossaryTokenFamilyLoginContractTests
             string relative = Path.GetRelativePath(root, file).Replace('\\', '/');
             if (relative is "tests/ClaudeCodeAccountRotation.App.Tests/GlossaryTokenFamilyLoginContractTests.cs"
                 or "tests/ClaudeCodeAccountRotation.App.Tests/ArchitectureTests.cs"
+                or "tests/ClaudeCodeAccountRotation.App.Tests/PostureContractTests.cs"
                 or "tests/ClaudeCodeAccountRotation.Core.Tests/ArchitectureTests.cs"
                 or "tests/js/architecture.test.js")
             {
@@ -37,7 +38,9 @@ public sealed partial class GlossaryTokenFamilyLoginContractTests
             }
         }
 
-        violations.ShouldBeEmpty();
+        violations.ShouldBeEmpty(
+            "Rejected glossary terms found (see 'Token family' in GLOSSARY.md). "
+            + "Fix: rename lineage to tokenFamily and session login to tokenFamilyLogin.");
     }
 
     private static bool IsHistoricalAcceptanceRun(string relative, string line) =>
@@ -67,6 +70,6 @@ public sealed partial class GlossaryTokenFamilyLoginContractTests
         }
     }
 
-    [GeneratedRegex(@"\blineage\b|sessionLogin|\bsession[-_ ]login\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"lineage|session[-_ ]?login", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RejectedGlossaryPattern();
 }
