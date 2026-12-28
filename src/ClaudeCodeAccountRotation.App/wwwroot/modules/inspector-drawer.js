@@ -463,11 +463,11 @@ export function createInspectorDrawer(host) {
     if (ctx.mode === "add") {
       return;
     }
-    const laneBtn = ctx.focusLanes
-      ? content.body.querySelector?.('[data-drawer-lanes="true"] button:not([disabled])')
+    const sideBtn = ctx.focusSides
+      ? content.body.querySelector?.('[data-drawer-sides="true"] button:not([disabled])')
       : null;
     const closeButton = content.head.querySelector?.("button[aria-label]");
-    (laneBtn || closeButton || panelNode).focus?.({ preventScroll: true });
+    (sideBtn || closeButton || panelNode).focus?.({ preventScroll: true });
   }
 
   function applyDrawerPostRender(content, ctx, state) {

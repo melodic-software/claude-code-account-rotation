@@ -122,7 +122,7 @@ function mountShell(doc) {
   addDiv(doc.body, "inspector-host").hidden = true;
 }
 
-test("fleet-strip scales cleanly across 1M/1L, 2M/4L, 3M/6L, and 5M/10L without fabricating sides", async () => {
+test("fleet-strip counts only reported sides across one to five machines", async () => {
   await withFakeDom(async () => {
     const { renderFleetStrip } = await loadMod("fleet-strip.js");
     const acct = makeAccount("alpha@example.com", { isLive: true });
@@ -139,18 +139,18 @@ test("fleet-strip scales cleanly across 1M/1L, 2M/4L, 3M/6L, and 5M/10L without 
 
     const single = strip(makeDash([acct], []));
     assert.equal(single.dataset.layout, "grid");
-    assert.equal(single.dataset.laneCount, "1");
-    assert.equal(single.findAll((n) => n.className.includes("lane-machine-group")).length, 0);
+    assert.equal(single.dataset.sideCount, "1");
+    assert.equal(single.findAll((n) => n.className.includes("side-machine-group")).length, 0);
 
     const grouped = strip(makeDash([acct], [makePeer(1), makePeer(2), makePeer(3), makePeer(4)]), [
       { side: "wsl-ubuntu", online: true, liveAccount: null },
     ]);
     assert.equal(grouped.dataset.layout, "carousel");
-    assert.equal(grouped.dataset.laneCount, "10");
+    assert.equal(grouped.dataset.sideCount, "10");
     assert.equal(grouped.dataset.machineCount, "5");
     assert.match(grouped.collectText(), /5 machines · 10 sides/);
 
-    const groups = grouped.findAll((n) => n.className === "lane-machine-group");
+    const groups = grouped.findAll((n) => n.className === "side-machine-group");
     assert.equal(groups.length, 5);
     assert.equal(groups[0].getAttribute("role"), "group");
     assert.equal(groups[0].getAttribute("aria-label"), "Mac Studio sides");
@@ -166,7 +166,7 @@ test("fleet-strip scales cleanly across 1M/1L, 2M/4L, 3M/6L, and 5M/10L without 
     assert.equal(track.scrolledBy[1].left, -280);
 
     const unsynced = strip(makeDash([acct], [makePeer(9, [], { online: false })]));
-    assert.equal(unsynced.dataset.laneCount, "1");
+    assert.equal(unsynced.dataset.sideCount, "1");
     assert.equal(unsynced.dataset.chipCount, "2");
     const emptyChip = unsynced.findAll((n) => n.dataset.emptyPeer === "true")[0];
     assert.ok(emptyChip, "peer with empty sides renders empty-peer status chip");
@@ -175,10 +175,10 @@ test("fleet-strip scales cleanly across 1M/1L, 2M/4L, 3M/6L, and 5M/10L without 
   });
 });
 
-test("ledger-grid places fix pills in account-badges, sets data-lanes=1, and enables sticky-account scroll at 5+ lanes", async () => {
+test("ledger-grid places fix pills in account-badges, sets data-sides=1, and enables sticky-account scroll at 5+ sides", async () => {
   await withFakeDom(async () => {
     const { renderLedgerGrid } = await loadMod("ledger-grid.js");
-    const { buildDrawerFleetLanes } = await loadMod("matrix-cells.js");
+    const { buildDrawerFleetSides } = await loadMod("matrix-cells.js");
     const needsSignIn = makeAccount("signin@example.com", {
       hasCredentials: false,
       canSwitchHere: false,
@@ -208,7 +208,7 @@ test("ledger-grid places fix pills in account-badges, sets data-lanes=1, and ena
     const grid1 = grid(makeDash([needsSignIn, offRosterLive], []));
     assert.equal(grid1.dataset.matrixScroll, undefined);
     assert.equal(grid1.findAll((n) => n.className === "ledger-scroll-hint").length, 0);
-    assert.equal(grid1.findAll((n) => n.getAttribute("data-lanes") === "1").length, 3);
+    assert.equal(grid1.findAll((n) => n.getAttribute("data-sides") === "1").length, 3);
 
     const rows = grid1.findAll((n) => n.className.includes("ledger-row"));
     const badges0 = rows[0].findAll((n) => n.className === "account-badges")[0];
@@ -229,25 +229,34 @@ test("ledger-grid places fix pills in account-badges, sets data-lanes=1, and ena
 
     const gridWide = grid(makeDash([needsSignIn], [makePeer(1), makePeer(2), makePeer(3)]));
     assert.equal(gridWide.dataset.matrixScroll, "true");
+    const headers = gridWide.findAll((n) => n.className === "matrix-head-group-inner");
+    assert.deepEqual(
+      headers.map((n) => n.getAttribute("data-sides")),
+      ["1", "2", "2", "2"],
+    );
+    assert.deepEqual(
+      headers.map((n) => n.style["--group-sides"]),
+      ["1", "2", "2", "2"],
+    );
     assert.equal(gridWide.findAll((n) => n.className === "ledger-scroll-hint").length, 1);
     assert.equal(gridWide.findAll((n) => n.className === "ledger-scroll-wrap").length, 1);
 
-    const twoMachineFourLane = grid(makeDash([needsSignIn], [makePeer(1, ["windows", "wsl"])]), [
+    const twoMachinesFourSides = grid(makeDash([needsSignIn], [makePeer(1, ["windows", "wsl"])]), [
       { side: "wsl", online: true, liveAccount: null },
     ]);
-    assert.equal(twoMachineFourLane.dataset.matrixScroll, undefined);
-    assert.equal(twoMachineFourLane.getAttribute("data-seg-cols"), "4");
+    assert.equal(twoMachinesFourSides.dataset.matrixScroll, undefined);
+    assert.equal(twoMachinesFourSides.getAttribute("data-seg-cols"), "4");
 
-    const fourSingleLaneMachines = grid(
+    const fourSingleSideMachines = grid(
       makeDash(
         [needsSignIn],
         [makePeer(1, ["linux"]), makePeer(2, ["macos"]), makePeer(3, ["windows"])],
       ),
     );
-    assert.equal(fourSingleLaneMachines.dataset.matrixScroll, "true");
+    assert.equal(fourSingleSideMachines.dataset.matrixScroll, "true");
 
     const manySidesDash = makeDash([needsSignIn], [makePeer(1, [], { online: false })]);
-    const drawerLanes = buildDrawerFleetLanes({
+    const drawerSides = buildDrawerFleetSides({
       account: needsSignIn,
       dashboard: manySidesDash,
       sides: [
@@ -258,8 +267,8 @@ test("ledger-grid places fix pills in account-badges, sets data-lanes=1, and ena
       ],
       api,
     });
-    assert.equal(drawerLanes.findAll((n) => n.className === "drawer-lane-seg-wrap").length, 1);
-    assert.match(drawerLanes.collectText(), /No sides synced yet/);
+    assert.equal(drawerSides.findAll((n) => n.className === "drawer-side-seg-wrap").length, 1);
+    assert.match(drawerSides.collectText(), /No sides synced yet/);
   });
 });
 
@@ -646,12 +655,13 @@ test("SSOT contracts, dead-code removal, zero hardcoding, zero boolean equality,
   assert.ok(fleetCss.includes("@container stage (max-width: 560px)"));
   assert.ok(fleetCss.includes('[data-chip-count="1"]'));
   assert.ok(fleetCss.includes("max-inline-size: 460px"));
-  assert.ok(fleetCss.includes('[data-lanes="1"]'));
+  assert.ok(fleetCss.includes('[data-sides="1"]'));
+  assert.ok(fleetCss.includes("repeat(var(--group-sides, 2), 54px)"));
 
   const drawerCss = fs.readFileSync(path.join(WWWROOT, "modules/drawer.css"), "utf8");
   assert.equal(drawerCss.includes(".fleet-rail"), false);
   assert.equal(drawerCss.includes(".row-mobile-chevron"), false);
-  assert.ok(drawerCss.includes(".drawer-lane-seg-wrap"));
+  assert.ok(drawerCss.includes(".drawer-side-seg-wrap"));
   assert.ok(drawerCss.includes("inset-block-start: var(--sticky-nav-h, 0px)"));
 
   const changelog = fs.readFileSync(path.join(REPO, "CHANGELOG.md"), "utf8");
@@ -707,9 +717,9 @@ test("dashboard polls preserve matrix and fleet-strip scroll offsets and guard m
       const scrollWrap = viewRoot.querySelector(".ledger-scroll-wrap");
       const scrollHint = viewRoot.querySelector(".ledger-scroll-hint");
       const stripTrack = viewRoot.querySelector(".fleet-strip-track");
-      assert.ok(scrollWrap, "5+ lane burn view renders .ledger-scroll-wrap");
-      assert.ok(scrollHint, "5+ lane burn view renders .ledger-scroll-hint");
-      assert.ok(stripTrack, "5+ lane burn view renders .fleet-strip-track");
+      assert.ok(scrollWrap, "burn view with 5+ sides renders .ledger-scroll-wrap");
+      assert.ok(scrollHint, "burn view with 5+ sides renders .ledger-scroll-hint");
+      assert.ok(stripTrack, "burn view with 5+ sides renders .fleet-strip-track");
 
       scrollWrap.clientWidth = 1200;
       scrollWrap.scrollWidth = 1180;

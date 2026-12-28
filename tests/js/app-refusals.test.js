@@ -418,7 +418,7 @@ test("stopService returns a settled promise and refresh formats non-Error throws
   assert.deepEqual(errStop.state.connStates, [{ ok: false, reason: "offline string" }]);
 });
 
-test("fleet strip renders local and secondary lanes with distinct keys and weekly pace meters", async () => {
+test("fleet strip renders local and secondary sides with distinct keys and weekly pace meters", async () => {
   const mod = await loadMod("fleet-strip.js");
   const makeAcc = (email, limits, isLive = false) => ({
     email,

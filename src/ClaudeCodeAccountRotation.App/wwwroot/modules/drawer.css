@@ -158,7 +158,7 @@
     overscroll-behavior: contain;
     scrollbar-gutter: stable;
   }
-  .drawer-lane-row {
+  .drawer-side-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -169,26 +169,26 @@
     border-radius: var(--radius-md);
     background: var(--surface);
   }
-  .drawer-lane-host {
+  .drawer-side-host {
     display: flex;
     align-items: center;
     gap: 6px;
     min-inline-size: 0;
     font: 500 13px / 18px var(--sans);
   }
-  .drawer-lane-name {
+  .drawer-side-name {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .drawer-lane-seg-wrap {
+  .drawer-side-seg-wrap {
     max-inline-size: 100%;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     padding: 4px;
     margin: -4px;
   }
-  .drawer-lane-empty {
+  .drawer-side-empty {
     font: var(--text-xs);
   }
   .sessions-head {

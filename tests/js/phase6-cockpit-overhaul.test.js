@@ -325,8 +325,8 @@ test("selectedMachine defaults to local, scopes fleet strip (2-up) and matrix co
       ],
     );
     const strip = localView.findAll((n) => n.id === "now")[0];
-    assert.equal(strip.dataset.laneCount, "2");
-    assert.equal(strip.style["--lane-count"], "2");
+    assert.equal(strip.dataset.sideCount, "2");
+    assert.equal(strip.style["--side-count"], "2");
 
     const rows = localView.findAll((n) => n.className.includes("ledger-row"));
     assert.equal(rows.length, 2, "full account roster stays visible when scoped to local");
@@ -352,7 +352,7 @@ test("selectedMachine defaults to local, scopes fleet strip (2-up) and matrix co
       onInspect: () => {},
       onRerender: () => {},
     });
-    assert.equal(allView.findAll((n) => n.id === "now")[0].dataset.laneCount, "4");
+    assert.equal(allView.findAll((n) => n.id === "now")[0].dataset.sideCount, "4");
     assert.deepEqual(
       allView.findAll((n) => n.className === "matrix-machine-label").map((n) => n.textContent),
       ["Workstation", "Laptop"],
@@ -411,7 +411,7 @@ test("keyed inFlightActions prevents double-click spam, renders spinner on activ
       machineLabel: "Workstation",
       isLocal: true,
       online: true,
-      lanes: [
+      sides: [
         {
           isLocal: true,
           isNative: true,

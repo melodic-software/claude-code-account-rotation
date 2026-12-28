@@ -16,7 +16,7 @@ import {
   localMachineLabel,
   sharedHoldersTooltip,
 } from "./fleet-domain.js";
-import { buildDrawerFleetLanes } from "./matrix-cells.js";
+import { buildDrawerFleetSides } from "./matrix-cells.js";
 import { refused, toastResult } from "./roles.js";
 import { buildSharedProfileExplainer } from "./ui/explainer.js";
 
@@ -450,7 +450,7 @@ export function buildQuickActionsSection(ctx, at, onLoginSession) {
   const { account, dashboard, sides, api } = ctx;
   const roster = account.roster;
   const wrap = el("div", "drawer-quick-wrap");
-  wrap.appendChild(buildDrawerFleetLanes({ account, dashboard, sides, api, onLoginSession }));
+  wrap.appendChild(buildDrawerFleetSides({ account, dashboard, sides, api, onLoginSession }));
 
   const quick = el("section", "drawer-section");
   quick.appendChild(el("h3", "section-label", "Quick actions"));

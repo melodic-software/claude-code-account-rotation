@@ -202,7 +202,7 @@ test("switch-prompts ribbon shows 'Switch now to <name>' when live account is at
       api,
       onInspect: () => {},
     });
-    const chipBtn = strip.findAll((n) => n.className.includes("lane-action-btn"))[0];
+    const chipBtn = strip.findAll((n) => n.className.includes("side-action-btn"))[0];
     assert.ok(chipBtn);
     assert.equal(chipBtn.textContent, "Switch now to beta");
   });
@@ -289,8 +289,8 @@ test("switch-prompts names unverified account + age and offers Refresh usage whe
       api,
       onInspect: () => {},
     });
-    const chipRefreshBtn = strip.findAll((n) => n.dataset?.testid === "lane-refresh-usage-btn")[0];
-    assert.ok(chipRefreshBtn, "affected lane chip should also offer Refresh usage");
+    const chipRefreshBtn = strip.findAll((n) => n.dataset?.testid === "side-refresh-usage-btn")[0];
+    assert.ok(chipRefreshBtn, "affected side chip should also offer Refresh usage");
     assert.equal(chipRefreshBtn.textContent, "Refresh usage");
     chipRefreshBtn.click();
     assert.equal(refreshed, 2);
@@ -419,7 +419,7 @@ test("renderBurnView includes switch-prompts ribbon only when a side is at limit
   });
 });
 
-test("switch-prompts excludes accounts already active on another lane and matches fleet-strip recommendations", async () => {
+test("switch-prompts excludes accounts already active on another side and matches fleet-strip recommendations", async () => {
   await withFakeDom(async () => {
     const { buildSwitchPromptsSection } = await loadMod("ui/switch-prompts.js");
     const { renderFleetStrip } = await loadMod("fleet-strip.js");
@@ -454,7 +454,7 @@ test("switch-prompts excludes accounts already active on another lane and matche
       onInspect: () => {},
     });
     const nativeChip = strip.findAll((n) => n.dataset?.sideKey === "desktop-01:windows")[0];
-    const chipBtn = nativeChip.findAll((n) => n.className.includes("lane-action-btn"))[0];
+    const chipBtn = nativeChip.findAll((n) => n.className.includes("side-action-btn"))[0];
     assert.ok(chipBtn);
     assert.equal(chipBtn.textContent, "Switch now to spare");
 

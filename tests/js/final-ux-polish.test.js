@@ -629,7 +629,7 @@ test("static asset links, drawer-forms module import, and zero window.confirm in
   }
 });
 
-test("fleet strip renders compact single-lane and multi-lane chips cleanly without details wrappers", async () => {
+test("fleet strip renders compact single-side and multi-side chips cleanly without details wrappers", async () => {
   await withDom(async () => {
     const { renderFleetStrip } = await loadMod("fleet-strip.js");
     const live = makeAccount("live@example.com", { isLive: true });
@@ -642,7 +642,7 @@ test("fleet strip renders compact single-lane and multi-lane chips cleanly witho
     });
     assert.equal(single.findAll((n) => n.tagName === "DETAILS").length, 0);
     assert.equal(single.dataset.layout, "grid");
-    assert.equal(single.dataset.laneCount, "1");
+    assert.equal(single.dataset.sideCount, "1");
     assert.equal(single.findAll((n) => n.className.includes("side-chip ")).length, 1);
 
     const dual = renderFleetStrip({
@@ -656,7 +656,7 @@ test("fleet strip renders compact single-lane and multi-lane chips cleanly witho
       onInspect: () => {},
     });
     assert.equal(dual.dataset.layout, "grid");
-    assert.equal(dual.dataset.laneCount, "2");
+    assert.equal(dual.dataset.sideCount, "2");
     assert.equal(dual.findAll((n) => n.className.includes("side-chip ")).length, 2);
   });
 });

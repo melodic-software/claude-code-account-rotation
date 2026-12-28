@@ -6,8 +6,8 @@ export const REPO = path.resolve(HERE, "../..");
 export const WWWROOT = path.join(REPO, "src/ClaudeCodeAccountRotation.App/wwwroot");
 
 function matchesSelector(node, selector) {
-  if (selector === '[data-drawer-lanes="true"]') {
-    return node.getAttribute("data-drawer-lanes") === "true";
+  if (selector === '[data-drawer-sides="true"]') {
+    return node.getAttribute("data-drawer-sides") === "true";
   }
   if (selector === "button:not([disabled])") {
     return node.tagName === "BUTTON" && !node.disabled;
@@ -121,9 +121,9 @@ export class FakeNode {
     );
   }
   querySelector(selector) {
-    if (selector === '[data-drawer-lanes="true"] button:not([disabled])') {
-      const lanes = this.querySelector('[data-drawer-lanes="true"]');
-      return lanes?.querySelector("button:not([disabled])") || null;
+    if (selector === '[data-drawer-sides="true"] button:not([disabled])') {
+      const sideSection = this.querySelector('[data-drawer-sides="true"]');
+      return sideSection?.querySelector("button:not([disabled])") || null;
     }
     return this.findAll((node) => matchesSelector(node, selector))[0] || null;
   }

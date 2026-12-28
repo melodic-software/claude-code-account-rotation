@@ -387,24 +387,24 @@ export function isUnavailableLocalCandidate(account, dashboard, sides) {
   return Boolean(account?.roster?.paused || isActiveOnAnySide(account, dashboard, sides));
 }
 
-export function canReleaseRemoteLane(peer, side, accounts, canControl) {
-  if (!side.liveAccount) {
+export function canReleaseRemoteSide(peer, rawSide, accounts, canControl) {
+  if (!rawSide.liveAccount) {
     return false;
   }
-  const liveAcct = accounts.find((candidate) => sameEmail(candidate.email, side.liveAccount));
+  const liveAcct = accounts.find((candidate) => sameEmail(candidate.email, rawSide.liveAccount));
   const target = liveAcct
-    ? findRemoteTargetForSide(liveAcct, peerMachineId(peer), side.side)
+    ? findRemoteTargetForSide(liveAcct, peerMachineId(peer), rawSide.side)
     : null;
-  return target ? Boolean(target.canRelease) : Boolean(canControl && side.canRelease);
+  return target ? Boolean(target.canRelease) : Boolean(canControl && rawSide.canRelease);
 }
 
-function buildLocalGroup(dashboard, sides) {
+function buildLocalGroup(dashboard, rawSides) {
   const accounts = dashboard?.accounts || [];
   const liveHere = accounts.find((account) => account.isLive) || null;
   const localId = dashboard?.machineId || "local";
   const localLabel = localMachineLabel(dashboard);
   const nativeSide = localNativeSideName(dashboard);
-  const lanes = [
+  const sides = [
     {
       isLocal: true,
       isNative: true,
@@ -423,27 +423,27 @@ function buildLocalGroup(dashboard, sides) {
       sideObj: null,
     },
   ];
-  for (const side of sides || []) {
+  for (const rawSide of rawSides || []) {
     const driftText =
-      typeof side.versionDrift === "string"
-        ? side.versionDrift
-        : `Version ${shortVersion(side.version) || "drift"}`;
-    lanes.push({
+      typeof rawSide.versionDrift === "string"
+        ? rawSide.versionDrift
+        : `Version ${shortVersion(rawSide.version) || "drift"}`;
+    sides.push({
       isLocal: true,
       isNative: false,
       machineId: localId,
       machineLabel: localLabel,
-      side: side.side,
-      label: shortSideLabel(side.side),
-      online: Boolean(side.online),
+      side: rawSide.side,
+      label: shortSideLabel(rawSide.side),
+      online: Boolean(rawSide.online),
       paused: false,
-      liveAccount: side.liveAccount || null,
-      canRelease: Boolean(side.online && side.liveAccount),
-      canSwitch: Boolean(side.online),
-      canStart: Boolean(side.canStart),
-      versionDrift: side.versionDrift ? driftText : null,
+      liveAccount: rawSide.liveAccount || null,
+      canRelease: Boolean(rawSide.online && rawSide.liveAccount),
+      canSwitch: Boolean(rawSide.online),
+      canStart: Boolean(rawSide.canStart),
+      versionDrift: rawSide.versionDrift ? driftText : null,
       peer: null,
-      sideObj: side,
+      sideObj: rawSide,
     });
   }
   return {
@@ -453,7 +453,7 @@ function buildLocalGroup(dashboard, sides) {
     online: true,
     paused: false,
     peer: null,
-    lanes,
+    sides,
   };
 }
 
@@ -462,27 +462,27 @@ function buildRemoteGroup(peer, dashboard, accounts) {
   const peerLabel = peer.label || mId;
   const drift = peer.versionDrift ? shortVersion(peer.version) || "drift" : null;
   const rawSides = Array.isArray(peer.sides) ? peer.sides : [];
-  const lanes = rawSides.map((side) => {
-    const online = Boolean(peer.online && !peer.paused && side.online);
+  const sides = rawSides.map((rawSide) => {
+    const online = Boolean(peer.online && !peer.paused && rawSide.online);
     const canControl = Boolean(
       (peer.canRemoteSwitch ?? true) && !dashboard?.syncPaused && !peer.paused && online,
     );
     return {
       isLocal: false,
-      isNative: isNativeSideName(side.side),
+      isNative: isNativeSideName(rawSide.side),
       machineId: mId,
       machineLabel: peerLabel,
-      side: side.side,
-      label: shortSideLabel(side.side),
+      side: rawSide.side,
+      label: shortSideLabel(rawSide.side),
       online,
       paused: Boolean(peer.paused),
-      liveAccount: side.liveAccount || null,
-      canRelease: canReleaseRemoteLane(peer, side, accounts, canControl),
+      liveAccount: rawSide.liveAccount || null,
+      canRelease: canReleaseRemoteSide(peer, rawSide, accounts, canControl),
       canSwitch: canControl,
       canStart: false,
       versionDrift: drift,
       peer,
-      sideObj: side,
+      sideObj: rawSide,
     };
   });
   return {
@@ -493,7 +493,7 @@ function buildRemoteGroup(peer, dashboard, accounts) {
     paused: Boolean(peer.paused),
     versionDrift: drift,
     peer,
-    lanes,
+    sides,
   };
 }
 
@@ -516,11 +516,11 @@ export function isLoggedInOnPeer(account, machineId, machineLabel) {
 }
 
 export function bestRemoteCandidate(options) {
-  const { peer, side, accounts, dashboard, sides, at, staleThresholdMinutes } = options;
+  const { peer, side: rawSide, accounts, dashboard, sides, at, staleThresholdMinutes } = options;
   const mId = peerMachineId(peer);
   const eligible = (accounts || []).filter(
     (account) =>
-      !sameEmail(account.email, side.liveAccount) &&
+      !sameEmail(account.email, rawSide.liveAccount) &&
       !account.roster?.paused &&
       account.standing === "usable" &&
       !isActiveOnAnySide(account, dashboard, sides),
@@ -528,7 +528,7 @@ export function bestRemoteCandidate(options) {
   const peerReady = recommended(
     eligible,
     (account) => {
-      const target = findRemoteTargetForSide(account, mId, side.side);
+      const target = findRemoteTargetForSide(account, mId, rawSide.side);
       if (target) {
         return target.state === "local" && target.canSwitch;
       }
@@ -543,7 +543,7 @@ export function bestRemoteCandidate(options) {
   return recommended(
     eligible,
     (account) => {
-      const target = findRemoteTargetForSide(account, mId, side.side);
+      const target = findRemoteTargetForSide(account, mId, rawSide.side);
       if (target) {
         return target.state === "handoff" && target.canSwitch;
       }

@@ -3,7 +3,7 @@ import { compactResetSpan, headroom, secondsUntil, uniqueName } from "../domain.
 import { peerSwitchActionKey, switchRemotePeerSide } from "../fleet-api.js";
 import {
   bestRemoteCandidate,
-  canReleaseRemoteLane,
+  canReleaseRemoteSide,
   findRemoteTargetForSide,
   isActiveOnAnySide,
   isLoggedInOnPeer,
@@ -224,7 +224,7 @@ export function buildRemoteSideControls(options) {
   const rawCandidates = (accounts || []).filter(
     (acct) => !sameEmail(acct.email, side.liveAccount) && !acct.roster?.paused,
   );
-  const canRelease = canReleaseRemoteLane(peer, side, accounts || [], canOperate);
+  const canRelease = canReleaseRemoteSide(peer, side, accounts || [], canOperate);
   if (!rawCandidates.length && !canRelease) {
     return row;
   }
