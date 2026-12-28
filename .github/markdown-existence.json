@@ -1,0 +1,5 @@
+{
+  "$schema": "https://raw.githubusercontent.com/melodic-software/standards/main/components/markdown-existence/repository-config.schema.json",
+  "schemaVersion": 1,
+  "allow": []
+}

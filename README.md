@@ -34,21 +34,10 @@ Code session open on that side follows the switch on its next request. The [glos
   (`cmdkey /delete:<target>` on Windows; on Linux, unlock the keyring first, since `secret-tool
   clear` removes only unlocked items).
 - The tool identifies itself honestly on every request it makes.
-- Automatic switching and scheduled usage reads are **off by default**. The leader reads the
-  statusline file without a network request and uses only snapshots that name an account.
-  With `localAutomation.enabled`, one leader switches native and WSL sides at 88% of the 5-hour
-  window or 94% of the 7-day window by default. Online `FullOperator` peers require an explicit
-  `includeRemotePeers` opt-in. A switch affects open sessions and can restart Remote Control.
-- Local rotation schedules reads of online sides with stale or missing usage. Only
-  `ciAutomation.activeRefreshEnabled` schedules reads of CI role holders, which can refresh
-  parked logins. Both intervals default to five minutes. A 429 stops the pass and the existing
-  lockout applies.
-- CI failover has separate opt-ins for OAuth tokens and Console keys. It prefers an idle spare
-  below both thresholds. Statusline updates require `ciAutomation.statuslineFailoverEnabled`.
-  Only `allowOverlapFallback` permits fallback below a separate ceiling with a headroom gain.
-  If no account qualifies, the role stays unchanged. The [CI API key schedule](#opt-in-ci-api-key-auto-rotation)
-  handles credit stops. Review the [automation settings](docs/automation-and-observability.md#proactive-rotation)
-  before enabling unattended switches, scheduled reads or MCP writes.
+- Automatic switching, scheduled usage reads and CI failover are **off by default**, each with its own
+  opt-in. Read [Proactive rotation](#proactive-rotation) before you enable one: a switch affects open
+  sessions and can restart Remote Control. The [CI API key schedule](#opt-in-ci-api-key-auto-rotation)
+  handles credit stops.
 - The live account on each side (Windows, and a WSL follower) is read through the unmodified
   `claude` binary: one `get_usage` control request over `--input-format stream-json`, which makes
   no model call, run under that side's own live config directory, from an empty folder in the
@@ -457,7 +446,7 @@ The alerts are computed at the end of a full refresh pass (page open, Refresh) a
 CI-role pass, which only `--read-ci-usage` starts. The 10-second poll only shows the last result and its time, and a card's own
 Refresh usage leaves the alerts as they were. They use the figures the cards show, so a window
 that has reset since it was read raises nothing. Alert buttons still require a click.
-[Proactive rotation](docs/automation-and-observability.md#proactive-rotation) acts independently
+[Proactive rotation](#proactive-rotation) acts independently
 on usage events when enabled.
 
 ## Remote Control after a switch
@@ -509,27 +498,6 @@ account, the tool restarts the task:
 - Set `remoteControlTask` to `null` or `""` in `config.json` to turn this off. A file without the
   key uses the default.
 
-## Arranging the ledger
-
-The toolbar above the account list changes how the page shows the accounts, never which account
-is offered next or the order the server keeps:
-
-- **Sort**, on the Burn queue view: `Burn queue` (the server's order, the default), `7-day reset`,
-  `5-hour reset`, `Most headroom` or `Name`.
-- **Filters**: Status (`All`, `Usable`, `Needs attention`, `Spent` or `Paused`, each with its
-  count), Location and role, and Machine and readiness. A filter only hides rows; `Reset filters`
-  brings them back.
-- **Group by standing**, under Filters (on by default): a header starts each group, such as
-  `Usable · 11 · soonest 7-day reset first`. With grouping on, a sort other than `Burn queue`
-  applies inside each group, so spent accounts stay last; with it off, the whole list sorts by the
-  chosen order. The other display options there show or hide parts of each row.
-
-The choices are kept in the browser's local storage under `ccar.view.v2`; a `ccar.view.v1` value
-from an earlier release is read when there is no newer one. `127.0.0.1`, `localhost` and another
-port are separate origins to the browser, so each keeps its own choices. Theme, under View, is Auto,
-Light or Dark; Auto follows the operating system's setting. `Next up`, the fleet strip's switch
-buttons and the switch prompts always follow the server's order, whatever the page shows.
-
 ## Reading the dashboard from scripts
 
 `GET /api/dashboard`, sent with `Authorization: Bearer` and the token on the second line of
@@ -540,8 +508,7 @@ without notice.
 - `accounts[]`, in the server's order: grouped `usable`, then `model-limited`, then `limited`,
   then `exhausted`, then `unread`, then `paused`. Within a group, accounts sort by `nextResetAt` (the weekly reset for a
   usable account), earliest first, with an undated one after every dated one, then by e-mail.
-  The order and filter the page shows are view settings kept in the browser
-  ([Arranging the ledger](#arranging-the-ledger)); they never change this array.
+  The order and filter the page shows are kept in the browser and never change this array.
 - `accounts[].email`.
 - `accounts[].standing`: `usable`, `model-limited` (a model's weekly window, such as Fable's, is at
   100% and the 5-hour and 7-day are not; `nextResetAt` is that window's reset and
@@ -868,15 +835,9 @@ The tool sets credentials aside without ever deleting them: `quarantine/` holds 
 [token family](GLOSSARY.md#token-family) and stranded temporaries, `quarantine/superseded/` holds
 older families and dead parked logins, and `recovery/stale/` holds recovery files a folder no longer
 matched. A file in `quarantine/` outside `superseded/` blocks every switch until it is gone. The
-Accounts view's Old credentials cleanup card lists these files by name, age and size when you press
-Scan files, and deletes the ones you tick after you confirm. `GET /api/old-credentials` returns the
-list; each entry has `path` (relative to the app data directory), `area`, `sizeBytes`, `modifiedAt`
-and `ageSeconds`. `POST /api/old-credentials/delete` with `{"paths": [...], "confirm": true}`
-deletes each listed file it names and returns `deleted` and `refused`. Without `"confirm": true` it
-deletes nothing (409), while a switch or hand-off journal is open it deletes nothing (409
-`SwitchInFlight`), a name not in the list is refused as `NotListed`, and the route never reads a
-file's contents. A `*.credentials.json` directly under `recovery/` is never listed: it can hold the
-account's only working token family.
+Accounts view's Old credentials cleanup card lists these files and deletes the ones you confirm, but
+never while a switch or hand-off journal is open. A `*.credentials.json` directly under `recovery/`
+is never listed: it can hold the account's only working token family.
 
 ### Opt-in CI API key auto-rotation
 
@@ -926,7 +887,52 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
 
 ## Automation API, CLI, MCP and observability
 
-See the [automation guide](docs/automation-and-observability.md) for CLI commands, MCP tools, HTTP endpoints and configuration.
+`--help` lists the commands, `tools/list` of the `mcp` command describes the MCP tools, and
+`Endpoints/*.cs` holds the HTTP routes. What those don't say:
+
+- **Finding the leader:** CLI and MCP use the first configured file in this order:
+  `CCAR_INSTANCE_FILE`, `leaderInstanceFile` in the config, `<appDataDirectory>/instance.url`.
+  Point a follower at its leader's file and keep that file private, because it holds a bearer
+  token. A missing or invalid file is an error. Sandbox commands ignore the environment variable.
+- **Exit codes:** `0` success, `1` runtime or HTTP failure, `2` unknown option or invalid flag.
+  Errors and notices go to `stderr`, so `stdout` stays clean for `jq` and JSON-RPC.
+- **MCP writes are off by default:** `switch_side` needs `localAutomation.allowMcpLocalSwitch`,
+  `smart_rotate_ci` needs `ciAutomation.allowMcpSmartRotate`, and `update_automation_policy` needs
+  `localAutomation.allowMcpPolicyUpdates`. The first two preview unless `dryRun` is `false`. The
+  last one changes only thresholds, intervals and cooldowns. Flags, grants, peer inclusion and
+  addresses stay with the operator: a patch that names one is refused whole and recorded in the
+  diagnostics.
+- **Telemetry leaves the machine only where you send it:** `observability.otlpEndpoint`, or
+  `CCAR_OTLP_ENDPOINT` when it is unset. The general `OTEL_EXPORTER_OTLP_ENDPOINT` is ignored, so a
+  collector set up for another tool receives nothing by accident.
+- **Webhooks:** `ciAutomation.webhookUrl`, or `CCAR_WEBHOOK_URL` when it is unset. E-mail addresses
+  are hashed unless `observability.hashAccountEmailsInMetrics` is `false`. The page and the API show
+  whether a URL is set, never the URL. Both this and the telemetry address need `https://` outside
+  loopback and refuse embedded credentials.
+
+### Proactive rotation
+
+Configure one leader for the fleet in **Theme & policy studio**. A changed usage window in the
+statusline file can start an evaluation without an API call.
+
+- **Local sides:** either open window above its threshold (by default 88% of the 5-hour and 94% of the
+  7-day window) can start a switch. The leader takes a usable parked login in burn order, below both
+  thresholds and outside online sides and CI roles. `cooldownMinutes` applies to each side. A paired
+  side also needs `includeRemotePeers` and an online, unpaused `FullOperator` peer that permits it.
+- **Scheduled reads:** local rotation reads online sides without a fresh figure. Only
+  `ciAutomation.activeRefreshEnabled` reads CI role holders, which can refresh parked logins. The
+  reads share the budget of manual refreshes and stop at a 429.
+- **CI roles:** a write also needs the OAuth or API key grant, and an evaluation on a statusline change
+  needs `ciAutomation.statuslineFailoverEnabled`. Unset window thresholds inherit
+  `rotateThresholdPercent`. Failover first looks for a spare that no local side holds, below both
+  limits. With `allowOverlapFallback` it may take the account with the most headroom below
+  `overlapMaxUsedPercent`, if its highest usage is at least five percentage points lower than the
+  current one's. Each moved role then waits `localAutomation.cooldownMinutes`.
+- **No account qualifies:** the leader reports it once. Retries stay silent until the refusal, the
+  role assignment or the window changes, or a rotation succeeds.
+
+`switch --dry-run` and `rotate-ci --dry-run` apply the same rules without changing a login, so use
+them before you enable anything.
 
 ## Build
 
@@ -951,15 +957,9 @@ A separate release pull request costs another full CI run.
 
 ## Upgrading from `account-rotation`
 
-The tool was named `account-rotation` until 2026-09-07. The executable, the User-Agent product
-token, and the per-user app data directory carry the new name, and the tool does not migrate the
-old directory. Stop the old executable, then move the directory once, contents unchanged:
-
-- Windows: `%LOCALAPPDATA%\account-rotation` to `%LOCALAPPDATA%\claude-code-account-rotation`.
-- Linux and macOS: `account-rotation` under the local application data directory (`~/.local/share`
-  unless `XDG_DATA_HOME` is set) to `claude-code-account-rotation` beside it.
-
-Parked profiles under `~/.claude-profiles` and Claude Code's own `~/.claude` are not affected.
+The tool was named `account-rotation` until 2026-09-07 and does not migrate that app data directory.
+Stop the old executable, then rename the directory once to `claude-code-account-rotation`: it is under
+`%LOCALAPPDATA%` on Windows, and under `XDG_DATA_HOME` or `~/.local/share` on Linux and macOS.
 
 ## Upgrade
 

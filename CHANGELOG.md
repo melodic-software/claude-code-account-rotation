@@ -923,8 +923,7 @@ All notable changes to this project are documented in this file. The format foll
 
 - **A view bar on the ledger**: order, group by status, a filter with counts, and compact or
   detailed rows, kept in the browser's local storage. `accounts[]` from `/api/dashboard`, `Next
-  up` and every switch keep the server's order. See
-  [Arranging the ledger](README.md#arranging-the-ledger).
+  up` and every switch keep the server's order.
 - Group headers that say what each group's time means, a fleet summary line, and a sticky column
   head.
 - Rows slide to their new places when the order changes, and menus and popovers open with a short
