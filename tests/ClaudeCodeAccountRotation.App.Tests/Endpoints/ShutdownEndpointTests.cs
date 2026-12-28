@@ -1,15 +1,19 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Switching;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
@@ -35,6 +39,71 @@ public sealed class ShutdownEndpointTests
         status.ShouldBe(HttpStatusCode.OK);
         stopping.ShouldBeTrue();
         JsonNode.Parse(body)!["stopped"]!.GetValue<bool>().ShouldBeTrue();
+    }
+
+    public static bool OnLinux => OperatingSystem.IsLinux();
+
+    [Fact(SkipUnless = nameof(OnLinux), Skip = "The child reports its process ID through /bin/sh")]
+    public async Task AStoppingLeaderEndsTheSideProcessItStarted()
+    {
+        await using AppFactory factory = new();
+        string pidFile = Path.Combine(factory.Root, "side.pid");
+        ProcessStartInfo child = new("/bin/sh") { UseShellExecute = false };
+        child.ArgumentList.Add("-c");
+        child.ArgumentList.Add("echo $$ >\"$1.new\" && mv \"$1.new\" \"$1\" && exec sleep 60");
+        child.ArgumentList.Add("side");
+        child.ArgumentList.Add(pidFile);
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(provider => new PeerRegistry(
+        [
+            new Peer(
+                new FakePeerRotationInstance(factory.Root) { DashboardError = "offline" },
+                new WslDistributionPeerHost(
+                    SideName.Wsl,
+                    new PeerLaunch("Some-Distribution", "someone", "/opt/rotation/claude-code-account-rotation", 48212),
+                    () => child,
+                    provider.GetRequiredService<ILogger<WslDistributionPeerHost>>()),
+                "/mnt/c/store"),
+        ])));
+        using HttpClient client = factory.CreateMutatingClient();
+        IHostApplicationLifetime lifetime = Lifetime(factory.Services);
+        (await WithinAsync(() => File.Exists(pidFile))).ShouldBeTrue("the leader starts the side");
+        int pid = int.Parse(await File.ReadAllTextAsync(pidFile, Token), CultureInfo.InvariantCulture);
+        IsRunning(pid).ShouldBeTrue();
+
+        (HttpStatusCode status, _, bool stopping) = await PostAsync(client, lifetime, Token);
+
+        status.ShouldBe(HttpStatusCode.OK);
+        stopping.ShouldBeTrue();
+        (await WithinAsync(() => !IsRunning(pid))).ShouldBeTrue("the side's process ends with the leader");
+    }
+
+    private static async Task<bool> WithinAsync(Func<bool> condition)
+    {
+        long started = Stopwatch.GetTimestamp();
+        while (!condition())
+        {
+            if (Stopwatch.GetElapsedTime(started) > TimeSpan.FromSeconds(15))
+            {
+                return false;
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(50), Token);
+        }
+
+        return true;
+    }
+
+    private static bool IsRunning(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
     }
 
     [Fact]

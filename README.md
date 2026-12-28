@@ -325,11 +325,11 @@ leader logs why and keeps running, and the side reads offline, incompatible, or 
 appears while the side is not online. [Upgrade](#upgrade) says how this lets
 either side be installed first.
 
-Scripts use routes. `POST /api/shutdown` stops only the process it is sent to, on either side,
-which is what an upgrade that replaces one side's binary wants. `POST /api/stop` on the leader
-is the Stop button: send it in place of `/api/shutdown` below to stop both sides. Both answer 409
-while a switch or import is in progress, and on the leader while an Assign roles job is still
-sending:
+Scripts use routes. `POST /api/shutdown` stops the process it is sent to. A leader that stops this way also
+ends the follower it started, but not one that was already running when the leader came up. `POST /api/stop`
+on the leader is the Stop button: send it in place of `/api/shutdown` below to stop both sides either way.
+Both answer 409 while a switch or import is in progress, and on the leader while an Assign roles job is
+still sending:
 
 ```powershell
 $instance = Get-Content "$env:LOCALAPPDATA\claude-code-account-rotation\instance.url"
@@ -339,7 +339,7 @@ Invoke-RestMethod -Method Post -Uri "$($instance[0])/api/shutdown" `
 
 `Stop-Process -Name claude-code-account-rotation` or Task Manager is a last resort: a hard kill
 skips that drain, and a token refresh cut off mid-write can leave an account's rotated
-credentials stranded.
+credentials stranded. The follower keeps running after a hard kill or crash of the leader.
 
 If a row says it is not on the roster, click Adopt. Adopt is only offered for the live account, and
 only an admitted tier (Max or Ultra by default) can join. Otherwise use Add an account, then Sign in
@@ -973,7 +973,7 @@ Install the two sides in either order. Neither install has to wait for the other
 2. **Windows:** if a scheduled task starts the leader at logon, disable it first. Stop the leader with `POST /api/shutdown` (see [Install](#install)), replace the `.exe`, start the leader, then enable the task again. A 409 means a switch or import is in flight, or an Assign roles job is still sending, so the leader was left running: try again once it finishes.
 3. **WSL:** run `chmod +x` on the downloaded Linux binary and wrapper; neither starts without it. Then, while the follower runs, rename each new file over the old one. Do not copy over the running binary: Linux refuses that with "Text file busy". Leave the follower running.
 
-**Windows first:** the new leader stops the follower through that side's own `/api/shutdown` and starts it again, still on the old build. After the WSL install, the follower exits by itself within about 15 seconds, once no import is in flight, and the leader starts the new build. **WSL first:** the follower stays on the old build until the new leader starts; that leader stops it and starts the new build. Hand-offs keep working between the two installs unless the release changes the wire protocol, which the leader refuses as incompatible. A follower that refuses the stop keeps running its old version.
+**Windows first:** a follower that the old leader started stopped with it, and the new leader starts it again, still on the old build. If the follower still runs, the new leader first stops it through that side's own `/api/shutdown`. After the WSL install, the follower exits by itself within about 15 seconds, once no import is in flight, and the leader starts the new build. **WSL first:** the follower stays on the old build until the new leader starts; that leader stops it and starts the new build. Hand-offs keep working between the two installs unless the release changes the wire protocol, which the leader refuses as incompatible. A follower that refuses the stop keeps running its old version.
 
 After any other follower exit (a crash, `wsl --shutdown`, or a stop you sent to its own `/api/shutdown`), the leader starts it again once its distribution runs. It checks every 30 seconds and never boots WSL, so WSL kept off for maintenance stays off. To keep the follower down, stop the leader with the Stop button.
 
@@ -987,7 +987,7 @@ There is no `--uninstall` switch, no uninstall script, and no uninstall route. R
 2. Start the leader and the follower if either is not running, even when you already stopped them. Startup finishes or unwinds an open switch or import journal, and restores recovery files. Do not delete a journal first: that leaves a parked pair with nothing to put it back. While both run, the page must show no blocking banner, and no switch or import may be in flight.
 3. On each side, look in `recovery/`. A `*.credentials.json` outside `stale/` can hold the account's only working token family, because the token endpoint has already invalidated the refresh token in the profile folder. Restart that side, or refresh the card, so the file is restored. Do not continue while such a file remains, even when no card says `credentials stranded in recovery`.
 4. In the inspector, use Delete CI token, Delete API key, and Delete admin key on every account that shows them. They delete the key from this machine's OS store, which outlives the app data directory, so do it on every machine you uninstall from. To do it by hand, run the command for each account and kind (`ci-token`, `console-api-key`, `admin-key`): `cmdkey /delete:claude-code-account-rotation:<kind>:<email>` on Windows or, with the keyring unlocked, `secret-tool clear kind <kind> email <email>` on Linux. Deleting a stored key does not revoke it, and GitHub secrets it was sent to keep it.
-5. Stop the leader first, then the follower: a leader that still runs starts a stopped follower again. Send each `POST /api/shutdown` with the token on line 2 of its own `instance.url` and the headers in [Install](#install). A 409 means a switch or import is in flight, or an Assign roles job on the leader is still sending, so that process was left running.
+5. Stop the leader first, then the follower if it still runs: a leader that still runs starts a stopped follower again. Send each `POST /api/shutdown` with the token on line 2 of its own `instance.url` and the headers in [Install](#install). A 409 means a switch or import is in flight, or an Assign roles job on the leader is still sending, so that process was left running.
 6. Read `appDataDirectory`, `profilesRoot`, `liveConfigDirectory`, and `stateFilePath` from the leader's `config.json`, and from the follower's when `peers[].launch.configPath` names one. Take each side's `appDataDirectory` from its own file. A path set there is the authority, not the default in [Install](#install).
 7. Delete each side's app data directory, and its `config.json` when `--config` or `peers[].launch.configPath` put that file elsewhere. Then delete the executables you installed. Leave `profilesRoot` (default `~/.claude-profiles`), which holds the parked pairs, `holder.json`, `superseded.json`, and `.transit`. Leave `liveConfigDirectory` (default `~/.claude`) and `stateFilePath`, Claude Code's state file.
 
