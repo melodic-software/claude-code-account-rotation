@@ -15,25 +15,32 @@ existing `rate-limits/rate-limits.json` under the live config directory. A chang
 can trigger evaluation without an API call.
 
 - Set `localAutomation.enabled` to switch online native and WSL sides. Paired sides also require
-  `includeRemotePeers` (default `true`), an online, unpaused `FullOperator` peer and permission
+  `includeRemotePeers` (default `false`), an online, unpaused `FullOperator` peer and permission
   for that side. Local `fiveHourThresholdPercent` and `sevenDayThresholdPercent` default to
   88 and 94. Either open window can trip a switch. The leader chooses a usable parked login
   in burn order, below both thresholds and outside online sides and CI roles. Attempts on
   each side have a `cooldownMinutes` period (default 5). Successful switches emit
-  `account_switched` with `trigger` set to `auto_local`.
-- With local automation or `ciAutomation.activeRefreshEnabled` enabled, the shorter
-  `activeRefreshIntervalMinutes` of the two sections applies (both default to 5, range 2–60).
-  The leader refreshes each CI holder and each online side account without a fresh observation
-  or read once per pass. Paused accounts and idle parked spares are skipped. The worker shares
-  the manual refresh budget, stops on a 429 and waits out the lockout. Enabling scheduled reads
-  alone grants no permission to switch sides or change CI roles.
+  `account_switched` with `trigger` set to `auto_local`. Automatic switching waits for a running
+  refresh pass to finish before selecting a spare.
+- Local automation schedules live reads on online local and paired sides without a fresh
+  observation or read. Only `ciAutomation.activeRefreshEnabled` (default `false`) schedules
+  CI role holders and permits scheduled reads to refresh parked logins. Paused accounts and
+  idle spares are skipped. Each section has an `activeRefreshIntervalMinutes` setting (default
+  5, range 2–60). When both are enabled, the shorter interval applies. The worker shares the
+  manual refresh budget, stops on a 429 and waits out the lockout.
+- Statusline updates trigger CI evaluation only with `ciAutomation.statuslineFailoverEnabled`
+  (default `false`). CI writes still require the corresponding OAuth or API key rotation grant.
 - CI `fiveHourThresholdPercent` and `sevenDayThresholdPercent` each inherit
   `rotateThresholdPercent` (95) when omitted or set to `null`. Automatic failover first requires
   a disjoint spare strictly below both limits. If `allowOverlapFallback` is enabled, CI can
   instead choose the account with the most headroom below `overlapMaxUsedPercent` (96), even
-  when a local side holds it. This emits `overlap_fallback_used`. The existing
-  `avoidLocalLiveHolders` controls ordinary recommendations and manual CI rotation. Without an
-  eligible target, rotation stops and emits `fleet_exhausted`.
+  when a local side holds it. The target's highest open usage must be at least five percentage
+  points lower than the source's. This emits `overlap_fallback_used`. After a successful fallback,
+  each moved role waits `localAutomation.cooldownMinutes` before another automatic rotation.
+  `avoidLocalLiveHolders` controls ordinary recommendations and manual CI rotation.
+  When no account qualifies, the leader emits `fleet_exhausted` and `ci_rotation_failed`.
+  Retries after backoff stay silent for the same account, window, reset time and refusal.
+  A change of refusal or role assignment, or a successful rotation, clears that suppression.
 
 To check a proposed switch before enabling automation, run these commands against the leader.
 The preview applies the same eligibility rules as execution and leaves the live login in place.
@@ -79,8 +86,11 @@ and migration notices also go to `stderr` so `stdout` stays clean for `jq` and s
       `destructiveHint: false`, `idempotentHint: false`, `openWorldHint: true`)
     - `switch_side` accepts optional `machine`, `side` and `email`. It previews by default.
       Executing with `dryRun: false` requires `localAutomation.allowMcpLocalSwitch`.
-    - `update_automation_policy` accepts partial `ciAutomation` or `localAutomation` objects.
-      Enable `localAutomation.allowMcpPolicyUpdates` through a trusted non-MCP client first.
+    - `update_automation_policy` accepts numeric thresholds, intervals and cooldowns in partial
+      `ciAutomation` or `localAutomation` objects. CI window overrides also accept `null` to
+      inherit the CI threshold. Enable `localAutomation.allowMcpPolicyUpdates` in Studio or
+      `config.json` first. Only operators can change automation flags, peer inclusion and
+      `allowMcp*` grants. The MCP tool rejects fields outside its schema.
       Both new write tools request user interaction and carry `destructiveHint: true`.
     - `smart_rotate_ci` (`dryRun: true` by default; `destructiveHint: true`, `readOnlyHint: false`,
       `_meta: { "anthropic/requiresUserInteraction": true }`)
@@ -127,6 +137,9 @@ guard):
   and `localAutomation` objects together. Legacy flat CI fields still work, with nested fields
   taking precedence. Responses keep flat CI fields and expose `webhookConfigured` in place
   of the URL. MCP writes are denied by default with `403 McpPolicyUpdatesDisabled`.
+  Even with the policy grant, a flat or nested MCP patch that includes a flag, grant, webhook
+  URL or other field outside numeric tuning returns HTTP 403. The leader records a refusal in
+  diagnostics and leaves the whole patch unapplied.
 - `POST /api/local/smart-switch` accepts `{ machine?, side?, targetAccount?, dryRun? }`.
   Defaults to this machine's native side and a burn-order selection. Specify `dryRun: true`
   to preview the previous and target account without switching. A named target must also
@@ -154,8 +167,7 @@ guard):
   / `logs.otlpEndpointSource`) and the Fleet diagnostics panel.
 - **`leaderInstanceFile`** optionally points CLI and MCP at the leader's `instance.url`.
   Leave it unset to use the usual app data directory.
-- **`localAutomation`** defaults to the following values. The MCP policy grant lets the caller
-  change other permissions, including the switch grant. Enable it only for a trusted client.
+- **`localAutomation`** defaults to the following values.
 
   ```json
   {
@@ -165,7 +177,7 @@ guard):
       "sevenDayThresholdPercent": 94,
       "activeRefreshIntervalMinutes": 5,
       "cooldownMinutes": 5,
-      "includeRemotePeers": true,
+      "includeRemotePeers": false,
       "allowMcpLocalSwitch": false,
       "allowMcpPolicyUpdates": false
     }

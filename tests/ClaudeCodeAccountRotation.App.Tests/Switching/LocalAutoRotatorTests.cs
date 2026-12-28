@@ -1,11 +1,14 @@
+using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Observability;
+using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Fleet;
+using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -59,6 +62,55 @@ public sealed class LocalAutoRotatorTests
         factory.Clock.Advance(TimeSpan.FromMinutes(5));
         await rotation.HandleAsync(Update(factory, _spare), Token);
         events.Recent().ShouldContain(evt => evt.Type == AppEventTypes.FleetExhausted);
+    }
+
+    [Fact]
+    public async Task AutomaticSwitchWaitsForThePassThatDiscoversBothTheBreachAndTheSpare()
+    {
+        await using var factory = new AppFactory();
+        await factory.MakeLiveAsync(_hot.Value, Token);
+        await factory.ParkedProfileAsync(_spare.Value, "refresh-spare", Token);
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            roster => roster.With(new RosterEntry(_hot)).With(new RosterEntry(_spare)), Token);
+        await EnableAsync(factory);
+        factory.LiveUsage.Answers.Enqueue(ScriptedLiveUsage.Ok(factory.Clock.GetUtcNow(), 95));
+        factory.Outbound.EnqueueJson(HttpStatusCode.OK, """{"limits":[{"kind":"session","percent":20,"is_active":true}]}""");
+        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Outbound.RequestReceived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Outbound.Hold = release.Task;
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        AppEventBus events = factory.Services.GetRequiredService<AppEventBus>();
+        TaskCompletionSource handled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        events.RegisterHandler((evt, _) =>
+        {
+            if (evt.Type == AppEventTypes.QuotaUpdated && evt.Payload["account"]!.GetValue<string>() == _hot.Value)
+            {
+                handled.TrySetResult();
+            }
+
+            return Task.CompletedTask;
+        });
+
+        factory.Services.GetRequiredService<QuotaRefreshWorker>().TryStart(RefreshRequest.All).ShouldBeTrue();
+        try
+        {
+            await factory.Outbound.RequestReceived.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+            quota.OutcomeFor(_hot)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
+            factory.Cli.Email = _spare.Value;
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        await handled.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        quota.OutcomeFor(_spare).ShouldNotBeNull().Kind.ShouldBe(RefreshOutcomeKind.Read);
+        IReadOnlyList<AppEvent> history = events.Recent();
+        AppEvent switched = history.Single(evt => evt.Type == AppEventTypes.AccountSwitched);
+        switched.Payload["trigger"]!.GetValue<string>().ShouldBe("auto_local");
+        switched.Payload["account"]!.GetValue<string>().ShouldBe(_spare.Value);
+        history.ShouldContain(evt => evt.Type == AppEventTypes.RefreshState && !evt.Payload["inProgress"]!.GetValue<bool>()
+            && evt.Sequence < switched.Sequence);
     }
 
     [Fact]
@@ -121,9 +173,12 @@ public sealed class LocalAutoRotatorTests
         LocalAutoRotator rotation = mesh.Desktop.Services.GetRequiredService<LocalAutoRotator>();
         AppEvent sync = new(1, AppEventTypes.PeerSynced, mesh.Desktop.Clock.GetUtcNow(),
             new JsonObject { ["machineId"] = InProcessPeerMesh.LaptopId.Value });
-        await EnableAsync(mesh.Desktop, includePeers: false);
+        FleetRuntimeConfig runtime = mesh.Desktop.Services.GetRequiredService<FleetRuntimeConfig>();
+        runtime.LocalAutomation.IncludeRemotePeers.ShouldBeFalse();
+        (await runtime.UpdateLocalAutomationAsync(runtime.LocalAutomation with { Enabled = true }, Token)).IsSuccess.ShouldBeTrue();
         await rotation.HandleAsync(sync, Token);
-        await EnableAsync(mesh.Desktop);
+        mesh.SentRequests.ShouldNotContain(req => req.Operation == "POST /api/peer/remote-switch");
+        await EnableAsync(mesh.Desktop, includePeers: true);
         (await cache.UpsertAsync(remote with { Online = false }, Token)).IsSuccess.ShouldBeTrue();
         await rotation.HandleAsync(sync, Token);
         mesh.SentRequests.ShouldNotContain(req => req.Operation == "POST /api/peer/remote-switch");
@@ -151,7 +206,7 @@ public sealed class LocalAutoRotatorTests
         factory.Services.GetRequiredService<QuotaState>().RecordSnapshot(WeeklySnapshot(account, now, percent, now.AddDays(1)));
     }
 
-    private static async Task EnableAsync(AppFactory factory, bool includePeers = true)
+    private static async Task EnableAsync(AppFactory factory, bool includePeers = false)
     {
         FleetRuntimeConfig runtime = factory.Services.GetRequiredService<FleetRuntimeConfig>();
         (await runtime.UpdateLocalAutomationAsync(

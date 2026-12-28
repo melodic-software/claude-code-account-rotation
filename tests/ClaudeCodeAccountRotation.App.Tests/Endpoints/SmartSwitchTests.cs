@@ -3,12 +3,16 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Cli;
 using ClaudeCodeAccountRotation.App.Configuration;
+using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Mcp;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota.State;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using static ClaudeCodeAccountRotation.App.Tests.Quota.WeeklyUsage;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
@@ -75,6 +79,40 @@ public sealed class SmartSwitchTests
     }
 
     [Fact]
+    public async Task RevokedGrantDuringSelectionRecordsTheLateSwitchRefusal()
+    {
+        await using var factory = new AppFactory();
+        factory.EditConfiguration(config => config["localAutomation"] = new JsonObject { ["allowMcpLocalSwitch"] = true });
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<ISideSwitch>(provider =>
+            new RevokingSwitch(provider.GetRequiredService<PeerSynchronizer>(), provider.GetRequiredService<FleetRuntimeConfig>())));
+        await factory.MakeLiveAsync("live@example.com", Token);
+        await factory.ParkedProfileAsync(Spare, "refresh-spare", Token);
+        using HttpClient client = factory.CreateMutatingClient();
+        client.DefaultRequestHeaders.Add(AppHeaders.McpClientHeaderName, AppHeaders.McpClientHeaderValue);
+        AccountEmail email = new(Spare);
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(roster => roster.With(new RosterEntry(email)), Token);
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        factory.Services.GetRequiredService<QuotaState>().RecordSnapshot(WeeklySnapshot(email, now, 20, now.AddDays(1)));
+
+        using HttpResponseMessage denied = await client.PostAsJsonAsync(_switch, new { dryRun = false }, Token);
+        denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        AssertSwitchRefusal(factory);
+    }
+
+    private sealed class RevokingSwitch(PeerSynchronizer sync, FleetRuntimeConfig runtime) : ISideSwitch
+    {
+        public async Task<PeerTelemetrySnapshot> ReadLocalAsync(CancellationToken cancellationToken)
+        {
+            (await runtime.UpdateLocalAutomationAsync(runtime.LocalAutomation with { AllowMcpLocalSwitch = false }, cancellationToken))
+                .IsSuccess.ShouldBeTrue();
+            return await sync.BuildLocalTelemetryAsync(cancellationToken);
+        }
+
+        public Task<SideSwitchFailure?> ApplyAsync(SideSwitchPlan plan, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("A revoked grant must prevent the switch.");
+    }
+
+    [Fact]
     public async Task HeadersEnforce403AndMalformedTargetsDoNotImplicitlySwitch()
     {
         await using var factory = new AppFactory();
@@ -82,6 +120,7 @@ public sealed class SmartSwitchTests
         client.DefaultRequestHeaders.Add("X-Ccar-Client", "mcp");
         using HttpResponseMessage denied = await client.PostAsJsonAsync(_switch, new { dryRun = false }, Token);
         denied.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        AssertSwitchRefusal(factory);
         using HttpResponseMessage policy = await client.PutAsJsonAsync(_policy, new { localAutomation = new { allowMcpPolicyUpdates = true } }, Token);
         policy.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         using HttpResponseMessage invalid = await client.PostAsJsonAsync(_switch, new { dryRun = true, side = "a/b" }, Token);
@@ -106,6 +145,13 @@ public sealed class SmartSwitchTests
 
         JsonNode read = tools.Single(node => node!["name"]!.GetValue<string>() == "get_automation_policy")!;
         read["annotations"]!["readOnlyHint"]!.GetValue<bool>().ShouldBeTrue();
+        JsonNode policy = tools.Single(node => node!["name"]!.GetValue<string>() == "update_automation_policy")!;
+        JsonObject sections = policy["inputSchema"]!["properties"]!.AsObject();
+        sections["ciAutomation"]!["properties"]!.AsObject().Select(field => field.Key).Order(StringComparer.Ordinal)
+            .ShouldBe(["activeRefreshIntervalMinutes", "burnNowWindowHours", "fiveHourThresholdPercent", "overlapMaxUsedPercent",
+                "rotateThresholdPercent", "sevenDayThresholdPercent", "staleThresholdMinutes"]);
+        sections["localAutomation"]!["properties"]!.AsObject().Select(field => field.Key).Order(StringComparer.Ordinal)
+            .ShouldBe(["activeRefreshIntervalMinutes", "cooldownMinutes", "fiveHourThresholdPercent", "sevenDayThresholdPercent"]);
         JsonObject? invalid = await mcp.HandleLineAsync(
             """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"switch_side","arguments":{"dryRun":"false"}}}""", Token);
         invalid!["error"]!["code"]!.GetValue<int>().ShouldBe(-32602);
@@ -113,6 +159,10 @@ public sealed class SmartSwitchTests
             """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"update_automation_policy","arguments":{"ciAutomation":{"webhookUrl":null}}}}""", Token);
         undeclared!["error"]!["code"]!.GetValue<int>().ShouldBe(-32602);
     }
+
+    private static void AssertSwitchRefusal(AppFactory factory) =>
+        factory.Services.GetRequiredService<DiagnosticsRingBuffer>().Snapshot().Count(entry =>
+            entry.Category == "SwitchEndpoints" && entry.Refusal == "McpLocalSwitchDisabled" && entry.StatusCode == 403).ShouldBe(1);
 
     private static async Task<JsonNode> CallAsync(McpStdioServer server, string name, object arguments, bool error = false)
     {

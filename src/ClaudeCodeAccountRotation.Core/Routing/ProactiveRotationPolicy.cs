@@ -50,10 +50,13 @@ public sealed record CiSelectionRequest(
     int OverlapMaxUsedPercent = 96,
     IReadOnlySet<AccountEmail>? Excluded = null,
     BurnPolicy? BurnPolicy = null,
-    CiSecretNeeds Needs = default);
+    CiSecretNeeds Needs = default,
+    double? SourceWorstUsedPercent = null);
 
 public static class ProactiveRotationPolicy
 {
+    private const int MinimumOverlapGainPoints = 5;
+
     public static ThresholdBreach? EvaluateThreshold(
         IReadOnlyList<UsageLimit> limits,
         DateTimeOffset now,
@@ -163,7 +166,7 @@ public static class ProactiveRotationPolicy
                 "Selected next eligible burn-order CI account below split thresholds.");
         }
 
-        if (!request.AllowOverlapFallback)
+        if (!request.AllowOverlapFallback || request.SourceWorstUsedPercent is not double sourceWorst || !double.IsFinite(sourceWorst))
         {
             return new ProactiveSelectionResult(
                 TargetAccount: null,
@@ -191,7 +194,9 @@ public static class ProactiveRotationPolicy
                 || (request.Needs.ApiKey && (!candidate.HasStoredApiKey || candidate.ApiCreditExhausted))
                 || item.Standing != AvailabilityStanding.Usable
                 || item.WorstUsedPercent is not double worstUsed
-                || worstUsed >= request.OverlapMaxUsedPercent)
+                || worstUsed >= request.OverlapMaxUsedPercent
+                || !double.IsFinite(worstUsed)
+                || sourceWorst - worstUsed < MinimumOverlapGainPoints)
             {
                 continue;
             }
@@ -213,6 +218,6 @@ public static class ProactiveRotationPolicy
         return new ProactiveSelectionResult(
             TargetAccount: null,
             RotationSelectionTier.None,
-            $"No eligible CI account below the {request.OverlapMaxUsedPercent}% emergency ceiling is available.");
+            $"No eligible CI account below {request.OverlapMaxUsedPercent}% offers at least {MinimumOverlapGainPoints} points of headroom gain.");
     }
 }

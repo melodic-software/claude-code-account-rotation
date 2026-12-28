@@ -15,17 +15,14 @@ public sealed record CiAutomationOptions(
     bool AllowOverlapFallback = false,
     int OverlapMaxUsedPercent = CiAutomationOptions.DefaultOverlapMaxUsedPercent,
     bool ActiveRefreshEnabled = false,
-    int ActiveRefreshIntervalMinutes = CiAutomationOptions.DefaultActiveRefreshIntervalMinutes)
+    int ActiveRefreshIntervalMinutes = CiAutomationOptions.DefaultActiveRefreshIntervalMinutes,
+    bool StatuslineFailoverEnabled = false)
 {
     public const int DefaultRotateThresholdPercent = 95;
 
     public const int MinRotateThresholdPercent = 70;
 
     public const int MaxRotateThresholdPercent = 100;
-
-    public const int DefaultFiveHourThresholdPercent = 88;
-
-    public const int DefaultSevenDayThresholdPercent = 94;
 
     public const int DefaultOverlapMaxUsedPercent = 96;
 

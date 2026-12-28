@@ -198,6 +198,7 @@ internal static class ConfigurationFile
         ["allowOverlapFallback"] = ci.AllowOverlapFallback,
         ["overlapMaxUsedPercent"] = ci.OverlapMaxUsedPercent,
         ["activeRefreshEnabled"] = ci.ActiveRefreshEnabled,
+        ["statuslineFailoverEnabled"] = ci.StatuslineFailoverEnabled,
         ["activeRefreshIntervalMinutes"] = ci.ActiveRefreshIntervalMinutes,
         ["requeueLimitFailedRuns"] = ci.RequeueLimitFailedRuns,
         ["avoidLocalLiveHolders"] = ci.AvoidLocalLiveHolders,
@@ -389,6 +390,7 @@ internal static class ConfigurationFile
             || !TryOptionalBool(settings, "allowOverlapFallback", defaultValue: false, out bool allowOverlapFallback)
             || !TryOptionalInt32(settings, "overlapMaxUsedPercent", CiAutomationOptions.DefaultOverlapMaxUsedPercent, out int overlapMaxUsed)
             || !TryOptionalBool(settings, "activeRefreshEnabled", defaultValue: false, out bool activeRefreshEnabled)
+            || !TryOptionalBool(settings, "statuslineFailoverEnabled", CiAutomationOptions.Default.StatuslineFailoverEnabled, out bool statuslineFailoverEnabled)
             || !TryOptionalInt32(settings, "activeRefreshIntervalMinutes", CiAutomationOptions.DefaultActiveRefreshIntervalMinutes, out int activeRefreshMinutes)
             || !TryOptionalBool(settings, "requeueLimitFailedRuns", defaultValue: true, out bool requeue)
             || !TryOptionalBool(settings, "avoidLocalLiveHolders", defaultValue: true, out bool avoidLocal)
@@ -415,7 +417,8 @@ internal static class ConfigurationFile
             allowOverlapFallback,
             overlapMaxUsed,
             activeRefreshEnabled,
-            activeRefreshMinutes);
+            activeRefreshMinutes,
+            statuslineFailoverEnabled);
     }
 
     internal static LocalAutomationOptions? ParseLocalAutomation(JsonNode node)
@@ -430,7 +433,7 @@ internal static class ConfigurationFile
             || !TryOptionalInt32(settings, "sevenDayThresholdPercent", LocalAutomationOptions.DefaultSevenDayThresholdPercent, out int sevenDayThreshold)
             || !TryOptionalInt32(settings, "activeRefreshIntervalMinutes", LocalAutomationOptions.DefaultActiveRefreshIntervalMinutes, out int activeRefreshMinutes)
             || !TryOptionalInt32(settings, "cooldownMinutes", LocalAutomationOptions.DefaultCooldownMinutes, out int cooldownMinutes)
-            || !TryOptionalBool(settings, "includeRemotePeers", defaultValue: true, out bool includeRemotePeers)
+            || !TryOptionalBool(settings, "includeRemotePeers", LocalAutomationOptions.Default.IncludeRemotePeers, out bool includeRemotePeers)
             || !TryOptionalBool(settings, "allowMcpLocalSwitch", defaultValue: false, out bool allowMcpLocalSwitch)
             || !TryOptionalBool(settings, "allowMcpPolicyUpdates", defaultValue: false, out bool allowMcpPolicyUpdates))
         {

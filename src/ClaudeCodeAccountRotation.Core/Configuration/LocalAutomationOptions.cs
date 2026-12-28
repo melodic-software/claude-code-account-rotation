@@ -6,7 +6,7 @@ public sealed record LocalAutomationOptions(
     int SevenDayThresholdPercent = LocalAutomationOptions.DefaultSevenDayThresholdPercent,
     int ActiveRefreshIntervalMinutes = LocalAutomationOptions.DefaultActiveRefreshIntervalMinutes,
     int CooldownMinutes = LocalAutomationOptions.DefaultCooldownMinutes,
-    bool IncludeRemotePeers = true,
+    bool IncludeRemotePeers = false,
     bool AllowMcpLocalSwitch = false,
     bool AllowMcpPolicyUpdates = false)
 {

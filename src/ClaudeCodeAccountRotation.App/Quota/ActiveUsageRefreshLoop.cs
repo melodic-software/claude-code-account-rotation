@@ -19,9 +19,18 @@ internal sealed partial class ActiveUsageRefreshLoop(
     ActiveUsageRefreshDelay delay,
     ILogger<ActiveUsageRefreshLoop> logger) : BackgroundService
 {
-    private static TimeSpan Interval(AutomationSettings settings) => TimeSpan.FromMinutes(Math.Max(
-        LocalAutomationOptions.MinActiveRefreshIntervalMinutes,
-        Math.Min(settings.Local.ActiveRefreshIntervalMinutes, settings.Ci.ActiveRefreshIntervalMinutes)));
+    private static TimeSpan Interval(AutomationSettings settings)
+    {
+        int local = settings.Local.ActiveRefreshIntervalMinutes;
+        int ci = settings.Ci.ActiveRefreshIntervalMinutes;
+        int minutes = (settings.Local.Enabled, settings.Ci.ActiveRefreshEnabled) switch
+        {
+            (true, false) => local,
+            (false, true) => ci,
+            _ => Math.Min(local, ci),
+        };
+        return TimeSpan.FromMinutes(Math.Max(LocalAutomationOptions.MinActiveRefreshIntervalMinutes, minutes));
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -54,23 +63,32 @@ internal sealed partial class ActiveUsageRefreshLoop(
         Roster roster = await records.RosterFile.ReadAsync(cancellationToken);
         DateTimeOffset now = clock.GetUtcNow();
         AutomationSettings settings = runtimeConfig.Automation;
-        IReadOnlySet<AccountEmail> accounts = Candidates(roster, holders, records.State, now - Interval(settings));
+        IReadOnlySet<AccountEmail> accounts = Candidates(roster, holders, records.State, now - Interval(settings), settings);
         return accounts.Count > 0 && settings.ActiveRefreshEnabled && records.State.LockedUntil(now) is null
-            && worker.TryStart(new RefreshRequest(Account: null, ActiveAccounts: accounts));
+            && worker.TryStart(new RefreshRequest(Account: null, ActiveAccounts: accounts, LiveOnly: !settings.Ci.ActiveRefreshEnabled));
     }
 
     internal static IReadOnlySet<AccountEmail> Candidates(
         Roster roster,
         IReadOnlyList<FleetHolder> holders,
         QuotaState state,
-        DateTimeOffset staleBefore)
+        DateTimeOffset staleBefore,
+        AutomationSettings settings)
     {
-        HashSet<AccountEmail> accounts = [.. roster.Entries
-            .Where(static entry => entry.BacksCiRole && !entry.Paused)
-            .Select(static entry => entry.Email)];
+        HashSet<AccountEmail> accounts = [];
+        if (settings.Ci.ActiveRefreshEnabled)
+        {
+            accounts.UnionWith(roster.Entries.Where(static entry => entry.BacksCiRole && !entry.Paused).Select(static entry => entry.Email));
+        }
+
+        if (!settings.Local.Enabled)
+        {
+            return accounts;
+        }
+
         foreach (AccountEmail email in BurnOrderPlanner.OnlineLiveHolderAccounts(holders))
         {
-            if (roster.Find(email) is not { Paused: true }
+            if (roster.Find(email) is not ({ Paused: true } or { BacksCiRole: true })
                 && !(state.LatestFor(email)?.CapturedAt >= staleBefore || state.ObservedFor(email)?.CapturedAt >= staleBefore))
             {
                 accounts.Add(email);

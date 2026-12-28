@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -28,6 +29,7 @@ public sealed class AutomationSettingsTests
                 allowOverlapFallback = true,
                 overlapMaxUsedPercent = 95,
                 activeRefreshEnabled = true,
+                statuslineFailoverEnabled = true,
                 activeRefreshIntervalMinutes = 3,
                 webhookUrl = webhook,
             },
@@ -76,6 +78,7 @@ public sealed class AutomationSettingsTests
         reloaded.EffectiveCiAutomation.WebhookEndpoint.ShouldBe(webhook);
         reloaded.EffectiveCiAutomation.AllowOverlapFallback.ShouldBeTrue();
         reloaded.EffectiveCiAutomation.ActiveRefreshEnabled.ShouldBeTrue();
+        saved["ciAutomation"]!["statuslineFailoverEnabled"]!.GetValue<bool>().ShouldBeTrue();
         reloaded.EffectiveCiAutomation.ActiveRefreshIntervalMinutes.ShouldBe(3);
         reloaded.EffectiveLocalAutomation.ActiveRefreshIntervalMinutes.ShouldBe(6);
         reloaded.EffectiveLocalAutomation.Enabled.ShouldBeTrue();
@@ -115,8 +118,60 @@ public sealed class AutomationSettingsTests
         using HttpClient client = factory.CreateMutatingClient();
         using HttpResponseMessage allowed = await client.PutAsJsonAsync(_settings, optIn, Token);
         allowed.StatusCode.ShouldBe(HttpStatusCode.OK);
-        using HttpResponseMessage write = await mcp.PutAsJsonAsync(_settings, new { fiveHourThresholdPercent = 83 }, Token);
+        var tuning = new
+        {
+            fiveHourThresholdPercent = 83,
+            ciAutomation = new { activeRefreshIntervalMinutes = 7, sevenDayThresholdPercent = (int?)null },
+            localAutomation = new { cooldownMinutes = 9, sevenDayThresholdPercent = 90 },
+        };
+        using HttpResponseMessage write = await mcp.PutAsJsonAsync(_settings, tuning, Token);
         write.StatusCode.ShouldBe(HttpStatusCode.OK);
-        factory.Services.GetRequiredService<FleetRuntimeConfig>().CiAutomation.FiveHourThresholdPercent.ShouldBe(83);
+        AutomationSettings settings = factory.Services.GetRequiredService<FleetRuntimeConfig>().Automation;
+        settings.Ci.FiveHourThresholdPercent.ShouldBe(83);
+        settings.Ci.ActiveRefreshIntervalMinutes.ShouldBe(7);
+        settings.Local.CooldownMinutes.ShouldBe(9);
+        settings.Local.SevenDayThresholdPercent.ShouldBe(90);
+    }
+
+    [Theory]
+    [InlineData("localAutomation", "enabled")]
+    [InlineData("localAutomation", "allowMcpLocalSwitch")]
+    [InlineData("localAutomation", "allowMcpPolicyUpdates")]
+    [InlineData("localAutomation", "includeRemotePeers")]
+    [InlineData("ciAutomation", "allowMcpSmartRotate")]
+    [InlineData("ciAutomation", "allowOverlapFallback")]
+    [InlineData("ciAutomation", "apiKeyAutoRotationEnabled")]
+    [InlineData("ciAutomation", "oauthCiAutoRotationEnabled")]
+    [InlineData("ciAutomation", "activeRefreshEnabled")]
+    [InlineData("ciAutomation", "statuslineFailoverEnabled")]
+    [InlineData("ciAutomation", "avoidLocalLiveHolders")]
+    [InlineData("ciAutomation", "requeueLimitFailedRuns")]
+    [InlineData("ciAutomation", "webhookUrl")]
+    [InlineData(null, "allowMcpSmartRotate")]
+    [InlineData(null, "apiKeyAutoRotationEnabled")]
+    [InlineData(null, "allowMcpFutureGrant")]
+    public async Task McpPolicyGrantRejectsEntirePatchOutsideNumericTuning(string? section, string field)
+    {
+        await using var factory = new AppFactory();
+        factory.EditConfiguration(config => config["localAutomation"] = new JsonObject { ["allowMcpPolicyUpdates"] = true });
+        using HttpClient mcp = factory.CreateMutatingClient();
+        mcp.DefaultRequestHeaders.Add(AppHeaders.McpClientHeaderName, AppHeaders.McpClientHeaderValue);
+        FleetRuntimeConfig runtime = factory.Services.GetRequiredService<FleetRuntimeConfig>();
+        AutomationSettings before = runtime.Automation;
+        string file = await File.ReadAllTextAsync(factory.ConfigPath, Token);
+        JsonObject patch = new() { ["rotateThresholdPercent"] = 83 };
+        JsonObject fields = section is null ? patch : new JsonObject();
+        if (section is not null)
+        {
+            patch[section] = fields;
+        }
+
+        fields[field] = field == "webhookUrl" ? null : field is not ("allowMcpPolicyUpdates" or "avoidLocalLiveHolders" or "requeueLimitFailedRuns");
+        using HttpResponseMessage response = await mcp.PutAsJsonAsync(_settings, patch, Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        runtime.Automation.ShouldBe(before);
+        (await File.ReadAllTextAsync(factory.ConfigPath, Token)).ShouldBe(file);
+        factory.Services.GetRequiredService<DiagnosticsRingBuffer>().Snapshot().ShouldContain(entry =>
+            entry.Category == "AutomationEndpoints" && entry.StatusCode == 403 && entry.Refusal != null);
     }
 }

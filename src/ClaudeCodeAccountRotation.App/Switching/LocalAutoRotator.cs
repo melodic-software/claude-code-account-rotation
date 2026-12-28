@@ -13,7 +13,10 @@ using ClaudeCodeAccountRotation.Core.Routing;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-internal sealed record SideSwitchPlan(TargetId Target, AccountEmail Account, AccountEmail? PreviousAccount, string Trigger);
+internal sealed record SideSwitchPlan(TargetId Target, AccountEmail Account, AccountEmail? PreviousAccount, string Trigger)
+{
+    public bool Automatic => Trigger == LocalAutoRotator.AutoTrigger;
+}
 
 internal sealed record SideSwitchFailure(string Refusal, string Message);
 
@@ -40,7 +43,7 @@ internal sealed class LocalAutoRotator(
 {
     internal const string McpDisabled = "McpLocalSwitchDisabled";
     private const string McpTrigger = "mcp_switch";
-    private const string AutoTrigger = "auto_local";
+    internal const string AutoTrigger = "auto_local";
     private const string Exhausted = "NoEligibleLocalAccount";
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<TargetId, DateTimeOffset> _cooldowns = [];
@@ -76,6 +79,7 @@ internal sealed class LocalAutoRotator(
 
     private async Task EvaluateHoldersAsync(AccountEmail? account, string? machine, CancellationToken cancellationToken)
     {
+        await quota.CurrentRun.WaitAsync(cancellationToken);
         IReadOnlyList<FleetHolder> holders = await fleet.Holders.ReadActiveHoldersAsync(cancellationToken);
         foreach (FleetHolder holder in holders)
         {

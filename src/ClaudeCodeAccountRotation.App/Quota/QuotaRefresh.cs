@@ -146,22 +146,7 @@ internal sealed partial class QuotaRefresh
 
         try
         {
-            (IReadOnlyList<Candidate> candidates, _) = await CandidatesAsync(request, summary, stopping);
-            bool ended = false;
-            bool sentRead = false;
-            foreach (Candidate candidate in candidates)
-            {
-                if (stopping.IsCancellationRequested || StopActivePass(request, ended))
-                {
-                    break;
-                }
-
-                Turn turn = ended ? new Turn(LockedOut()) : await TurnAsync(candidate, sentRead, stopping);
-                Record(candidate.Email, turn.Outcome, summary);
-                ended |= turn.EndsPass;
-                sentRead |= turn.SentRead;
-            }
-
+            await RunCandidatesAsync(request, summary, stopping);
             if (request.Account is null && request.ActiveAccounts is null && !stopping.IsCancellationRequested)
             {
                 Roster freshRoster = await _rosterFile.ReadAsync(stopping);
@@ -196,8 +181,34 @@ internal sealed partial class QuotaRefresh
         }
     }
 
-    private bool StopActivePass(RefreshRequest request, bool ended) =>
-        request.ActiveAccounts is not null && (ended || _fleetRuntimeConfig?.Automation.ActiveRefreshEnabled != true);
+    private async Task RunCandidatesAsync(RefreshRequest request, Dictionary<RefreshOutcomeKind, int> summary, CancellationToken stopping)
+    {
+        (IReadOnlyList<Candidate> candidates, Roster roster) = await CandidatesAsync(request, summary, stopping);
+        bool ended = false;
+        bool sentRead = false;
+        foreach (Candidate candidate in candidates)
+        {
+            if (stopping.IsCancellationRequested || (request.ActiveAccounts is not null && ended))
+            {
+                break;
+            }
+
+            if (request.ActiveAccounts is not null && !ActiveRefreshAllowed(roster, candidate.Email))
+            {
+                continue;
+            }
+
+            Turn turn = ended ? new Turn(LockedOut()) : await TurnAsync(candidate, sentRead, stopping);
+            Record(candidate.Email, turn.Outcome, summary);
+            ended |= turn.EndsPass;
+            sentRead |= turn.SentRead;
+        }
+    }
+
+    private bool ActiveRefreshAllowed(Roster roster, AccountEmail account) =>
+        roster.Find(account) is { BacksCiRole: true }
+            ? _fleetRuntimeConfig?.CiAutomation.ActiveRefreshEnabled == true
+            : _fleetRuntimeConfig?.LocalAutomation.Enabled == true;
 
     public async Task<Result<Unit, SwitchRefusal>> RetryPausedLoginAsync(AccountEmail account, CancellationToken cancellationToken)
     {
@@ -731,7 +742,8 @@ internal sealed partial class QuotaRefresh
         bool IsLive,
         Peer? Remote = null,
         RefreshTokenFingerprint? Expected = null,
-        RemotePeerConfiguration? RemoteMeshPeer = null);
+        RemotePeerConfiguration? RemoteMeshPeer = null,
+        bool LiveOnly = false);
 
     private sealed record Turn(RefreshOutcome Outcome, bool EndsPass = false, bool SentRead = false);
 

@@ -164,7 +164,7 @@ internal static class SideEndpoints
         SideName named, AccountEmail email, bool quarantineForeignFamily, SideSwitchServices services,
         SideSwitchPlan? plan, CancellationToken cancellationToken)
     {
-        await services.Worker.YieldAsync(cancellationToken);
+        await services.Worker.PrepareForSwitchAsync(plan?.Automatic == true, cancellationToken);
 
         Result<Unit, SwitchRefusal> retried = await services.Refresh.RetryPausedLoginAsync(email, cancellationToken);
         if (retried.IsFailure)
@@ -343,7 +343,7 @@ internal static class SideEndpoints
             }
         }
 
-        await services.Worker.YieldAsync(cancellationToken);
+        await services.Worker.PrepareForSwitchAsync(plan?.Automatic == true, cancellationToken);
         Result<Unit, SwitchRefusal> retried = await services.Refresh.RetryPausedLoginAsync(email, cancellationToken);
         if (retried.IsFailure)
         {
@@ -387,6 +387,7 @@ internal static class SideEndpoints
             ["side"] = target.Side.Value,
             ["email"] = email.Value,
             ["expectedCurrentAccount"] = plan?.PreviousAccount?.Value,
+            ["automatic"] = plan?.Automatic == true,
         }.ToJsonString());
 
         Result<PeerTransportResponse, string> response = await services.Transport.SendAsync(

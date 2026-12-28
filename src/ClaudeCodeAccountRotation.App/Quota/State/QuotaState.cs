@@ -272,7 +272,7 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
             _ = Volatile.Read(ref _eventBus)?.Publish(AppEventTypes.QuotaUpdated, new JsonObject
             {
                 ["account"] = snapshot.Account.Value,
-                ["source"] = "statusline",
+                ["source"] = AppEvent.StatuslineSource,
             });
         }
     }

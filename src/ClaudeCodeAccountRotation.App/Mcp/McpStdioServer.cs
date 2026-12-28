@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Cli;
+using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Mcp;
@@ -216,10 +217,8 @@ internal sealed class McpStdioServer(
 
     private static Result<CliCommands.CliRequest, string> BuildPolicyToolRequest(JsonObject args)
     {
-        JsonObject sections = PolicySections();
-        if (args.Count == 0 || args.Any(pair => pair.Value is not JsonObject patch
-            || sections[pair.Key]?["properties"] is not JsonObject fields
-            || patch.Any(field => !fields.ContainsKey(field.Key))))
+        if (args.Count == 0 || args.Any(static pair => pair.Key is not ("ciAutomation" or "localAutomation"))
+            || !McpPolicyFields.Allows(args))
         {
             return Result<CliCommands.CliRequest, string>.Failure("Pass ciAutomation or localAutomation as a policy patch.");
         }
@@ -412,7 +411,7 @@ internal sealed class McpStdioServer(
             annotations: ReadOnlyAnnotations()),
         ToolDef(
             "update_automation_policy",
-            "Patch only the supplied CI or local settings. Requires localAutomation.allowMcpPolicyUpdates to be enabled beforehand.",
+            "Tune CI or local thresholds, intervals and cooldowns. Requires localAutomation.allowMcpPolicyUpdates.",
             new JsonObject
             {
                 ["type"] = "object",
@@ -426,33 +425,17 @@ internal sealed class McpStdioServer(
 
     private static JsonObject PolicySections() => new()
     {
-        ["ciAutomation"] = PolicySchema(
-            ["apiKeyAutoRotationEnabled", "oauthCiAutoRotationEnabled", "avoidLocalLiveHolders",
-                "requeueLimitFailedRuns", "allowMcpSmartRotate", "allowOverlapFallback", "activeRefreshEnabled"],
-            ["rotateThresholdPercent", "overlapMaxUsedPercent", "staleThresholdMinutes", "burnNowWindowHours"],
-            nullableThresholds: true),
-        ["localAutomation"] = PolicySchema(
-            ["enabled", "includeRemotePeers", "allowMcpLocalSwitch", "allowMcpPolicyUpdates"],
-            ["cooldownMinutes"],
-            nullableThresholds: false),
+        ["ciAutomation"] = PolicySchema(McpPolicyFields.Ci, nullableThresholds: true),
+        ["localAutomation"] = PolicySchema(McpPolicyFields.Local, nullableThresholds: false),
     };
 
-    private static JsonObject PolicySchema(string[] flags, string[] numbers, bool nullableThresholds)
+    private static JsonObject PolicySchema(IReadOnlyList<string> numbers, bool nullableThresholds)
     {
         JsonObject properties = [];
-        foreach (string name in flags)
+        foreach (string name in numbers)
         {
-            properties[name] = new JsonObject { ["type"] = "boolean" };
-        }
-
-        foreach (string name in numbers.Append("activeRefreshIntervalMinutes"))
-        {
-            properties[name] = new JsonObject { ["type"] = "integer" };
-        }
-
-        foreach (string name in new[] { "fiveHourThresholdPercent", "sevenDayThresholdPercent" })
-        {
-            properties[name] = new JsonObject { ["type"] = nullableThresholds ? new JsonArray("integer", "null") : "integer" };
+            bool nullable = nullableThresholds && name is "fiveHourThresholdPercent" or "sevenDayThresholdPercent";
+            properties[name] = new JsonObject { ["type"] = nullable ? new JsonArray("integer", "null") : "integer" };
         }
 
         return new JsonObject { ["type"] = "object", ["properties"] = properties, ["additionalProperties"] = false };

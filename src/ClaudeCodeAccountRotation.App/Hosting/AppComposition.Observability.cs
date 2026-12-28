@@ -13,9 +13,7 @@ using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
-using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
-using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.DependencyInjection;
@@ -166,26 +164,8 @@ internal static partial class AppComposition
             app.Services.GetService<PeerTelemetryCache>());
 
         AppEventBus eventBus = app.Services.GetRequiredService<AppEventBus>();
-        QuotaState quota = app.Services.GetRequiredService<QuotaState>();
-        CiFailoverRunner failover = app.Services.GetRequiredService<CiFailoverRunner>();
         eventBus.RegisterHandler(app.Services.GetRequiredService<LocalAutoRotator>().HandleAsync);
-        eventBus.RegisterHandler(async (evt, ct) =>
-        {
-            if (!string.Equals(evt.Type, AppEventTypes.QuotaUpdated, StringComparison.Ordinal))
-            {
-                return;
-            }
-
-            string? emailText = evt.Payload["account"]?.GetValue<string>();
-            if (string.IsNullOrWhiteSpace(emailText)
-                || AccountEmail.Parse(emailText) is not { IsSuccess: true } parsed
-                || quota.MergedFor(parsed.Value)?.Merged is not UsageSnapshot snapshot)
-            {
-                return;
-            }
-
-            _ = await failover.EvaluateAccountAsync(parsed.Value, snapshot, ct);
-        });
+        eventBus.RegisterHandler(app.Services.GetRequiredService<CiFailoverRunner>().HandleAsync);
 
         AutomationEndpoints.Map(app);
     }

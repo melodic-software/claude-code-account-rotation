@@ -17,6 +17,8 @@ internal sealed record AppEvent(
     DateTimeOffset Timestamp,
     JsonObject Payload)
 {
+    public const string StatuslineSource = "statusline";
+
     public JsonObject ToJson() => new()
     {
         ["id"] = Sequence,
@@ -266,6 +268,14 @@ internal sealed partial class AppEventBus : IAppEventPublisher, IDisposable
         }
     }
 
+    internal Func<AppEvent, CancellationToken, Task>[] SnapshotHandlers()
+    {
+        lock (_handlersLock)
+        {
+            return [.. _handlers];
+        }
+    }
+
     internal static Uri? ParseWebhookUrl(string? raw) =>
         CiAutomationOptions.TryParseWebhookUrl(raw, out Uri? uri) ? uri : null;
 
@@ -460,13 +470,7 @@ internal sealed partial class AppEventBus : IAppEventPublisher, IDisposable
         {
             await foreach (AppEvent evt in _handlerChannel.Reader.ReadAllAsync(token))
             {
-                Func<AppEvent, CancellationToken, Task>[] snapshot;
-                lock (_handlersLock)
-                {
-                    snapshot = [.. _handlers];
-                }
-
-                foreach (Func<AppEvent, CancellationToken, Task> handler in snapshot)
+                foreach (Func<AppEvent, CancellationToken, Task> handler in SnapshotHandlers())
                 {
                     try
                     {

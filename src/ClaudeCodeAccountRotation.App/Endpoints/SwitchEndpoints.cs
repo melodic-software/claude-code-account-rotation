@@ -88,7 +88,7 @@ internal static partial class SwitchEndpoints
         using Activity? activity = services.Telemetry.StartActivity("switch.local");
         long started = Stopwatch.GetTimestamp();
 
-        await services.Worker.YieldAsync(cancellationToken);
+        await services.Worker.PrepareForSwitchAsync(plan?.Automatic == true, cancellationToken);
 
         Result<Unit, SwitchRefusal> retried = await services.Refresh.RetryPausedLoginAsync(email, cancellationToken);
         if (retried.IsFailure)

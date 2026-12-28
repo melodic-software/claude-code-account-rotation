@@ -116,10 +116,10 @@ internal sealed partial class QuotaRefresh
             return null;
         }
 
-        bool allowParked = request.ActiveAccounts is null || entry.BacksCiRole;
+        bool allowParked = request.AllowParked(entry.BacksCiRole);
         if (FindOnlineRemoteMeshHolder(entry.Email, familySlots: [], allowParked) is RemotePeerConfiguration meshPeer)
         {
-            return new Candidate(entry.Email, FolderPath: null, IsLive: false, RemoteMeshPeer: meshPeer);
+            return new Candidate(entry.Email, FolderPath: null, IsLive: false, RemoteMeshPeer: meshPeer, LiveOnly: !allowParked);
         }
 
         Record(entry.Email, Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin), summary);
@@ -138,7 +138,7 @@ internal sealed partial class QuotaRefresh
             profile.Email, profile.FolderPath, hold, _slots, stopping);
         RosterEntry? entry = roster.Find(profile.Email);
         bool isPaused = entry is { Paused: true };
-        bool allowParked = request.ActiveAccounts is null || entry is { BacksCiRole: true };
+        bool allowParked = request.AllowParked(entry is { BacksCiRole: true });
         if (!isPaused && await RefreshableCandidateAsync(profile, familySlots, allowParked, stopping) is Candidate candidate)
         {
             return candidate;
@@ -172,7 +172,7 @@ internal sealed partial class QuotaRefresh
         }
 
         return FindOnlineRemoteMeshHolder(profile.Email, familySlots, allowParked) is RemotePeerConfiguration meshPeer
-            ? new Candidate(profile.Email, profile.FolderPath, IsLive: false, RemoteMeshPeer: meshPeer)
+            ? new Candidate(profile.Email, profile.FolderPath, IsLive: false, RemoteMeshPeer: meshPeer, LiveOnly: !allowParked)
             : null;
     }
 

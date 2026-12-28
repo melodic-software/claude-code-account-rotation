@@ -13,12 +13,13 @@ namespace ClaudeCodeAccountRotation.App.Accounts;
 internal sealed partial class CiFailoverRunner
 {
     public async Task<AccountEmail?> SelectNextCiAccountAsync(CiAccountSearch search, CancellationToken cancellationToken) =>
-        (await SelectCiTargetAsync(search, Policy, allowOverlapFallback: false, cancellationToken)).TargetAccount;
+        (await SelectCiTargetAsync(search, Policy, allowOverlapFallback: false, sourceWorstUsedPercent: null, cancellationToken)).TargetAccount;
 
     private async Task<ProactiveSelectionResult> SelectCiTargetAsync(
         CiAccountSearch search,
         CiAutomationOptions policy,
         bool allowOverlapFallback,
+        double? sourceWorstUsedPercent,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(search);
@@ -44,7 +45,8 @@ internal sealed partial class CiFailoverRunner
             OverlapMaxUsedPercent: policy.OverlapMaxUsedPercent,
             Excluded: search.Excluded,
             BurnPolicy: CiSpareRules.From(policy).Burn,
-            Needs: new CiSecretNeeds(CiToken: search.RequireToken, ApiKey: search.RequireKey)));
+            Needs: new CiSecretNeeds(CiToken: search.RequireToken, ApiKey: search.RequireKey),
+            SourceWorstUsedPercent: sourceWorstUsedPercent));
     }
 
     private async Task<bool> HasUsableTokenAsync(RosterEntry entry, CiAccountSearch search, CancellationToken cancellationToken)
@@ -223,6 +225,15 @@ internal sealed partial class CiFailoverRunner
         SecretWriteBatch<(CiRole Role, bool IsKey)> batch = await SendWritesAsync(context, destination.Account.Email, writes);
         if (batch.Sent.Count > 0)
         {
+            if (destination.UsedOverlapFallback)
+            {
+                DateTimeOffset until = ci.Clock.GetUtcNow().AddMinutes(runtimeConfig.LocalAutomation.CooldownMinutes);
+                foreach (CiRole role in batch.Sent.Select(static sent => sent.Item.Role))
+                {
+                    _overlapCooldowns[role] = until;
+                }
+            }
+
             await RecordSentHalvesAsync(context, destination.Account, batch);
         }
 
@@ -389,7 +400,9 @@ internal sealed partial class CiFailoverRunner
         bool WritesToken,
         IReadOnlySet<CiRole> KeyRoles);
 
-    private sealed record RotationDestination(RosterEntry Account, string? Token, string? Key);
+    private sealed record RotationChoice(AccountEmail Email, bool UsedOverlapFallback);
+
+    private sealed record RotationDestination(RosterEntry Account, string? Token, string? Key, bool UsedOverlapFallback);
 
     private sealed record RotationWriteOutcome(
         IReadOnlyList<string> RotatedRoles,

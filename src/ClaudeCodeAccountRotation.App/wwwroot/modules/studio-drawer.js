@@ -292,8 +292,13 @@ const CI_TOGGLES = [
   ],
   [
     "activeRefreshEnabled",
-    "Refresh active accounts",
-    "Check CI holders and sides without recent usage.",
+    "Refresh active CI accounts",
+    "Check CI role holders, including parked logins.",
+  ],
+  [
+    "statuslineFailoverEnabled",
+    "Use statusline for CI failover",
+    "Let statusline updates trigger enabled CI rotations.",
   ],
   [
     "allowOverlapFallback",
@@ -321,7 +326,7 @@ const LOCAL_TOGGLES = [
   [
     "allowMcpPolicyUpdates",
     "Allow MCP policy changes",
-    "Permit update_automation_policy to edit these settings.",
+    "Permit only numeric thresholds, intervals and cooldowns.",
   ],
 ];
 

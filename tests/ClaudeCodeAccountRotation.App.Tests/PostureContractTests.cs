@@ -1,13 +1,21 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using ClaudeCodeAccountRotation.App.Accounts;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Hosting;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Tests.Accounts;
+using ClaudeCodeAccountRotation.App.Tests.Fleet;
+using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -144,7 +152,7 @@ public sealed partial class PostureContractTests
     }
 
     [Fact]
-    public void BackgroundHostedServicesNeverReachSwitchingOrSecretMutationServices()
+    public void HostedServiceConstructorGraphsRespectSwitchAndSecretMutationBoundaries()
     {
         Type[] hostedServices = typeof(AppComposition).Assembly
             .GetTypes()
@@ -181,6 +189,57 @@ public sealed partial class PostureContractTests
         }
 
         violations.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task StartupEventHandlersLeaveLiveAccountsAndCiSecretsUntouchedByDefault()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await using var factory = new AppFactory();
+        ScriptedGhApiReader reader = new();
+        reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
+        CiFailoverArrangement.InstallCiFakes(factory, reader, new InMemorySecretStore());
+        AccountEmail hot = new("hot@example.com");
+        AccountEmail spare = new("spare@example.com");
+        await factory.MakeLiveAsync(hot.Value, token);
+        await factory.ParkedProfileAsync(spare.Value, "refresh-spare", token);
+        using HttpClient client = factory.CreateMutatingClient();
+        await CiFailoverArrangement.AddAndStoreTokenAsync(client, spare.Value, SetupTokenScript.FakeToken('B', 60));
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        CiRole role = new("REVIEWS", CiSecretScope.Organization, "octo");
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(roster => roster.With(
+            new RosterEntry(hot).ClaimingToken(role, DateOnly.FromDateTime(now.UtcDateTime), now)), token);
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        quota.RecordSnapshot(WeeklyUsage.WeeklySnapshot(hot, now, 99, now.AddDays(1)));
+        quota.RecordSnapshot(WeeklyUsage.WeeklySnapshot(spare, now, 15, now.AddDays(2)));
+        AppEventBus bus = factory.Services.GetRequiredService<AppEventBus>();
+        Func<AppEvent, CancellationToken, Task>[] expected =
+        [
+            factory.Services.GetRequiredService<LocalAutoRotator>().HandleAsync,
+            factory.Services.GetRequiredService<CiFailoverRunner>().HandleAsync,
+        ];
+        bus.SnapshotHandlers().ShouldBe(expected);
+        TaskCompletionSource dispatched = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        bus.RegisterHandler((evt, _) =>
+        {
+            if (evt.Type == AppEventTypes.PeerSynced)
+            {
+                dispatched.TrySetResult();
+            }
+
+            return Task.CompletedTask;
+        });
+
+        bus.Publish(AppEventTypes.QuotaUpdated, new JsonObject { ["account"] = hot.Value });
+        bus.Publish(AppEventTypes.QuotaMerged, new JsonObject { ["account"] = hot.Value });
+        bus.Publish(AppEventTypes.PeerSynced, new JsonObject { ["machineId"] = "laptop" });
+        await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(10), token);
+
+        bus.Recent().ShouldContain(evt => evt.Type == AppEventTypes.CiThresholdHit);
+        bus.Recent().ShouldNotContain(evt => evt.Type == AppEventTypes.AccountSwitched || evt.Type == AppEventTypes.CiRotated
+            || evt.Type == AppEventTypes.LocalThresholdHit);
+        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, token)).ShouldBe(CredentialFiles.Pair("refresh-live").Fingerprint);
+        factory.Secrets.Sets.ShouldBeEmpty();
     }
 
     [Fact]

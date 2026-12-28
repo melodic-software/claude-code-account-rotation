@@ -750,10 +750,11 @@ test("Theme & policy studio drawer, CI Smart Rotate, attribution, fleet config e
     assert.equal(drawerEl.inert, false);
 
     const switches = drawerEl.findAll((n) => n.getAttribute("role") === "switch");
-    assert.equal(switches.length, 12);
+    assert.equal(switches.length, 13);
     const toggleNames = switches.map((toggle) => toggle.getAttribute("aria-label"));
     assert.ok(toggleNames.includes("Auto-switch local sides"));
-    assert.ok(toggleNames.includes("Refresh active accounts"));
+    assert.ok(toggleNames.includes("Refresh active CI accounts"));
+    assert.ok(toggleNames.includes("Use statusline for CI failover"));
     assert.equal(switches[0].getAttribute("aria-checked"), "true");
     switches[0].click();
     assert.equal(studio.getPolicy().avoidLocalLiveHolders, false);

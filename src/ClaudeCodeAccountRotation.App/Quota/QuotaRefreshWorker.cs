@@ -46,6 +46,9 @@ internal sealed partial class QuotaRefreshWorker : BackgroundService
         return false;
     }
 
+    public Task PrepareForSwitchAsync(bool automatic, CancellationToken cancellationToken) =>
+        automatic ? _state.CurrentRun.WaitAsync(cancellationToken) : YieldAsync(cancellationToken);
+
     public async Task YieldAsync(CancellationToken cancellationToken)
     {
         if (!_state.InProgress)

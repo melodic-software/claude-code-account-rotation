@@ -37,14 +37,15 @@ Code session open on that side follows the switch on its next request. The [glos
 - Automatic switching and scheduled usage reads are **off by default**. The leader reads the
   statusline file without a network request and uses only snapshots that name an account.
   With `localAutomation.enabled`, one leader switches native and WSL sides at 88% of the 5-hour
-  window or 94% of the 7-day window by default. This includes online `FullOperator` peers unless
-  you disable `includeRemotePeers`. A switch affects open sessions and can restart Remote Control.
-- Local rotation or `ciAutomation.activeRefreshEnabled` turns on bounded reads of active accounts
-  every five minutes by default. The leader checks CI role holders and online sides with stale or
-  missing usage. A parked login backing CI may therefore refresh without a click. Idle spares
-  stay outside the scheduled pass. A 429 stops the pass and the existing lockout applies.
+  window or 94% of the 7-day window by default. Online `FullOperator` peers require an explicit
+  `includeRemotePeers` opt-in. A switch affects open sessions and can restart Remote Control.
+- Local rotation schedules reads of online sides with stale or missing usage. Only
+  `ciAutomation.activeRefreshEnabled` schedules reads of CI role holders, which can refresh
+  parked logins. Both intervals default to five minutes. A 429 stops the pass and the existing
+  lockout applies.
 - CI failover has separate opt-ins for OAuth tokens and Console keys. It prefers an idle spare
-  below both thresholds. Only `allowOverlapFallback` permits fallback below a separate ceiling.
+  below both thresholds. Statusline updates require `ciAutomation.statuslineFailoverEnabled`.
+  Only `allowOverlapFallback` permits fallback below a separate ceiling with a headroom gain.
   If no account qualifies, the role stays unchanged. The [CI API key schedule](#opt-in-ci-api-key-auto-rotation)
   handles credit stops. Review the [automation settings](docs/automation-and-observability.md#proactive-rotation)
   before enabling unattended switches, scheduled reads or MCP writes.
@@ -195,7 +196,7 @@ its terms at any time.
 | --- | --- | --- |
 | Model inference outside `claude` | No | [Posture](#posture), first bullet |
 | Proxy between `claude` and Anthropic | No | [Posture](#posture), first bullet |
-| Scheduled reads | Off by default. With local rotation or CI active refresh enabled, only CI holders and stale online sides enter the bounded pass | [ActiveUsageRefreshLoop.cs](src/ClaudeCodeAccountRotation.App/Quota/ActiveUsageRefreshLoop.cs) |
+| Scheduled reads | Off by default. Local rotation checks stale online sides. CI active refresh checks CI holders | [ActiveUsageRefreshLoop.cs](src/ClaudeCodeAccountRotation.App/Quota/ActiveUsageRefreshLoop.cs) |
 | Proactive rotation | Off by default. Local and remote sides use disjoint spares and a per-side cooldown. CI has a separate opt-in overlap fallback. The CI key credit-stop schedule remains independent | [LocalAutoRotator.cs](src/ClaudeCodeAccountRotation.App/Switching/LocalAutoRotator.cs), [CiFailoverRunner.cs](src/ClaudeCodeAccountRotation.App/Accounts/CiFailoverRunner.cs) |
 | Refreshes a parked token | During a requested read or switch, an opted-in switch, or a scheduled read of a CI role holder. Idle spares receive no scheduled refresh | [QuotaRefresh.cs](src/ClaudeCodeAccountRotation.App/Quota/QuotaRefresh.cs), [OAuthRefreshLock.cs](src/ClaudeCodeAccountRotation.App/Adapters/FileSystem/OAuthRefreshLock.cs) |
 | Usage reads | Statusline observations are passive. Active reads use the existing one-minute per-account budget and respect rate-limit lockouts | [RefreshBudget.cs](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs) |

@@ -72,12 +72,13 @@ internal static partial class PeerV2Endpoints
         Result<AccountEmail, string> target = AccountEmail.Parse(emailText);
         return target.IsFailure
             ? Results.BadRequest(new { error = target.Error })
-            : await RefreshOneAsync(target.Value, wait, services, cancellationToken);
+            : await RefreshOneAsync(target.Value, wait, body is not null && PeerSyncJson.Bool(body, "liveOnly"), services, cancellationToken);
     }
 
     private static async Task<IResult> RefreshOneAsync(
         AccountEmail target,
         bool wait,
+        bool liveOnly,
         PeerRefreshServices services,
         CancellationToken cancellationToken)
     {
@@ -100,7 +101,7 @@ internal static partial class PeerV2Endpoints
                 statusCode: StatusCodes.Status409Conflict);
         }
 
-        if (RefreshEndpoints.Claim(services.Worker, services.State, services.Clock, RefreshRequest.One(target)) is IResult refused)
+        if (RefreshEndpoints.Claim(services.Worker, services.State, services.Clock, RefreshRequest.One(target, liveOnly)) is IResult refused)
         {
             return refused;
         }
@@ -186,7 +187,7 @@ internal static partial class PeerV2Endpoints
             expected = parsed.Value;
         }
 
-        await services.Worker.YieldAsync(cancellationToken);
+        await services.Worker.PrepareForSwitchAsync(PeerSyncJson.Bool(body, "automatic"), cancellationToken);
         Result<Unit, SwitchRefusal> retried = await services.Refresh.RetryPausedLoginAsync(parsedEmail.Value, cancellationToken);
         if (retried.IsFailure)
         {

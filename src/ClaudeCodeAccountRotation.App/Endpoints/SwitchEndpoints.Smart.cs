@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Fleet;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -20,14 +21,13 @@ internal static partial class SwitchEndpoints
         LocalAutoRotator rotator,
         FleetRuntimeConfig runtime,
         PeerTelemetryCache telemetry,
+        DiagnosticsRingBuffer diagnostics,
         CancellationToken cancellationToken)
     {
         bool isMcp = AppHeaders.IsMcp(request);
         if (isMcp && !body.DryRun && !runtime.LocalAutomation.AllowMcpLocalSwitch)
         {
-            return Results.Json(new SwitchRefusalView(LocalAutoRotator.McpDisabled,
-                "MCP switching is disabled. Use dryRun or enable localAutomation.allowMcpLocalSwitch."),
-                statusCode: StatusCodes.Status403Forbidden);
+            return Forbidden("MCP switching is disabled. Use dryRun or enable localAutomation.allowMcpLocalSwitch.");
         }
 
         MachineId local = runtime.Machine.Id;
@@ -62,9 +62,15 @@ internal static partial class SwitchEndpoints
                 previousAccount = plan.PreviousAccount?.Value,
                 targetAccount = plan.Account.Value,
             }),
-            static error => error.Refusal == LocalAutoRotator.McpDisabled
-                ? Results.Json(new SwitchRefusalView(error.Refusal, error.Message), statusCode: StatusCodes.Status403Forbidden)
+            error => error.Refusal == LocalAutoRotator.McpDisabled
+                ? Forbidden(error.Message)
                 : EndpointRefusals.Refused(error.Refusal, error.Message));
+
+        IResult Forbidden(string message)
+        {
+            diagnostics.RecordRefusal(nameof(SwitchEndpoints), LocalAutoRotator.McpDisabled, message, StatusCodes.Status403Forbidden);
+            return Results.Json(new SwitchRefusalView(LocalAutoRotator.McpDisabled, message), statusCode: StatusCodes.Status403Forbidden);
+        }
     }
 
     private static SideName ResolveSide(MachineId id, MachineId local, string? side, PeerTelemetryCache telemetry)

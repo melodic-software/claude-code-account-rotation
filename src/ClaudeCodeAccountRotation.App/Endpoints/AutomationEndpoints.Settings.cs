@@ -153,11 +153,13 @@ internal static partial class AutomationEndpoints
         JsonObject body,
         bool isMcp)
     {
-        if (isMcp && !current.Local.AllowMcpPolicyUpdates)
+        if (isMcp && (!current.Local.AllowMcpPolicyUpdates || !McpPolicyFields.Allows(body)))
         {
             return Result<AutomationSettings, (int, string)>.Failure((
                 StatusCodes.Status403Forbidden,
-                "MCP policy changes are disabled. Enable localAutomation.allowMcpPolicyUpdates first."));
+                current.Local.AllowMcpPolicyUpdates
+                    ? "MCP may tune only thresholds, intervals and cooldowns. Change permissions and automation flags in Studio or config.json."
+                    : "MCP policy changes are disabled. Enable localAutomation.allowMcpPolicyUpdates first."));
         }
 
         if ((body.ContainsKey("ciAutomation") && body["ciAutomation"] is not JsonObject)
@@ -168,19 +170,12 @@ internal static partial class AutomationEndpoints
 
         JsonObject ci = ConfigurationFile.ToJson(current.Ci);
         JsonObject local = ConfigurationFile.ToJson(current.Local);
-        if (ApplyFields(ci, body, allowCiOverrides: true) is string flatError)
+        string? fieldError = ApplyFields(ci, body, allowCiOverrides: true)
+            ?? ApplyFields(ci, body["ciAutomation"] as JsonObject, allowCiOverrides: true)
+            ?? ApplyFields(local, body["localAutomation"] as JsonObject, allowCiOverrides: false);
+        if (fieldError is not null)
         {
-            return Invalid(flatError);
-        }
-
-        if (body["ciAutomation"] is JsonObject ciPatch && ApplyFields(ci, ciPatch, allowCiOverrides: true) is string ciError)
-        {
-            return Invalid(ciError);
-        }
-
-        if (body["localAutomation"] is JsonObject localPatch && ApplyFields(local, localPatch, allowCiOverrides: false) is string localError)
-        {
-            return Invalid(localError);
+            return Invalid(fieldError);
         }
 
         if (ConfigurationFile.ParseCiAutomation(ci) is not CiAutomationOptions nextCi
@@ -199,8 +194,13 @@ internal static partial class AutomationEndpoints
             Result<AutomationSettings, (int, string)>.Failure((StatusCodes.Status400BadRequest, message));
     }
 
-    private static string? ApplyFields(JsonObject settings, JsonObject patch, bool allowCiOverrides)
+    private static string? ApplyFields(JsonObject settings, JsonObject? patch, bool allowCiOverrides)
     {
+        if (patch is null)
+        {
+            return null;
+        }
+
         foreach ((string key, JsonNode? value) in patch)
         {
             if (!settings.ContainsKey(key))

@@ -121,7 +121,8 @@ public sealed class ProactiveRotationPolicyTests
                 AllowOverlapFallback: true,
                 OverlapMaxUsedPercent: 96,
                 Excluded: new HashSet<AccountEmail> { Email("current-ci@example.test") },
-                Needs: new CiSecretNeeds(CiToken: true)));
+                Needs: new CiSecretNeeds(CiToken: true),
+                SourceWorstUsedPercent: 90));
 
         Assert.True(picked.Found);
         Assert.True(picked.UsedOverlapFallback);
@@ -134,8 +135,8 @@ public sealed class ProactiveRotationPolicyTests
     {
         List<BurnCandidate> candidates =
         [
-            Candidate("current-ci@example.test", fiveHour: 95, sevenDay: 80, order: 0),
-            Candidate("live-desktop@example.test", fiveHour: 96, sevenDay: 40, order: 1),
+            Candidate("current-ci@example.test", fiveHour: 100, sevenDay: 80, order: 0),
+            Candidate("live-desktop@example.test", fiveHour: 95, sevenDay: 40, order: 1),
         ];
         List<FleetHolder> holders = [new(Email("live-desktop@example.test"), "desktop-01", "wsl", Online: true)];
 
@@ -148,11 +149,30 @@ public sealed class ProactiveRotationPolicyTests
                 SevenDayThresholdPercent: 94,
                 AvoidLiveHolders: true,
                 AllowOverlapFallback: true,
-                OverlapMaxUsedPercent: 96,
+                OverlapMaxUsedPercent: 95,
                 Excluded: new HashSet<AccountEmail> { Email("current-ci@example.test") },
-                Needs: new CiSecretNeeds(CiToken: true)));
+                Needs: new CiSecretNeeds(CiToken: true),
+                SourceWorstUsedPercent: 100));
 
         Assert.False(picked.Found);
         Assert.Equal(RotationSelectionTier.None, picked.Tier);
+    }
+
+    [Theory]
+    [InlineData(89.0, 90, false)]
+    [InlineData(90.0, 89, false)]
+    [InlineData(89.0, 84.1, false)]
+    [InlineData(89.0, 84, true)]
+    [InlineData(double.NaN, 20, false)]
+    [InlineData(null, 20, false)]
+    public void OverlapRequiresFivePointsAcrossBothOpenWindows(double? source, double target, bool eligible)
+    {
+        BurnCandidate candidate = Candidate("live@example.test", fiveHour: 10, sevenDay: target);
+        ProactiveSelectionResult selection = ProactiveRotationPolicy.SelectCiTarget(new CiSelectionRequest(
+            [candidate], [new FleetHolder(candidate.Email, "desk", "wsl")], _now, 88, 94,
+            AllowOverlapFallback: true, OverlapMaxUsedPercent: 96, SourceWorstUsedPercent: source));
+
+        selection.Found.ShouldBe(eligible);
+        selection.UsedOverlapFallback.ShouldBe(eligible);
     }
 }

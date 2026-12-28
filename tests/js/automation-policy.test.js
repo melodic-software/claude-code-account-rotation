@@ -47,6 +47,7 @@ test("Studio edits CI and local policy independently and only saves changed fiel
     input("studio-local-five-hour", 86);
     byLabel("Auto-switch local sides").dispatch("click");
     byLabel("Allow CI overlap fallback").dispatch("click");
+    byLabel("Use statusline for CI failover").dispatch("click");
     assert.equal(doc.getElementById("studio-ci-seven-day").value, "94");
     const preview = JSON.parse(
       host.findAll((n) => n.className === "studio-json-pre")[0].textContent,
@@ -65,6 +66,7 @@ test("Studio edits CI and local policy independently and only saves changed fiel
         fiveHourThresholdPercent: 85,
         sevenDayThresholdPercent: null,
         allowOverlapFallback: true,
+        statuslineFailoverEnabled: true,
         localAutomation: { enabled: true, fiveHourThresholdPercent: 86 },
       },
     ]);
@@ -89,6 +91,8 @@ test("Studio adapts legacy settings and redacts webhook URLs before hydration", 
   const policy = parseAutomationPolicy(data);
   assert.equal(policy.rotateThresholdPercent, 88);
   assert.equal(policy.localAutomation.enabled, false);
+  assert.equal(policy.localAutomation.includeRemotePeers, false);
+  assert.equal(policy.statuslineFailoverEnabled, false);
   assert.equal(policy.localAutomation.allowMcpPolicyUpdates, false);
   assert.equal(policy.localAutomation.allowMcpLocalSwitch, false);
   assert.equal(policy.activeRefreshEnabled, false);

@@ -101,6 +101,127 @@ public sealed class ProactiveCiFailoverTests
     }
 
     [Fact]
+    public async Task OverlapNeverBouncesBetweenTwoBreachedSessionWindows()
+    {
+        await using var factory = new AppFactory();
+        await ArrangeAsync(factory, allowOverlap: true, sparePercent: 98, livePercent: 90);
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        UsageSnapshot Session(AccountEmail account, double used) => new(
+            account, now, QuotaSource.OnDemandRefresh,
+            [new UsageLimit("five_hour", LimitKind.Session, null, used, null, now.AddHours(2), null, IsActive: true)], null);
+        QuotaState state = factory.Services.GetRequiredService<QuotaState>();
+        UsageSnapshot current = Session(_current, 89);
+        UsageSnapshot live = Session(_live, 90);
+        state.RecordSnapshot(current);
+        state.RecordSnapshot(live);
+        CiFailoverRunner runner = factory.Services.GetRequiredService<CiFailoverRunner>();
+
+        SmartRotateResult? first = await runner.EvaluateAccountAsync(_current, current, Token);
+        SmartRotateResult? second = await runner.EvaluateAccountAsync(_live, live, Token);
+        first.ShouldNotBeNull().Refusal.ShouldBe("NoEligibleCiAccount");
+        second.ShouldBeNull();
+        factory.Secrets.Sets.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OverlapCooldownFollowsOnlyTheMovedRoleAcrossHolderChanges(bool hasAnotherRole)
+    {
+        await using var factory = new AppFactory();
+        await ArrangeAsync(factory, allowOverlap: true, sparePercent: 98, livePercent: 40);
+        (await EvaluateWeeklyAsync(factory)).TargetAccount.ShouldBe(_live.Value);
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        if (hasAnotherRole)
+        {
+            CiRole other = new("TRIAGE", CiSecretScope.Organization, "octo");
+            await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+                roster => roster.With(roster.Find(_live)!.ClaimingToken(other, DateOnly.FromDateTime(now.UtcDateTime), now)), Token);
+        }
+
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        quota.RecordSnapshot(WeeklySnapshot(_current, now, 35, now.AddDays(2)));
+        UsageSnapshot next = WeeklySnapshot(_live, now, 96, now.AddDays(1));
+        quota.RecordSnapshot(next);
+        CiFailoverRunner runner = factory.Services.GetRequiredService<CiFailoverRunner>();
+        factory.Clock.Advance(CiFailoverRunner.AutoRetryBackoff + TimeSpan.FromSeconds(1));
+        SmartRotateResult during = (await runner.EvaluateAccountAsync(_live, next, Token)).ShouldNotBeNull();
+        during.SkippedRoles.ShouldBe(["REVIEWS"]);
+        during.RotatedRoles.ShouldBe(hasAnotherRole ? ["TRIAGE"] : Array.Empty<string>());
+        factory.Secrets.Sets.Count.ShouldBe(hasAnotherRole ? 2 : 1);
+        factory.Clock.Advance(TimeSpan.FromMinutes(5));
+        SmartRotateResult after = (await runner.EvaluateAccountAsync(_live, next, Token)).ShouldNotBeNull();
+        after.TargetAccount.ShouldBe(_current.Value);
+        after.RotatedRoles.ShouldBe(["REVIEWS"]);
+        factory.Secrets.Sets.Count.ShouldBe(hasAnotherRole ? 3 : 2);
+    }
+
+    [Fact]
+    public async Task ExhaustedWindowRetriesWithoutRepeatingEscalationsUntilTheRefusalChanges()
+    {
+        await using var factory = new AppFactory();
+        await ArrangeAsync(factory, allowOverlap: false, sparePercent: 98, livePercent: 90);
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        UsageSnapshot source = WeeklySnapshot(_current, now, 99, now.AddDays(2));
+        CiFailoverRunner runner = factory.Services.GetRequiredService<CiFailoverRunner>();
+        AppEventBus bus = factory.Services.GetRequiredService<AppEventBus>();
+        async Task<SmartRotateResult> RetryAsync()
+        {
+            factory.Clock.Advance(CiFailoverRunner.AutoRetryBackoff + TimeSpan.FromSeconds(1));
+            return (await runner.EvaluateAccountAsync(_current, source, Token)).ShouldNotBeNull();
+        }
+
+        (await RetryAsync()).Refusal.ShouldBe("NoEligibleCiAccount");
+        (await RetryAsync()).Refusal.ShouldBe("NoEligibleCiAccount");
+        bus.Recent().Count(evt => evt.Type == AppEventTypes.FleetExhausted).ShouldBe(1);
+        bus.Recent().Count(evt => evt.Type == AppEventTypes.CiRotationFailed).ShouldBe(1);
+
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        quota.RecordSnapshot(WeeklySnapshot(_spare, now, 20, now.AddDays(2)));
+        factory.Secrets.SetError = "write failed";
+        (await RetryAsync()).Failed.ShouldBe(1);
+        (await RetryAsync()).Failed.ShouldBe(1);
+        bus.Recent().Count(evt => evt.Type == AppEventTypes.CiRotationFailed).ShouldBe(2);
+        quota.RecordSnapshot(WeeklySnapshot(_spare, now, 98, now.AddDays(2)));
+        (await RetryAsync()).Refusal.ShouldBe("NoEligibleCiAccount");
+        bus.Recent().Count(evt => evt.Type == AppEventTypes.FleetExhausted).ShouldBe(2);
+        bus.Recent().Count(evt => evt.Type == AppEventTypes.CiRotationFailed).ShouldBe(3);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task StatuslineUpdatesRequireASeparateFailoverOptIn(bool enabled)
+    {
+        await using var factory = new AppFactory();
+        await ArrangeAsync(factory, allowOverlap: false, sparePercent: 20, livePercent: 30);
+        FleetRuntimeConfig runtime = factory.Services.GetRequiredService<FleetRuntimeConfig>();
+        runtime.CiAutomation.StatuslineFailoverEnabled.ShouldBeFalse();
+        if (enabled)
+        {
+            (await runtime.UpdateCiAutomationAsync(runtime.CiAutomation with { StatuslineFailoverEnabled = true }, Token)).IsSuccess.ShouldBeTrue();
+        }
+
+        AppEventBus bus = factory.Services.GetRequiredService<AppEventBus>();
+        TaskCompletionSource handled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        bus.RegisterHandler((evt, _) =>
+        {
+            if (evt.Type == AppEventTypes.QuotaUpdated && evt.Payload["source"]?.GetValue<string>() == "statusline")
+            {
+                handled.TrySetResult();
+            }
+
+            return Task.CompletedTask;
+        });
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        factory.Services.GetRequiredService<QuotaState>().RecordObservation(
+            WeeklySnapshot(_current, now, 97, now.AddDays(1)) with { Source = QuotaSource.StatuslineSnapshot });
+        await handled.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        factory.Secrets.Sets.Count.ShouldBe(enabled ? 1 : 0);
+        bus.Recent().Any(evt => evt.Type == AppEventTypes.CiThresholdHit).ShouldBe(enabled);
+    }
+
+    [Fact]
     public async Task FailedWriteRaisesCiFailureWithoutReportingFleetExhaustion()
     {
         await using var factory = new AppFactory();
@@ -172,6 +293,7 @@ public sealed class ProactiveCiFailoverTests
         var reader = new ScriptedGhApiReader();
         InstallCiFakes(factory, reader, new InMemorySecretStore());
         reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
+        reader.Respond("orgs/octo/actions/secrets/TRIAGE_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
         using HttpClient client = factory.CreateMutatingClient();
         await AddAndStoreTokenAsync(client, _current.Value, SetupTokenScript.FakeToken('A', 60));
         await AddAndStoreTokenAsync(client, _spare.Value, SetupTokenScript.FakeToken('B', 60));
