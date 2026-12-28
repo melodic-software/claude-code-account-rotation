@@ -88,14 +88,13 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - parallel:
-          - name: Build
-            uses: melodic-software/ci-workflows/.github/actions/dotnet-build@main
-            with:
-              project: ClaudeCodeAccountRotation.slnx
-              cache: "true"
-          - name: Install the Claude Code CLI for the pseudo-terminal contract test
-            uses: melodic-software/ci-workflows/.github/actions/install-claude-code@main
+      - name: Build
+        uses: melodic-software/ci-workflows/.github/actions/dotnet-build@main
+        with:
+          project: ClaudeCodeAccountRotation.slnx
+          cache: "true"
+      - name: Install the Claude Code CLI for the pseudo-terminal contract test
+        uses: melodic-software/ci-workflows/.github/actions/install-claude-code@main
       - parallel:
           - name: Test
             run: dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build
