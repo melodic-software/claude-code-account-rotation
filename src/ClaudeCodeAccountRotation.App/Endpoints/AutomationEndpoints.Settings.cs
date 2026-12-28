@@ -191,9 +191,9 @@ internal static partial class AutomationEndpoints
 
         string? error = ConfigurationValidator.ValidateCiAutomation(nextCi)
             ?? ConfigurationValidator.ValidateLocalAutomation(nextLocal);
-        return error is not null
-            ? Invalid(error)
-            : Result<AutomationSettings, (int, string)>.Success(new AutomationSettings(nextCi, nextLocal));
+        return error is null
+            ? Result<AutomationSettings, (int, string)>.Success(new AutomationSettings(nextCi, nextLocal))
+            : Invalid(error);
 
         static Result<AutomationSettings, (int, string)> Invalid(string message) =>
             Result<AutomationSettings, (int, string)>.Failure((StatusCodes.Status400BadRequest, message));
