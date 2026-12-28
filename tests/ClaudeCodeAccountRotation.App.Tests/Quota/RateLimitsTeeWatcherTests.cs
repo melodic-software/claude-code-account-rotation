@@ -47,7 +47,7 @@ public sealed class RateLimitsTeeWatcherTests
 
         string alternate = Path.Combine(factory.LiveDirectory, "statusline", "rate-limits.json");
         string temp = alternate + ".tmp";
-        await File.WriteAllTextAsync(temp, Tee(null, 70, 1), Token);
+        await File.WriteAllTextAsync(temp, Tee(Live, 70, 1), Token);
         File.Move(temp, alternate);
         await next.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
 
@@ -71,7 +71,7 @@ public sealed class RateLimitsTeeWatcherTests
         string path = Path.Combine(harness.LiveDirectory, "rate-limits.json");
         bool carryover = true;
         using RateLimitsTeeWatcher watcher = new(
-            new RateLimitsTeeFileReader(path), new ClaudeStateFile(harness.StateFilePath), harness.State,
+            new RateLimitsTeeFileReader(path), harness.State,
             _ => carryover, NullLogger<RateLimitsTeeWatcher>.Instance);
         async Task WriteAsync(string contents)
         {
@@ -85,10 +85,16 @@ public sealed class RateLimitsTeeWatcherTests
         await WriteAsync(Tee(null, 90, 0));
         bus.Recent().ShouldBeEmpty();
 
+        AccountEmail email = RefreshHarness.Email(Live);
+        await harness.WriteLiveIdentityAsync(Live, Token);
+        await WriteAsync(Tee(null, 90, 0));
+        harness.State.ObservedFor(email).ShouldBeNull();
+        bus.Recent().ShouldBeEmpty();
+
         await WriteAsync(Tee(Live, 90, 0));
         await WriteAsync(Tee(Live, 90, 1));
         await WriteAsync(Tee(Live, 99, 0));
-        AccountEmail email = RefreshHarness.Email(Live);
+        await WriteAsync(Tee(null, 99, 2));
         harness.State.ObservedFor(email)!.CapturedAt.ShouldBe(CapturedAt(1));
         bus.Recent().Count.ShouldBe(1);
 
@@ -106,7 +112,7 @@ public sealed class RateLimitsTeeWatcherTests
         await File.WriteAllTextAsync(blocked, "file", Token);
         using RateLimitsTeeWatcher watcher = new(
             new RateLimitsTeeFileReader(Path.Combine(blocked, "rate-limits.json")),
-            new ClaudeStateFile(harness.StateFilePath), harness.State,
+            harness.State,
             static _ => false, NullLogger<RateLimitsTeeWatcher>.Instance);
 
         await watcher.StartAsync(Token);

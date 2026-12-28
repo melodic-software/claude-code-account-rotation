@@ -13,7 +13,6 @@ internal delegate bool StatuslineCarryover(StatuslineSnapshot snapshot);
 
 internal sealed partial class RateLimitsTeeWatcher(
     RateLimitsTeeFileReader tee,
-    ClaudeStateFile stateFile,
     QuotaState quota,
     StatuslineCarryover carriesOutgoingWindows,
     ILogger<RateLimitsTeeWatcher> logger) : BackgroundService
@@ -68,13 +67,7 @@ internal sealed partial class RateLimitsTeeWatcher(
     internal async Task ObserveAsync(CancellationToken cancellationToken)
     {
         StatuslineSnapshot? snapshot = await tee.ReadAsync(cancellationToken);
-        if (snapshot is null || carriesOutgoingWindows(snapshot))
-        {
-            return;
-        }
-
-        AccountEmail? email = snapshot.Account ?? (await stateFile.ReadAccountBlockAsync(cancellationToken))?.Email;
-        if (email is AccountEmail account)
+        if (snapshot?.Account is AccountEmail account && !carriesOutgoingWindows(snapshot))
         {
             quota.RecordObservation(UsageSnapshot.FromStatusline(snapshot, account));
         }

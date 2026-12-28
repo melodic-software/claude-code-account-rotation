@@ -34,20 +34,19 @@ Code session open on that side follows the switch on its next request. The [glos
   (`cmdkey /delete:<target>` on Windows; on Linux, unlock the keyring first, since `secret-tool
   clear` removes only unlocked items).
 - The tool identifies itself honestly on every request it makes.
-- Automatic switching and scheduled usage reads are **off by default**. The leader watches
-  the statusline file without making a network request. Opting into `localAutomation.enabled` lets
-  one designated leader switch native and WSL sides at 88% of the 5-hour window or 94% of the
-  7-day window by default. It can also switch online `FullOperator` peers unless you turn off
-  `includeRemotePeers`. A switch affects open sessions and can restart Remote Control.
+- Automatic switching and scheduled usage reads are **off by default**. The leader reads the
+  statusline file without a network request and uses only snapshots that name an account.
+  With `localAutomation.enabled`, one leader switches native and WSL sides at 88% of the 5-hour
+  window or 94% of the 7-day window by default. This includes online `FullOperator` peers unless
+  you disable `includeRemotePeers`. A switch affects open sessions and can restart Remote Control.
 - Local rotation or `ciAutomation.activeRefreshEnabled` turns on bounded reads of active accounts
   every five minutes by default. The leader checks CI role holders and online sides with stale or
   missing usage. A parked login backing CI may therefore refresh without a click. Idle spares
   stay outside the scheduled pass. A 429 stops the pass and the existing lockout applies.
-- CI failover has separate opt-ins for OAuth tokens and Console keys. It prefers a spare below
-  both thresholds and outside live use. Only `allowOverlapFallback` permits automatic fallback
-  below a separate ceiling. A failed search leaves the role unchanged. The separate
-  [CI API key schedule](#opt-in-ci-api-key-auto-rotation) still handles credit stops.
-  Review the [automation settings](docs/automation-and-observability.md#proactive-rotation)
+- CI failover has separate opt-ins for OAuth tokens and Console keys. It prefers an idle spare
+  below both thresholds. Only `allowOverlapFallback` permits fallback below a separate ceiling.
+  If no account qualifies, the role stays unchanged. The [CI API key schedule](#opt-in-ci-api-key-auto-rotation)
+  handles credit stops. Review the [automation settings](docs/automation-and-observability.md#proactive-rotation)
   before enabling unattended switches, scheduled reads or MCP writes.
 - The live account on each side (Windows, and a WSL follower) is read through the unmodified
   `claude` binary: one `get_usage` control request over `--input-format stream-json`, which makes
@@ -926,11 +925,7 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
 
 ## Automation API, CLI, MCP and observability
 
-See [docs/automation-and-observability.md](docs/automation-and-observability.md) for the CLI
-subcommands (`status`, `refresh`, `plan`, `switch`, `automation`, `rotate-ci`, `diagnostics`, `mcp`), embedded MCP server,
-`/api/status` (`ETag`/`304`), `/api/recommendations`, `/api/diagnostics`, `/api/events`,
-`/api/settings/{ui,automation}`, `/api/local/smart-switch`, `/api/ci/smart-rotate`, and the `observability`, `ciAutomation`, `localAutomation`,
-and `ui` blocks in `config.json`.
+See the [automation guide](docs/automation-and-observability.md) for CLI commands, MCP tools, HTTP endpoints and configuration.
 
 ## Build
 
