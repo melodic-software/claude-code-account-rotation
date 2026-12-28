@@ -1,6 +1,6 @@
 # Opt-in proactive fleet rotation and active usage sensing
 
-One leader evaluates usage and switches accounts only with operator approval for each kind of automation. Remote switching, scheduled CI reads and statusline-triggered CI failover require separate opt-ins because each affects accounts or credentials beyond a local session. CI prefers a disjoint spare and permits overlap only with a headroom gain and a per-role cooldown to prevent repeated moves. The [automation settings](../automation-and-observability.md#proactive-rotation) reserve grants and enable flags for operators so an MCP client can tune policy without expanding its authority.
+One leader evaluates usage and switches accounts only with operator approval for each kind of automation. Remote switching, scheduled CI reads and statusline-triggered CI failover require separate opt-ins because each affects accounts or credentials beyond a local session. CI prefers a disjoint spare and permits overlap only with a headroom gain and a per-role cooldown to prevent repeated moves. The [automation settings](../../README.md#proactive-rotation) reserve grants and enable flags for operators so an MCP client can tune policy without expanding its authority.
 
 ## Considered options
 

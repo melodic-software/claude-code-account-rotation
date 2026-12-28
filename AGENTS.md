@@ -1,0 +1,15 @@
+# AGENTS.md
+
+## Invariants
+
+- Only a loopback `Host` is accepted; anything else gets `400`. `/api/peer/*` also accepts the configured `machine.meshListenAddress`.
+- `/api/*`, and `/` on a follower, answer `401` without the token. `/api/peer/*` takes a signed request from a paired machine instead.
+- Every response carries `X-Content-Type-Options: nosniff` and a `Content-Security-Policy` that allows only the app's own origin.
+- Dashboard payloads carry account metadata and refresh telemetry, never a token.
+- Scheduled, active-only refresh is off by default. The statusline watcher makes no usage request ([ADR 0001](docs/adr/0001-opt-in-proactive-fleet-rotation-and-active-sensing.md)).
+
+## Verification
+
+- `node eng/verify-live.mjs --instance-file <path to instance.url>` checks a running instance: hosts, sign-in, headers, response times and that no token shows.
+- `bash eng/smoke-linux-publish.sh` publishes for linux-x64, starts a follower and runs the same checks.
+- `node --test tests/js/*.test.js` runs the JavaScript tests.
