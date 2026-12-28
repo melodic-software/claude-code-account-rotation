@@ -289,6 +289,7 @@ internal static partial class AppComposition
 
     private static void AddSharedServices(IServiceCollection services, ClaudeCodeAccountRotationConfiguration configuration, InstanceLock instance)
     {
+        SecurityHeadersStartupFilter.AddFirst(services);
         services.AddSingleton(_ => instance);
         services.AddSingleton(configuration);
         services.AddSingleton(SubscriptionTierPolicy.Create(configuration.AdmittedSubscriptionTiers, configuration.AdmittedRateLimitTiers).Value);
@@ -576,7 +577,6 @@ internal static partial class AppComposition
     public static void MapRoutes(WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
-        app.UseMiddleware<SecurityHeadersMiddleware>();
         app.UseMiddleware<LoopbackHostMiddleware>();
         app.UseMiddleware<LoopbackTokenMiddleware>();
         app.UseMiddleware<RequestTelemetryMiddleware>();

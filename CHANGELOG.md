@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Fixed
+
+- **Security headers on every refusal of a wrong `Host`:** the `400` from ASP.NET's host filter now carries
+  `Content-Security-Policy` and `X-Content-Type-Options` like every other answer.
+- **README:** a leader stopped with `POST /api/shutdown` also ends the follower it started. The README said
+  that only the leader stopped.
+
 ## [4.0.0] - 2026-12-28
 
 ### Added
