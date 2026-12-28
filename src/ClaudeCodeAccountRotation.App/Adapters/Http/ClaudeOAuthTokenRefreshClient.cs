@@ -88,7 +88,7 @@ internal sealed class ClaudeOAuthTokenRefreshClient : ITokenRefreshClient
 
     private Result<RefreshedTokens, UsageReadFailure> Tokens(JsonElement body, string sentRefreshToken)
     {
-        string? accessToken = Text(body, "access_token");
+        string? accessToken = JsonText.ReadString(body, "access_token");
         if (string.IsNullOrEmpty(accessToken))
         {
             return Failure(UsageReadFailureKind.MalformedBody, "the token response carried no access_token");
@@ -97,10 +97,10 @@ internal sealed class ClaudeOAuthTokenRefreshClient : ITokenRefreshClient
         DateTimeOffset now = _timeProvider.GetUtcNow();
         return Result<RefreshedTokens, UsageReadFailure>.Success(new RefreshedTokens(
             accessToken,
-            Text(body, "refresh_token") ?? sentRefreshToken,
-            now + TimeSpan.FromSeconds(Number(body, "expires_in") ?? 0),
-            Number(body, "refresh_token_expires_in") is double loginSeconds ? now + TimeSpan.FromSeconds(loginSeconds) : null,
-            Text(body, "scope")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? []));
+            JsonText.ReadString(body, "refresh_token") ?? sentRefreshToken,
+            now + TimeSpan.FromSeconds(JsonText.Number(body, "expires_in") ?? 0),
+            JsonText.Number(body, "refresh_token_expires_in") is double loginSeconds ? now + TimeSpan.FromSeconds(loginSeconds) : null,
+            JsonText.ReadString(body, "scope")?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? []));
     }
 
     private static async Task<string> OAuthErrorAsync(HttpResponseMessage response, CancellationToken cancellationToken)
@@ -115,8 +115,8 @@ internal sealed class ClaudeOAuthTokenRefreshClient : ITokenRefreshClient
             }
 
             string? error = field.ValueKind == JsonValueKind.Object
-                ? Text(field, "type")
-                : Text(body.RootElement, "error");
+                ? JsonText.ReadString(field, "type")
+                : JsonText.ReadString(body.RootElement, "error");
             return error is { Length: > 0 and <= 40 }
                 && error.All(static letter => letter is (>= 'a' and <= 'z') or '_')
                 ? error
@@ -130,14 +130,4 @@ internal sealed class ClaudeOAuthTokenRefreshClient : ITokenRefreshClient
 
     private static Result<RefreshedTokens, UsageReadFailure> Failure(UsageReadFailureKind kind, string detail) =>
         Result<RefreshedTokens, UsageReadFailure>.Failure(new UsageReadFailure(kind, detail));
-
-    private static string? Text(JsonElement element, string name) =>
-        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
-
-    private static double? Number(JsonElement element, string name) =>
-        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out double number)
-            ? number
-            : null;
 }

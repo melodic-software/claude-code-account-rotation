@@ -46,6 +46,13 @@ export function switchBlocked(account, dashboard, isBusy) {
   return !account.canSwitchHere || isBusy || Boolean(dashboard.banner);
 }
 
+export function isActionBusy(api, actionKey) {
+  if (typeof api?.isActionInFlight === "function") {
+    return Boolean(actionKey && api.isActionInFlight(actionKey));
+  }
+  return Boolean(api?.isBusy?.());
+}
+
 export function headroom(account) {
   const used = account.usage.limits
     .filter(

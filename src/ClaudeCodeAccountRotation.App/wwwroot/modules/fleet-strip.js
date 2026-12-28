@@ -2,6 +2,7 @@ import { buildMeterBar, el } from "./dom.js";
 import {
   countdown,
   headroom,
+  isActionBusy,
   multiActiveBadge,
   PERCENT_MAX,
   passState,
@@ -113,13 +114,6 @@ function buildChipHead(sideEntry, account, say, hasPrompt) {
   return head;
 }
 
-function isSideActionBusy(api, actionKey) {
-  if (typeof api?.isActionInFlight === "function") {
-    return Boolean(actionKey && api.isActionInFlight(actionKey));
-  }
-  return Boolean(api?.isBusy?.());
-}
-
 function sideKeyOf(sideEntry) {
   return `${sideEntry.machineId}:${sideEntry.side}`;
 }
@@ -160,7 +154,7 @@ function buildSideSwitchButton({
     ? "btn quiet sm side-action-btn side-rotate-btn"
     : "btn secondary side-action-btn";
   const actionKey = sideSwitchActionKey(sideEntry, candidate.email);
-  const inFlight = isSideActionBusy(api, actionKey);
+  const inFlight = isActionBusy(api, actionKey);
   const btn = el("button", cls);
   btn.type = "button";
   btn.dataset.actionKey = actionKey;
@@ -200,7 +194,7 @@ function buildReleaseIconButton(sideEntry, accountName, dashboard, api) {
   const actionKey = sideEntry.isLocal
     ? `release:${sideEntry.side}`
     : `release:${sideEntry.machineId}:${sideEntry.side}`;
-  const inFlight = isSideActionBusy(api, actionKey);
+  const inFlight = isActionBusy(api, actionKey);
   const btn = el("button", "btn quiet side-release-btn");
   btn.type = "button";
   btn.dataset.actionKey = actionKey;
@@ -254,7 +248,7 @@ function buildSideRefreshButton({ sideEntry, dashboard, at, api }) {
   const locked = Boolean(
     dashboard?.refresh?.lockedUntil && Date.parse(dashboard.refresh.lockedUntil) > at,
   );
-  const inFlight = Boolean(isSideActionBusy(api, actionKey) || dashboard?.refresh?.inProgress);
+  const inFlight = Boolean(isActionBusy(api, actionKey) || dashboard?.refresh?.inProgress);
   const label = "Refresh usage";
   const btn = el("button", "btn secondary side-action-btn side-refresh-btn");
   btn.type = "button";
@@ -388,7 +382,7 @@ function buildIdleChipMain(main, options) {
   }
   if (!sideEntry.online && sideEntry.isLocal && sideEntry.canStart) {
     const startKey = `start:${sideEntry.side}`;
-    const inFlight = isSideActionBusy(api, startKey);
+    const inFlight = isActionBusy(api, startKey);
     const label = `Start ${sideEntry.label}`;
     const btn = el("button", "btn secondary side-action-btn");
     btn.type = "button";

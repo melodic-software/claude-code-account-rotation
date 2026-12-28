@@ -1,18 +1,18 @@
 import { el } from "../dom.js";
-import { passState, promptWording, sameEmail, switchBlocked, switchPrompts } from "../domain.js";
+import {
+  isActionBusy,
+  passState,
+  promptWording,
+  sameEmail,
+  switchBlocked,
+  switchPrompts,
+} from "../domain.js";
 import { isUnavailableLocalCandidate } from "../fleet-domain.js";
 import { icon } from "../icons.js";
 
 function isRefreshLocked(dashboard, at) {
   const lockedUntil = dashboard?.refresh?.lockedUntil;
   return Boolean(lockedUntil && Date.parse(lockedUntil) > at);
-}
-
-function isActionBusy(api, actionKey) {
-  if (typeof api?.isActionInFlight === "function") {
-    return Boolean(actionKey && api.isActionInFlight(actionKey));
-  }
-  return Boolean(api?.isBusy?.());
 }
 
 function buildPromptActionButton(options) {

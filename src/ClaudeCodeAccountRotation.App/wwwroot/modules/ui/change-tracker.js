@@ -1,3 +1,5 @@
+import { localNativeSideName } from "../fleet-domain.js";
+
 const FLASH_DURATION_MS = 1400;
 
 const WARN_USAGE_PERCENT = 80;
@@ -93,11 +95,6 @@ export function noticeAlertKey(text) {
   return `notice:${String(text || "").trim()}`;
 }
 
-function localNativeSide(dashboard) {
-  const raw = String(dashboard?.localSide || "").trim();
-  return raw || "local";
-}
-
 function addLocalSides(sidesMap, localId, sides) {
   for (const side of sides || []) {
     if (!side?.side) {
@@ -130,7 +127,7 @@ function addRemotePeerSides(sidesMap, peers) {
 function buildSidesMap(dashboard, sides) {
   const sidesMap = new Map();
   const localId = dashboard?.machineId || "local";
-  const nativeSide = localNativeSide(dashboard);
+  const nativeSide = localNativeSideName(dashboard);
   const localLive =
     dashboard?.liveAccount?.email ||
     (dashboard?.accounts || []).find((account) => account?.isLive)?.email ||
@@ -396,7 +393,7 @@ export function createChangeTracker(options = {}) {
   function diff(dashboard, sides) {
     localMeta = {
       machineId: String(dashboard?.machineId || "local").toLowerCase(),
-      nativeSide: localNativeSide(dashboard).toLowerCase(),
+      nativeSide: localNativeSideName(dashboard).toLowerCase(),
     };
     const nextAccounts = buildAccountsMap(dashboard?.accounts);
     const nextSides = buildSidesMap(dashboard, sides);

@@ -5,6 +5,7 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.Extensions.Logging;
@@ -244,7 +245,7 @@ internal sealed partial class UsageSnapshotCache : IDisposable
                 return null;
             }
 
-            QuotaSource source = Text(element, "source") is string sourceText
+            QuotaSource source = JsonText.ReadString(element, "source") is string sourceText
                 && Enum.TryParse(sourceText, out QuotaSource parsedSource)
                     ? parsedSource
                     : QuotaSource.Cached;
@@ -299,8 +300,8 @@ internal sealed partial class UsageSnapshotCache : IDisposable
     private static UsageLimit? Limit(JsonElement row)
     {
         if (row.ValueKind != JsonValueKind.Object
-            || Text(row, "rawKind") is not string rawKind
-            || Text(row, "kind") is not string kindName
+            || JsonText.ReadString(row, "rawKind") is not string rawKind
+            || JsonText.ReadString(row, "kind") is not string kindName
             || !Enum.TryParse(kindName, out LimitKind kind)
             || !row.TryGetProperty("percent", out JsonElement percent)
             || percent.ValueKind != JsonValueKind.Number
@@ -315,11 +316,11 @@ internal sealed partial class UsageSnapshotCache : IDisposable
         return new UsageLimit(
             rawKind,
             kind,
-            Text(row, "group"),
+            JsonText.ReadString(row, "group"),
             used,
-            Text(row, "severity"),
+            JsonText.ReadString(row, "severity"),
             JsonInstant.Read(row, "resetsAt"),
-            Text(row, "scopeDisplayName"),
+            JsonText.ReadString(row, "scopeDisplayName"),
             active.GetBoolean(),
             JsonInstant.Read(row, "capturedAt"));
     }
@@ -328,17 +329,12 @@ internal sealed partial class UsageSnapshotCache : IDisposable
         entry.TryGetProperty("extraUsage", out JsonElement credits) && credits.ValueKind == JsonValueKind.Object
             ? new ExtraUsageState(
                 Flag(credits, "isEnabled"),
-                Text(credits, "disabledReason"),
+                JsonText.ReadString(credits, "disabledReason"),
                 Flag(credits, "spendLimitReached"))
             : null;
 
     private static bool Flag(JsonElement element, string name) =>
         element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.True;
-
-    private static string? Text(JsonElement element, string name) =>
-        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
 
     private async Task<JsonObject?> ReadForMergeAsync(CancellationToken cancellationToken)
     {

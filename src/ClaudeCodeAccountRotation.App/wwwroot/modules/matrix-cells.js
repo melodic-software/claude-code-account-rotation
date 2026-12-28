@@ -1,5 +1,10 @@
 import { confirmAction, el } from "./dom.js";
-import { canOfferTokenFamilyLoginForSide, switchBlocked, uniqueName } from "./domain.js";
+import {
+  canOfferTokenFamilyLoginForSide,
+  isActionBusy,
+  switchBlocked,
+  uniqueName,
+} from "./domain.js";
 import { releaseRemotePeerSide, switchRemotePeerSide } from "./fleet-api.js";
 import {
   buildFleetMachineGroups,
@@ -316,13 +321,6 @@ function actionKeyForCell(action, account, sideEntry) {
     return `release:${sideEntry.machineId}:${sideEntry.side}`;
   }
   return null;
-}
-
-function isActionBusy(api, actionKey) {
-  if (typeof api?.isActionInFlight === "function") {
-    return Boolean(actionKey && api.isActionInFlight(actionKey));
-  }
-  return Boolean(api?.isBusy?.());
 }
 
 function resolveCellWithContext(ctx) {

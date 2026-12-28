@@ -204,18 +204,15 @@ internal sealed partial class ClaudeCliProcessAuthStatus : IClaudeCliAuthStatus,
 
             return Result<ClaudeAuthStatus, string>.Success(new ClaudeAuthStatus(
                 LoggedIn: root.TryGetProperty("loggedIn", out JsonElement loggedIn) && loggedIn.ValueKind == JsonValueKind.True,
-                Email: Text(root, "email"),
-                AuthMethod: Text(root, "authMethod"),
-                OrganizationName: Text(root, "orgName"),
-                SubscriptionType: Text(root, "subscriptionType"),
-                ProjectsDirectory: Text(root, "projectsDirectory")));
+                Email: JsonText.ReadString(root, "email"),
+                AuthMethod: JsonText.ReadString(root, "authMethod"),
+                OrganizationName: JsonText.ReadString(root, "orgName"),
+                SubscriptionType: JsonText.ReadString(root, "subscriptionType"),
+                ProjectsDirectory: JsonText.ReadString(root, "projectsDirectory")));
         }
         catch (JsonException)
         {
             return Result<ClaudeAuthStatus, string>.Failure(noObject);
         }
     }
-
-    private static string? Text(JsonElement root, string propertyName) =>
-        root.TryGetProperty(propertyName, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }

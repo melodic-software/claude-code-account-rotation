@@ -1,4 +1,5 @@
 using System.Text.Json;
+using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
 
@@ -45,7 +46,7 @@ internal sealed class RateLimitsTeeFileReader(string teeFilePath)
         (double? sevenDayPercent, DateTimeOffset? sevenDayResetsAt) = Window(windows, "seven_day");
         return new StatuslineSnapshot(
             capturedAt,
-            Text(root, "session_id"),
+            JsonText.ReadString(root, "session_id"),
             AccountEmailOf(root),
             fiveHourPercent,
             fiveHourResetsAt,
@@ -60,7 +61,7 @@ internal sealed class RateLimitsTeeFileReader(string teeFilePath)
             return null;
         }
 
-        string? email = Text(account, "email");
+        string? email = JsonText.ReadString(account, "email");
         return email is null ? null : AccountEmail.Parse(email).Match(static parsed => (AccountEmail?)parsed, static _ => null);
     }
 
@@ -79,9 +80,4 @@ internal sealed class RateLimitsTeeFileReader(string teeFilePath)
                 : null;
         return (percent, JsonInstant.Read(window, "resets_at"));
     }
-
-    private static string? Text(JsonElement element, string name) =>
-        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
 }

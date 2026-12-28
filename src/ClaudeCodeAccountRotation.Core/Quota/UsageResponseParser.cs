@@ -24,9 +24,9 @@ public static class UsageResponseParser
                 continue;
             }
 
-            string rawKind = Text(entry, "kind") ?? string.Empty;
+            string rawKind = JsonText.ReadString(entry, "kind") ?? string.Empty;
             LimitKind kind = KindOf(rawKind);
-            if (Number(entry, "percent") is not double percent)
+            if (JsonText.Number(entry, "percent") is not double percent)
             {
                 if (kind == LimitKind.Unknown)
                 {
@@ -39,9 +39,9 @@ public static class UsageResponseParser
             parsed.Add(new UsageLimit(
                 rawKind,
                 kind,
-                Text(entry, "group"),
+                JsonText.ReadString(entry, "group"),
                 percent,
-                Text(entry, "severity"),
+                JsonText.ReadString(entry, "severity"),
                 JsonInstant.Read(entry, "resets_at"),
                 ScopeDisplayName(entry),
                 Flag(entry, "is_active") ?? true));
@@ -61,7 +61,7 @@ public static class UsageResponseParser
 
         return new ExtraUsageState(
             Flag(extra, "is_enabled") ?? false,
-            Text(extra, "disabled_reason"),
+            JsonText.ReadString(extra, "disabled_reason"),
             Flag(extra, "spend_limit_reached") ?? false);
     }
 
@@ -76,17 +76,7 @@ public static class UsageResponseParser
     private static string? ScopeDisplayName(JsonElement entry) =>
         entry.TryGetProperty("scope", out JsonElement scope) && scope.ValueKind == JsonValueKind.Object
         && scope.TryGetProperty("model", out JsonElement model) && model.ValueKind == JsonValueKind.Object
-            ? Text(model, "display_name")
-            : null;
-
-    private static string? Text(JsonElement element, string name) =>
-        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
-
-    private static double? Number(JsonElement element, string name) =>
-        element.TryGetProperty(name, out JsonElement value) && value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out double number)
-            ? number
+            ? JsonText.ReadString(model, "display_name")
             : null;
 
     private static bool? Flag(JsonElement element, string name) =>

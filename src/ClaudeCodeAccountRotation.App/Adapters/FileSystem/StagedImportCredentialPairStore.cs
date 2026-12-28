@@ -50,9 +50,6 @@ internal sealed class StagedImportCredentialPairStore
         }
     }
 
-    public Task<CredentialPair?> ReadStagedAsync(CancellationToken cancellationToken) =>
-        ReadFreshAsync(StagingPath, cancellationToken);
-
     public Task<Result<Unit, string>> StageAsync(string claimedPath, RefreshTokenFingerprint expected, CancellationToken cancellationToken) =>
         CopyVerifiedAsync(claimedPath, StagingPath, expected, "stage", cancellationToken);
 

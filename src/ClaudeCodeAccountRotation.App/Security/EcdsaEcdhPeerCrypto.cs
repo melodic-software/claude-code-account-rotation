@@ -45,8 +45,6 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
         _registry = registry;
     }
 
-    public PeerPublicKeyBundle LocalPublicKey => LocalKeys.PublicBundle;
-
     private PeerKeyMaterial LocalKeys => _keys.Value;
 
     private bool TryGetPinnedBundle(MachineId machine, out PeerPublicKeyBundle? bundle)
