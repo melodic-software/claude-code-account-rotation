@@ -898,41 +898,42 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   Errors and notices go to `stderr`, so `stdout` stays clean for `jq` and JSON-RPC.
 - **MCP writes are off by default:** `switch_side` needs `localAutomation.allowMcpLocalSwitch`,
   `smart_rotate_ci` needs `ciAutomation.allowMcpSmartRotate`, and `update_automation_policy` needs
-  `localAutomation.allowMcpPolicyUpdates`. The first two preview unless `dryRun` is `false`. The
-  last one changes only thresholds, intervals and cooldowns. Flags, grants, peer inclusion and
-  addresses stay with the operator: a patch that names one is refused whole and recorded in the
-  diagnostics.
+  `localAutomation.allowMcpPolicyUpdates`. That tool changes only thresholds, intervals and cooldowns:
+  a patch that names anything else is refused whole and recorded in the diagnostics.
 - **Telemetry leaves the machine only where you send it:** `observability.otlpEndpoint`, or
-  `CCAR_OTLP_ENDPOINT` when it is unset. The general `OTEL_EXPORTER_OTLP_ENDPOINT` is ignored, so a
-  collector set up for another tool receives nothing by accident.
-- **Webhooks:** `ciAutomation.webhookUrl`, or `CCAR_WEBHOOK_URL` when it is unset. E-mail addresses
-  are hashed unless `observability.hashAccountEmailsInMetrics` is `false`. The page and the API show
-  whether a URL is set, never the URL. Both this and the telemetry address need `https://` outside
-  loopback and refuse embedded credentials.
+  `CCAR_OTLP_ENDPOINT` when it is unset. The general `OTEL_EXPORTER_OTLP_ENDPOINT` is ignored.
+- **Webhooks:** `ciAutomation.webhookUrl`, or `CCAR_WEBHOOK_URL` when it is unset, receives
+  `{ id, type, timestamp, payload }` for the types that `AppEventTypes` in
+  [AppEventBus.cs](src/ClaudeCodeAccountRotation.App/Observability/AppEventBus.cs) allows. E-mail
+  addresses are hashed unless `observability.hashAccountEmailsInMetrics` is `false`. The page and the
+  API show whether a URL is set, never the URL.
+- Both addresses need `https://` outside loopback and refuse embedded credentials.
 
 ### Proactive rotation
 
 Configure one leader for the fleet in **Theme & policy studio**. A changed usage window in the
 statusline file can start an evaluation without an API call.
 
-- **Local sides:** either open window above its threshold (by default 88% of the 5-hour and 94% of the
-  7-day window) can start a switch. The leader takes a usable parked login in burn order, below both
-  thresholds and outside online sides and CI roles. `cooldownMinutes` applies to each side. A paired
-  side also needs `includeRemotePeers` and an online, unpaused `FullOperator` peer that permits it.
+- **Local sides** (`localAutomation.enabled`): either open window above its threshold (by default 88% of
+  the 5-hour and 94% of the 7-day window) can start a switch. The leader takes a usable parked login in
+  burn order, below both thresholds and outside online sides and CI roles. `cooldownMinutes` applies to
+  each side; while no account qualifies, the leader reports it again after each cooldown. A paired side
+  also needs `includeRemotePeers` and an online, unpaused `FullOperator` peer that permits it.
 - **Scheduled reads:** local rotation reads online sides without a fresh figure. Only
   `ciAutomation.activeRefreshEnabled` reads CI role holders, which can refresh parked logins. The
   reads share the budget of manual refreshes and stop at a 429.
-- **CI roles:** a write also needs the OAuth or API key grant, and an evaluation on a statusline change
-  needs `ciAutomation.statuslineFailoverEnabled`. Unset window thresholds inherit
-  `rotateThresholdPercent`. Failover first looks for a spare that no local side holds, below both
-  limits. With `allowOverlapFallback` it may take the account with the most headroom below
-  `overlapMaxUsedPercent`, if its highest usage is at least five percentage points lower than the
-  current one's. Each moved role then waits `localAutomation.cooldownMinutes`.
-- **No account qualifies:** the leader reports it once. Retries stay silent until the refusal, the
-  role assignment or the window changes, or a rotation succeeds.
+- **CI roles** (`ciAutomation`): a write needs `oauthCiAutoRotationEnabled` or
+  `apiKeyAutoRotationEnabled`, and an evaluation on a statusline change needs
+  `statuslineFailoverEnabled`. Unset window thresholds inherit `rotateThresholdPercent`. Failover first
+  looks for a spare that no local side holds, below both limits. With `allowOverlapFallback` it may take
+  the account with the most headroom below `overlapMaxUsedPercent`, if its highest usage is at least
+  five percentage points lower than the current one's. Each role moved that way then waits
+  `localAutomation.cooldownMinutes`. When no account qualifies, the leader reports it once, until the
+  refusal, the role assignment or the window changes, or a rotation succeeds.
 
-`switch --dry-run` and `rotate-ci --dry-run` apply the same rules without changing a login, so use
-them before you enable anything.
+`switch --dry-run` previews what automatic switching would choose. `rotate-ci --dry-run` previews a
+manual rotation: it ignores the grants, the cooldown, the overlap fallback and the
+`METERED_API_KEYS_ENABLED` check, and follows `avoidLocalLiveHolders`.
 
 ## Build
 
@@ -952,8 +953,7 @@ When that change reaches `main`, the release workflow tags the merge commit `vx.
 the release in the same run. A push to `main` whose top dated heading already has a published
 release publishes nothing. Only the `melodic-release` App may create `v*` tags, so the
 workflow creates the release with that App's token, and a tag pushed by hand publishes nothing.
-Changes meant for one release go on one branch and one pull request, which dates the heading.
-A separate release pull request costs another full CI run.
+Changes meant for one release go in one pull request, which dates the heading.
 
 ## Upgrading from `account-rotation`
 
