@@ -1,5 +1,4 @@
 using ClaudeCodeAccountRotation.Core.Accounts;
-using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Accounts;
@@ -63,17 +62,6 @@ public sealed class CiRoleTests
     [InlineData("REVIEWS_EXTRA", true)]
     public void ConfiguredTokenOnlyPrefixesOverrideRoleKeyingCaseInsensitively(string prefix, bool keyed) =>
         Org(prefix).IsKeyed(["REVIEWS", "REVIEWS_SECURITY", "ISSUE_LANE"]).ShouldBe(keyed);
-
-    [Fact]
-    public void CreditStopArtifactConventionCentralizesPrefixAndMatching()
-    {
-        CiAutomationOptions.DefaultCreditStopReason.ShouldBe("key-credit-stop");
-        CiAutomationOptions.DefaultCreditStopArtifactPrefix.ShouldBe("key-credit-stop-");
-        CiAutomationOptions.CreditStopMarkerNameFor("INTAKE_CLAUDE_API_KEY").ShouldBe("key-credit-stop-INTAKE_CLAUDE_API_KEY");
-        CiAutomationOptions.IsCreditStopMarker("key-credit-stop-INTAKE_CLAUDE_API_KEY").ShouldBeTrue();
-        CiAutomationOptions.IsCreditStopMarker("other-artifact").ShouldBeFalse();
-        CiAutomationOptions.IsCreditStopMarker(null).ShouldBeFalse();
-    }
 
     [Fact]
     public void ATokenOnlyRoleUnderItsLiteralNameIsNotKeyed() =>

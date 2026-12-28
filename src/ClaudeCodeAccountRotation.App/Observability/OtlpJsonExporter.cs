@@ -53,6 +53,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
     private readonly ILogger<OtlpJsonExporter> _logger;
     private readonly Func<HttpClient> _clientFactory;
     private readonly TimeProvider _clock;
+    private readonly AppTelemetry? _owner;
     private readonly SocketsHttpHandler _defaultHandler = new() { AllowAutoRedirect = false };
     private readonly ConcurrentQueue<JsonObject> _spans = new();
     private readonly ConcurrentQueue<JsonObject> _logs = new();
@@ -69,9 +70,11 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         ILogger<OtlpJsonExporter> logger,
         Func<string, string?>? environment = null,
         Func<HttpClient>? clientFactory = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        AppTelemetry? owner = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
+        _owner = owner;
         _logger = logger;
         ObservabilityOptions effective = options ?? ObservabilityOptions.Default;
         _hashAccountEmails = effective.HashAccountEmailsInMetrics;
@@ -153,38 +156,41 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             return;
         }
 
-        StartListeners();
-        try
-        {
-            while (!stoppingToken.IsCancellationRequested)
-            {
-                try
-                {
-                    await Task.Delay(_flushInterval, stoppingToken);
-                }
-                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-                {
-                    break;
-                }
-
-                await FlushOnceAsync(stoppingToken);
-            }
-        }
-        finally
+        while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                using var shutdownCts = new CancellationTokenSource(_shutdownFlushTimeout);
-                await FlushOnceAsync(shutdownCts.Token);
+                await Task.Delay(_flushInterval, stoppingToken);
             }
-            catch (OperationCanceledException exception)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
-                _ = exception;
+                break;
             }
-            finally
-            {
-                StopListeners();
-            }
+
+            await FlushOnceAsync(stoppingToken);
+        }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken);
+        if (_activityListener is null)
+        {
+            return;
+        }
+
+        using var shutdownCts = new CancellationTokenSource(_shutdownFlushTimeout);
+        try
+        {
+            await FlushOnceAsync(shutdownCts.Token);
+        }
+        catch (OperationCanceledException exception) when (shutdownCts.IsCancellationRequested)
+        {
+            _ = exception;
+        }
+        finally
+        {
+            StopListeners();
         }
     }
 
@@ -195,14 +201,16 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             return;
         }
 
-        _activityListener = AppTelemetry.CreateListener(EnqueueSpan);
+        _activityListener = AppTelemetry.CreateListener(EnqueueSpan, _owner);
         ActivitySource.AddActivityListener(_activityListener);
 
         _meterListener = new MeterListener
         {
             InstrumentPublished = (instrument, listener) =>
             {
-                if (string.Equals(instrument.Meter.Name, AppTelemetry.SourceName, StringComparison.Ordinal))
+                if (_owner is null
+                    ? string.Equals(instrument.Meter.Name, AppTelemetry.SourceName, StringComparison.Ordinal)
+                    : instrument.Meter == _owner.Meter)
                 {
                     listener.EnableMeasurementEvents(instrument);
                 }

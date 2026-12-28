@@ -65,6 +65,8 @@ public sealed class FollowerImportTests : IDisposable
         File.Exists(_roots.ClaimedPath(IncomingEmail)).ShouldBeFalse();
         (await FollowerRoots.FingerprintOfAsync(_roots.ExportPath(OutgoingEmail), Token)).ShouldBe(fa);
         (await _roots.Journal().ReadOpenAsync(Token)).ShouldBeNull();
+        (await _roots.NonStagingFilesHoldingAsync(fa, Token)).ShouldHaveSingleItem();
+        (await _roots.NonStagingFilesHoldingAsync(fb, Token)).ShouldHaveSingleItem();
         (await _roots.StateFile().ReadAccountBlockAsync(Token))!.Email!.Value.Value.ShouldBe(IncomingEmail);
     }
 
@@ -170,31 +172,6 @@ public sealed class FollowerImportTests : IDisposable
         state["hasCompletedOnboarding"]!.GetValue<bool>().ShouldBeTrue();
         state["lastOnboardingVersion"]!.GetValue<string>().ShouldBe("2.1.278-kept");
         state["userID"]!.GetValue<string>().ShouldBe("kept");
-    }
-
-    [Fact]
-    public async Task EveryFingerprintLandsInExactlyOneNonStagingFileAfterACompletedImport()
-    {
-        (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedAsync();
-        using FollowerImport follower = _roots.Follower();
-        await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
-        await follower.CommitAsync(new AccountEmail(IncomingEmail), Token);
-
-        (await _roots.NonStagingFilesHoldingAsync(fa, Token)).Count.ShouldBe(1);
-        (await _roots.NonStagingFilesHoldingAsync(fb, Token)).Count.ShouldBe(1);
-    }
-
-    [Fact]
-    public async Task NoCodePathReachesTheSwapWithoutACommit()
-    {
-        (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedAsync();
-        using FollowerImport follower = _roots.Follower();
-
-        await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
-        await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
-        await follower.StatusAsync(Token);
-
-        (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fa);
     }
 
     [Fact]
@@ -662,24 +639,6 @@ public sealed class FollowerImportTests : IDisposable
         (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fa);
         (await FollowerRoots.FingerprintOfAsync(shared, Token)).ShouldBe(fb);
         Directory.Exists(_roots.RefreshLockDirectory).ShouldBeFalse();
-    }
-
-    [Fact]
-    public async Task AReconcilerUnwindLeavesNoStateThatReadsAsATornSwap()
-    {
-        (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedAsync();
-        using (FollowerImport follower = _roots.Follower())
-        {
-            await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
-        }
-
-        await _roots.Reconciler().ReconcileAsync(Token);
-
-        File.Exists(_roots.StagingPath).ShouldBeFalse();
-        File.Exists(_roots.ExportPath(OutgoingEmail)).ShouldBeFalse();
-        (await _roots.Journal().ReadOpenAsync(Token)).ShouldBeNull();
-        (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fa);
-        (await FollowerRoots.FingerprintOfAsync(_roots.ClaimedPath(IncomingEmail), Token)).ShouldBe(fb);
     }
 
     [Fact]

@@ -24,16 +24,6 @@ public sealed class LaneCatalogTests
         "{ \"id\": \"r\", \"secretPrefix\": \"" + prefix + "\", \"tokenSecret\": \"" + (token ?? prefix + "_CLAUDE_CODE_OAUTH_TOKEN")
         + "\", \"keySecret\": \"" + (key ?? prefix + "_CLAUDE_API_KEY") + "\", \"keyed\": " + keyed + ", \"category\": \"c\", \"lanes\": [ { \"id\": \"l\", \"workflow\": \"" + workflow + "\", \"launcher\": \"" + launcher + "\", \"currentSecrets\": [" + currentSecrets + "] } ] }";
 
-    [Fact]
-    public void TheCatalogNamesItsOrganizationAndEachRoleInOrder()
-    {
-        LaneCatalog catalog = Catalog;
-
-        catalog.Organization.ShouldBe("melodic-software");
-        catalog.Roles.Select(static role => role.Prefix).ShouldBe(["REVIEWS", "REVIEWS_SECURITY", "ISSUE_LANE", "INTAKE", "PR_UNBLOCK", "PR_VERIFY", "AUTOMATIONS"]);
-        catalog.Roles.Single(static role => role.Prefix == "PR_UNBLOCK").Lanes.Count.ShouldBe(9);
-    }
-
     [Theory]
     [InlineData("INTAKE", true)]
     [InlineData("PR_UNBLOCK", true)]
@@ -121,38 +111,6 @@ public sealed class LaneCatalogTests
     [Fact]
     public void ACurrentSecretThatIsNoSecretNameIsRefused() =>
         LaneCatalog.Parse(Minimal(Role("INTAKE", currentSecrets: "\"not a name\""))).IsFailure.ShouldBeTrue();
-
-    [Theory]
-    [InlineData("implement-work-item.yml", true)]
-    [InlineData("review-pull-request.yml", true)]
-    [InlineData("run-checks.yml", true)]
-    [InlineData("triage-work-item.yml", true)]
-    [InlineData("unblock-pull-request.yml", true)]
-    [InlineData("merge-pull-request.yml", true)]
-    [InlineData("explore.yml", true)]
-    [InlineData("research.yml", true)]
-    [InlineData("admit-work-items.yml", true)]
-    [InlineData("analyze-telemetry.yml", true)]
-    [InlineData("simplify-code.yml", true)]
-    [InlineData("tidy-code.yml", true)]
-    [InlineData("scan-architecture.yml", true)]
-    [InlineData("run-mutation-tests.yml", true)]
-    [InlineData("verify-trigger.yml", true)]
-    [InlineData("run-agent-stage.yml", true)]
-    [InlineData("melodic-software/ci-workflows/.github/workflows/implement-work-item.yml@main", true)]
-    [InlineData("upstream-apply-changelog.yml", false)]
-    [InlineData("melodic-software/claude-code-plugins/.github/workflows/on-claude-code-release.yml@main", false)]
-    public void Wave1CapabilityWorkflowsAreRecognizedCleanly(
-        string workflow,
-        bool expectedCanonical)
-    {
-        LaneCatalog.CanonicalCapabilityWorkflows.Count.ShouldBe(16);
-        LaneCatalog parsed = LaneCatalog.Parse(Minimal(Role("AUTOMATIONS", keyed: "true", workflow: workflow, launcher: expectedCanonical ? "run-agent-stage" : "run-claude-cli"))).Value;
-        LaneCatalogLane lane = parsed.Roles.Single().Lanes.Single();
-
-        lane.IsCanonicalCapability.ShouldBe(expectedCanonical);
-        parsed.IsKeyed(Org("AUTOMATIONS", "octo")).ShouldBe(true);
-    }
 
     [Fact]
     public void CatalogDistinguishesCanonicalCapabilitiesFromRepoLocalWorkflows()

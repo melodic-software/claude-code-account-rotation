@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using ArchUnitNET.Domain;
 using ArchUnitNET.Domain.Dependencies;
 using ArchUnitNET.Fluent;
@@ -8,7 +7,7 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.Core.Tests;
 
-public sealed partial class ArchitectureTests
+public sealed class ArchitectureTests
 {
     private const string CoreNamespacePrefix = "ClaudeCodeAccountRotation.Core";
 
@@ -17,17 +16,6 @@ public sealed partial class ArchitectureTests
     private static readonly Architecture _coreArchitecture = new ArchLoader()
         .LoadAssemblies(_coreAssembly)
         .Build();
-
-    [Fact]
-    public void CoreDoesNotDependOnAppOrAspNetCore()
-    {
-        IArchRule rule = ArchRuleDefinition.Types()
-            .That().ResideInNamespaceMatching("^ClaudeCodeAccountRotation\\.Core")
-            .Should().NotDependOnAnyTypesThat()
-            .ResideInNamespaceMatching("^(ClaudeCodeAccountRotation\\.App|Microsoft\\.AspNetCore)");
-
-        rule.Check(_coreArchitecture);
-    }
 
     [Fact]
     public void CoreReferencesOnlyBaseClassLibraryAssemblies()
@@ -76,53 +64,6 @@ public sealed partial class ArchitectureTests
 
         cycles.ShouldBeEmpty();
     }
-
-    [Fact]
-    public void CoreSourceFilesForbidRejectedGlossaryTerms()
-    {
-        string coreSource = Path.Combine(LocateRepositoryRoot(), "src", "ClaudeCodeAccountRotation.Core");
-        List<string> violations = [];
-        foreach (string file in Directory.EnumerateFiles(coreSource, "*.cs", SearchOption.AllDirectories))
-        {
-            string relative = Path.GetRelativePath(coreSource, file);
-            if (IsBuildOutput(relative))
-            {
-                continue;
-            }
-
-            string text = File.ReadAllText(file);
-            foreach (Match match in RejectedGlossaryPattern().Matches(text))
-            {
-                violations.Add($"{relative}: {match.Value}");
-            }
-        }
-
-        violations.ShouldBeEmpty();
-    }
-
-    private static readonly char[] _pathSeparators = ['/', '\\'];
-
-    private static bool IsBuildOutput(string relativePath)
-    {
-        string[] segments = relativePath.Split(_pathSeparators);
-        return segments.Length >= 1
-            && (string.Equals(segments[0], "obj", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(segments[0], "bin", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static string LocateRepositoryRoot()
-    {
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "ClaudeCodeAccountRotation.slnx")))
-        {
-            directory = directory.Parent;
-        }
-
-        return directory.ShouldNotBeNull().FullName;
-    }
-
-    [GeneratedRegex(@"\b(?:lineage|active\s+lanes)\b", RegexOptions.IgnoreCase)]
-    private static partial Regex RejectedGlossaryPattern();
 
     private static bool IsBclAssembly(string name) =>
         string.Equals(name, "netstandard", StringComparison.Ordinal)

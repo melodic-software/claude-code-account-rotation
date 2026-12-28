@@ -14,8 +14,6 @@ public sealed class SecretStoreTests
 
     public static bool OnWindows => OperatingSystem.IsWindows();
 
-    public static bool OnLinux => OperatingSystem.IsLinux();
-
     private static AccountEmail Email(string value) => AccountEmail.Parse(value).Value;
 
     private static LibsecretStore Libsecret(string library, Dictionary<string, string>? environment = null, string? existingPath = null) =>
@@ -159,19 +157,6 @@ public sealed class SecretStoreTests
 
         write.IsFailure.ShouldBeTrue();
         write.Error.ShouldContain("flatpak");
-    }
-
-    [Fact(SkipUnless = nameof(OnLinux), Skip = "The Secret Service is the Linux store")]
-    public async Task ThisLinuxHostsProbeEitherSucceedsOrNamesOneOfTheTwoCauses()
-    {
-        Result<Unit, string> probe = await LibsecretStore.ForCurrentProcess().ProbeAsync(TestContext.Current.CancellationToken);
-        if (probe.IsSuccess)
-        {
-            Assert.Skip("this host runs a Secret Service provider, so there is no cause to name");
-        }
-
-        (probe.Error.StartsWith(LibraryMissing, StringComparison.Ordinal) || probe.Error.StartsWith(NoProvider, StringComparison.Ordinal))
-            .ShouldBeTrue(probe.Error);
     }
 
     [Fact]

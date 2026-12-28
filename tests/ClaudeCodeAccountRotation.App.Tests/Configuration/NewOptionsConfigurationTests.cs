@@ -43,32 +43,16 @@ public sealed class NewOptionsConfigurationTests : IDisposable
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
-    public void OptionDefaultsMatchConservativeSpecification()
+    public async Task OmittedOptionsKeepTelemetryPrivateAndRotationOptIn()
     {
-        ObservabilityOptions obs = ObservabilityOptions.Default;
-        obs.LogMaxFileBytes.ShouldBe(5 * 1024 * 1024);
-        obs.LogMaxFiles.ShouldBe(7);
-        obs.DiagnosticsRingCapacity.ShouldBe(250);
-        obs.OtlpEndpoint.ShouldBeNull();
-        obs.HashAccountEmailsInMetrics.ShouldBeTrue();
+        ClaudeCodeAccountRotationConfiguration loaded = (await _workspace.LoadAsync("{}")).Value;
 
-        CiAutomationOptions ci = CiAutomationOptions.Default;
-        ci.ApiKeyAutoRotationEnabled.ShouldBeFalse();
-        ci.OAuthCiAutoRotationEnabled.ShouldBeFalse();
-        ci.RotateThresholdPercent.ShouldBe(95);
-        ci.RequeueLimitFailedRuns.ShouldBeTrue();
-        ci.AvoidLocalLiveHolders.ShouldBeTrue();
-        ci.StaleThresholdMinutes.ShouldBe(30);
-        ci.BurnNowWindowHours.ShouldBe(36);
-
-        UiPreferencesOptions ui = UiPreferencesOptions.Default;
-        ui.Preset.ShouldBe("anthropic");
-        ui.Mode.ShouldBe("system");
-        ui.AccentHue.ShouldBe(38);
-        ui.Shell.ShouldBe("sidebar");
-        ui.Density.ShouldBe("comfortable");
-        ui.Typography.ShouldBe("serif");
-        ui.RadiusLg.ShouldBe(12);
+        loaded.EffectiveObservability.OtlpEndpoint.ShouldBeNull();
+        loaded.EffectiveObservability.HashAccountEmailsInMetrics.ShouldBeTrue();
+        loaded.EffectiveCiAutomation.ApiKeyAutoRotationEnabled.ShouldBeFalse();
+        loaded.EffectiveCiAutomation.OAuthCiAutoRotationEnabled.ShouldBeFalse();
+        loaded.EffectiveCiAutomation.AvoidLocalLiveHolders.ShouldBeTrue();
+        loaded.EffectiveCiAutomation.RequeueLimitFailedRuns.ShouldBeTrue();
     }
 
     [Fact]

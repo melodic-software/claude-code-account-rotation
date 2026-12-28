@@ -1,12 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
-using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Sandbox;
 using ClaudeCodeAccountRotation.Core;
-using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -51,25 +48,6 @@ public sealed class SandboxOutputContractTests : IDisposable
         {
             Directory.Delete(_root, recursive: true);
         }
-    }
-
-    [Fact]
-    public async Task SeededUsageCacheEntryKeepsItsExactJson()
-    {
-        await SandboxComposition.SeedSandboxFilesAsync(_runtime.Configuration, _runtime.Scenario, Token);
-
-        string text = await File.ReadAllTextAsync(
-            Path.Combine(_runtime.Configuration.AppDataDirectory, "state", UsageSnapshotCache.FileName),
-            Token);
-
-        string expected = """
-            {"one@sandbox.test":{"capturedAt":"2026-09-07T12:00:00.0000000Z","source":"Cached","limits":[
-            {"rawKind":"session","kind":"Session","group":"session","percent":95.5,"severity":"critical","resetsAt":"2026-09-07T14:30:00.0000000Z","scopeDisplayName":null,"isActive":true,"capturedAt":"2026-09-07T12:00:00.0000000Z"},
-            {"rawKind":"weekly_scoped","kind":"WeeklyScoped","group":"weekly","percent":71,"severity":"custom","resetsAt":null,"scopeDisplayName":"Opus","isActive":false,"capturedAt":"2026-09-07T12:00:00.0000000Z"},
-            {"rawKind":"later_kind","kind":"Unknown","group":"weekly","percent":3,"severity":"ok","resetsAt":null,"scopeDisplayName":null,"isActive":true,"capturedAt":"2026-09-07T12:00:00.0000000Z"}],
-            "extraUsage":{"isEnabled":false,"disabledReason":"not_enabled","spendLimitReached":false}}}
-            """.ReplaceLineEndings(string.Empty);
-        JsonNode.Parse(text)!.ToJsonString().ShouldBe(expected);
     }
 
     [Fact]
@@ -126,7 +104,7 @@ public sealed class SandboxOutputContractTests : IDisposable
     }
 
     [Fact]
-    public async Task InjectedRateLimitsKeepTheirTextStatusAndRetry()
+    public async Task InjectedRateLimitsApplyToUsageAndGitHubWrites()
     {
         _runtime.SetFaults(new SandboxFaultState(UsageRateLimited: true, GhRateLimited: true));
         UsageReadFailure usageFailure = new(UsageReadFailureKind.RateLimited, UsageLimitText, TimeSpan.FromSeconds(60));
@@ -143,8 +121,6 @@ public sealed class SandboxOutputContractTests : IDisposable
         _runtime.SetFaults(new SandboxFaultState(UsageRateLimited: true, UsageErrorDetail: "custom detail"));
         (await live.ReadAsync(Token)).Error.ShouldBe("custom detail");
         (await new SandboxTokenRefreshClient(_runtime).RefreshAsync("token", Token)).Error.Detail.ShouldBe("custom detail");
-        JsonSerializer.Serialize(_runtime.Faults).ShouldBe(
-            """{"UsageRateLimited":true,"GhRateLimited":false,"UsageErrorDetail":"custom detail"}""");
     }
 
     [Theory]

@@ -97,7 +97,7 @@ internal static partial class AppComposition
     private static void ComposeLeaderAutomationAndFailover(
         IServiceCollection services,
         ClaudeCodeAccountRotationConfiguration configuration,
-        Result<string, string> gh,
+        Lazy<Result<string, string>> gh,
         bool isSandbox = false)
     {
         services.AddSingleton(provider => new AppEventBus(
@@ -117,7 +117,8 @@ internal static partial class AppComposition
                 configuration.EffectiveObservability,
                 provider.GetRequiredService<ILogger<OtlpJsonExporter>>(),
                 environment: isSandbox ? static _ => null : null,
-                clock: provider.GetRequiredService<TimeProvider>());
+                clock: provider.GetRequiredService<TimeProvider>(),
+                owner: provider.GetRequiredService<AppTelemetry>());
             provider.GetRequiredService<RollingJsonLogProvider>().AttachOtlpExporter(exporter);
             provider.GetRequiredService<UiTelemetryStore>().AttachOtlpExporter(exporter);
             return exporter;
@@ -127,9 +128,9 @@ internal static partial class AppComposition
             configuration.AppDataDirectory,
             provider.GetRequiredService<ILogger<CiLaneAttributionStore>>()));
         services.AddSingleton<FleetHolderReader>();
-        services.AddSingleton<IGhActionsRerunClient>(provider => gh.IsSuccess
-            ? new GhActionsRerunClient(gh.Value, TimeSpan.FromSeconds(60), provider.GetRequiredService<GhWriteGate>())
-            : new UnavailableGhActionsRerunClient(gh.Error));
+        services.AddSingleton(provider => gh.Value.Match<IGhActionsRerunClient>(
+            path => new GhActionsRerunClient(path, _ghTimeout, provider.GetRequiredService<GhWriteGate>()),
+            static reason => new UnavailableGhActionsRerunClient(reason)));
         services.AddSingleton<GhActionsRequeuer>();
         services.AddSingleton<CiFailoverSignals>();
         services.AddSingleton<CiFailoverRunner>();

@@ -14,7 +14,6 @@ const {
   creditsValue,
   historyEntryParts,
   keyAccounts,
-  oldCredentialQuestion,
 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
 const loadMod = (name) => import(pathToFileURL(path.join(WWWROOT, "modules", name)).href);
@@ -84,10 +83,7 @@ test("extra usage says off with its reason and the spend limit, and on without a
   assert.equal(creditsValue({ enabled: true, disabledReason: "out_of_credits" }), "On");
 });
 
-test("old credential question and key accounts count and de-duplicate", () => {
-  const file = { path: "p", area: "quarantine" };
-  assert.match(oldCredentialQuestion([file]), /^Delete 1 old credential file\? /);
-  assert.match(oldCredentialQuestion([file, file]), /^Delete 2 old credential files\? /);
+test("key accounts de-duplicate changed rows and exclude token-only assignments", () => {
   assert.deepEqual(
     keyAccounts([
       { changed: true, halves: "both", chosen: "b" },

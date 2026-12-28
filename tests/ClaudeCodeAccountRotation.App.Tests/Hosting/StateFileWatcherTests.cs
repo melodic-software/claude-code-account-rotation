@@ -1,12 +1,9 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Tests.Endpoints;
 using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core.Identity;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
@@ -89,18 +86,6 @@ public sealed class StateFileWatcherTests
 
         _ = factory.Services;
         (await RepairedEmailAsync(roots.StateFilePath)).ShouldBe("b@example.com", "the follower's own watcher repairs the block at start");
-    }
-
-    [Fact]
-    public async Task TheTestHostsRunNoWatcherUnlessATestAsksForOne()
-    {
-        using AppFactory leader = new();
-        await using FollowerAppFactory follower = new();
-        using AppFactory watched = new(stateFileWatcher: true);
-
-        leader.Services.GetServices<IHostedService>().OfType<StateFileWatcher>().ShouldBeEmpty();
-        follower.Services.GetServices<IHostedService>().OfType<StateFileWatcher>().ShouldBeEmpty();
-        watched.Services.GetServices<IHostedService>().OfType<StateFileWatcher>().ShouldHaveSingleItem();
     }
 
     private static bool Warned(string line) => line.Contains("stale identity repair failed", StringComparison.Ordinal);

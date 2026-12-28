@@ -1,30 +1,24 @@
 namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 
-public sealed class SecurityHeadersTests(SecurityHeadersHost host) : IClassFixture<SecurityHeadersHost>
+public sealed class SecurityHeadersTests
 {
-    [Theory]
-    [InlineData("/")]
-    [InlineData("/app.js")]
-    [InlineData("/app.css")]
-    [InlineData("/modules/boot.js")]
-    [InlineData("/modules/views.css")]
-    [InlineData("/modules/drawer.css")]
-    [InlineData("/modules/overlays.css")]
-    [InlineData("/modules/fleet-peers.css")]
-    [InlineData("/modules/fleet-api.js")]
-    [InlineData("/modules/fleet-domain.js")]
-    [InlineData("/modules/views/fleet-peers.js")]
-    [InlineData("/modules/views/burn-view.js")]
-    [InlineData("/fonts/poppins-400.woff2")]
-    public async Task ThePageAndItsAssetsCarryTheContentSecurityPolicyAndNosniff(string path)
+    [Fact]
+    public async Task ThePageAndItsAssetsCarryTheContentSecurityPolicyAndNosniff()
     {
-        using HttpClient client = host.CreateClient();
+        await using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        string root = Path.Combine(RepositoryFiles.Root, "src", "ClaudeCodeAccountRotation.App", "wwwroot");
+        IEnumerable<string> assets = Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+            .Where(static path => Path.GetExtension(path) is ".js" or ".css" or ".woff2")
+            .Select(path => "/" + Path.GetRelativePath(root, path).Replace('\\', '/'));
 
-        using HttpResponseMessage response = await client.GetAsync(new Uri(path, UriKind.Relative), TestContext.Current.CancellationToken);
-
-        response.IsSuccessStatusCode.ShouldBeTrue();
-        Header(response, "Content-Security-Policy").ShouldBe("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'");
-        Header(response, "X-Content-Type-Options").ShouldBe("nosniff");
+        foreach (string path in assets.Prepend("/"))
+        {
+            using HttpResponseMessage response = await client.GetAsync(new Uri(path, UriKind.Relative), TestContext.Current.CancellationToken);
+            response.IsSuccessStatusCode.ShouldBeTrue(path);
+            Header(response, "Content-Security-Policy").ShouldBe("default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'", path);
+            Header(response, "X-Content-Type-Options").ShouldBe("nosniff", path);
+        }
     }
 
     private static string Header(HttpResponseMessage response, string name)
@@ -38,13 +32,4 @@ public sealed class SecurityHeadersTests(SecurityHeadersHost host) : IClassFixtu
             ? content.Single()
             : throw new InvalidOperationException("missing header " + name);
     }
-}
-
-public sealed class SecurityHeadersHost : IAsyncDisposable
-{
-    private readonly AppFactory _factory = new();
-
-    public HttpClient CreateClient() => _factory.CreateClient();
-
-    public ValueTask DisposeAsync() => _factory.DisposeAsync();
 }

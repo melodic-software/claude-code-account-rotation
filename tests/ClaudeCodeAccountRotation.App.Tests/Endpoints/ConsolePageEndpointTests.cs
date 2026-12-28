@@ -113,24 +113,17 @@ public sealed class ConsolePageEndpointTests
         factory.Browser.Launched.ShouldBeEmpty();
     }
 
-    [Fact]
-    public async Task ACrossOriginPostIsForbiddenAndOpensNothing()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("https://evil.example")]
+    public async Task MissingMutationHeaderOrCrossOriginIsForbiddenAndOpensNothing(string? origin)
     {
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
-        using HttpClient client = factory.CreateMutatingClient();
-        client.DefaultRequestHeaders.Add("Origin", "https://evil.example");
-
-        using HttpResponseMessage response = await client.PostAsJsonAsync(ConsolePage(Mapped), new { page = "keys" }, TestContext.Current.CancellationToken);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-        factory.Browser.Launched.ShouldBeEmpty();
-    }
-
-    [Fact]
-    public async Task APostWithoutTheMutationHeaderIsForbiddenAndOpensNothing()
-    {
-        await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
-        using HttpClient client = factory.CreateClient();
+        using HttpClient client = origin is null ? factory.CreateClient() : factory.CreateMutatingClient();
+        if (origin is not null)
+        {
+            client.DefaultRequestHeaders.Add("Origin", origin);
+        }
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(ConsolePage(Mapped), new { page = "keys" }, TestContext.Current.CancellationToken);
 

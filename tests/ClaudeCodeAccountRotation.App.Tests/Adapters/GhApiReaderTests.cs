@@ -5,7 +5,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-[Collection(StandInScripts.Name)]
 public sealed class GhApiReaderTests : IDisposable
 {
     private const string Path404 = "orgs/zz-no-such-org/actions/secrets?per_page=100&page=1";
@@ -39,6 +38,15 @@ public sealed class GhApiReaderTests : IDisposable
         read.Error.RateLimited.ShouldBeFalse();
         read.Error.Message.ShouldContain("HTTP 404");
         read.Error.Message.ShouldNotContain("gh: Not Found");
+    }
+
+    [Fact]
+    public void NoHttpAnswerReportsTheExitCode()
+    {
+        Result<JsonNode, GhApiFailure> read = GhApiReader.Read(Path404, new GhExit(4, "", ""));
+
+        read.Error.Status.ShouldBeNull();
+        read.Error.Message.ShouldContain("exited with code 4");
     }
 
     // Status and headers per https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api:

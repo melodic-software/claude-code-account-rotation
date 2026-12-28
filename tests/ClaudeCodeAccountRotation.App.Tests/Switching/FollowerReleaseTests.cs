@@ -53,6 +53,7 @@ public sealed class FollowerReleaseTests : IDisposable
         File.Exists(_roots.LivePath).ShouldBeFalse();
         (await FollowerRoots.FingerprintOfAsync(_roots.ExportPath(HeldEmail), Token)).ShouldBe(fa);
         (await _roots.Journal().ReadOpenAsync(Token)).ShouldBeNull();
+        (await _roots.NonStagingFilesHoldingAsync(fa, Token)).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -91,34 +92,6 @@ public sealed class FollowerReleaseTests : IDisposable
         state["numStartups"]!.GetValue<int>().ShouldBe(4);
         state["cachedChangelog"]!.GetValue<string>().ShouldBe("kept");
         state["oauthAccount"]!["emailAddress"].ShouldBeNull();
-    }
-
-    [Fact]
-    public async Task EveryFingerprintLandsInExactlyOneNonStagingFileAfterACompletedRelease()
-    {
-        RefreshTokenFingerprint fa = await _roots.WriteLiveAsync(HeldEmail, HeldToken, Token);
-        using FollowerImport follower = _roots.Follower();
-        await follower.ImportAsync(_roots.ReleaseRequest(HeldEmail, fa), Token);
-        await follower.CommitAsync(new AccountEmail(HeldEmail), Token);
-
-        (await _roots.NonStagingFilesHoldingAsync(fa, Token)).Count.ShouldBe(1);
-    }
-
-    [Fact]
-    public async Task NoCodePathReleasesTheLivePairWithoutACommit()
-    {
-        RefreshTokenFingerprint fa = await _roots.WriteLiveAsync(HeldEmail, HeldToken, Token);
-        using FollowerImport follower = _roots.Follower();
-
-        for (int pass = 0; pass < 2; pass++)
-        {
-            await follower.ImportAsync(_roots.ReleaseRequest(HeldEmail, fa), Token);
-            await follower.StatusAsync(Token, new AccountEmail(HeldEmail));
-            await follower.ImportAsync(_roots.ReleaseRequest(HeldEmail, fa), Token);
-            await follower.StatusAsync(Token);
-        }
-
-        (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(fa);
     }
 
     [Fact]

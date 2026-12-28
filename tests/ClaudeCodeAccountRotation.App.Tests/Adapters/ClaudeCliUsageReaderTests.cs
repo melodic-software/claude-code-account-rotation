@@ -5,14 +5,13 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-[Collection(StandInScripts.Name)]
-public sealed class ClaudeCliUsageReaderTests : IDisposable
+public abstract class ClaudeCliUsageTest : ClaudeCliTestWorkspace
 {
     private const string Fake = """
         const fs = require("fs");
-        const [mode, answerPath, recordPath] = [process.env.FAKE_MODE, process.env.FAKE_ANSWER, process.env.FAKE_RECORD];
+        const [mode, answerPath, recordPath, ...args] = process.argv.slice(2);
         const record = {
-          args: process.argv.slice(2),
+          args,
           cwd: process.cwd(),
           configDir: process.env.CLAUDE_CONFIG_DIR ?? null,
           flag: process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC ?? null,
@@ -42,49 +41,32 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
         if (mode === "hang") setInterval(() => {}, 1000);
         """;
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "claude-code-account-rotation-tests", Guid.NewGuid().ToString("N"));
+    protected static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    public ClaudeCliUsageReaderTests() => Directory.CreateDirectory(_root);
+    protected string LiveDirectory => Path.Combine(Root, "live");
 
-    public void Dispose()
-    {
-        foreach (string variable in (string[])["FAKE_MODE", "FAKE_ANSWER", "FAKE_RECORD"])
-        {
-            Environment.SetEnvironmentVariable(variable, null);
-        }
+    protected string WorkingDirectory => Path.Combine(Root, "cli-usage");
 
-        Directory.Delete(_root, recursive: true);
-    }
+    private string RecordPath => Path.Combine(Root, "record.json");
 
-    private static CancellationToken Token => TestContext.Current.CancellationToken;
-
-    private string LiveDirectory => Path.Combine(_root, "live");
-
-    private string WorkingDirectory => Path.Combine(_root, "cli-usage");
-
-    private string RecordPath => Path.Combine(_root, "record.json");
-
-    private ClaudeCliUsageReader Reader(string mode, JsonObject? usage = null, TimeSpan? timeout = null)
+    private protected ClaudeCliUsageReader Reader(string mode, JsonObject? usage = null, TimeSpan? timeout = null)
     {
         string node = RequiredTool.OnPath("node");
-        string script = Path.Combine(_root, "claude.cjs");
-        string answer = Path.Combine(_root, "answer.json");
+        string script = Path.Combine(Root, "claude.cjs");
+        string answer = Path.Combine(Root, "answer.json");
         File.WriteAllText(script, Fake);
         File.WriteAllText(answer, (usage ?? new JsonObject()).ToJsonString());
-        Environment.SetEnvironmentVariable("FAKE_MODE", mode);
-        Environment.SetEnvironmentVariable("FAKE_ANSWER", answer);
-        Environment.SetEnvironmentVariable("FAKE_RECORD", RecordPath);
         return new ClaudeCliUsageReader(
-            new ClaudeExecutable(node, [script]),
+            new ClaudeExecutable(node, [script, mode, answer, RecordPath]),
             LiveDirectory,
             Path.Combine(LiveDirectory, ".claude.json"),
-            _root,
+            Root,
             WorkingDirectory,
             timeout ?? TimeSpan.FromSeconds(30),
             TimeProvider.System);
     }
 
-    private JsonObject Record() => JsonNode.Parse(File.ReadAllText(RecordPath))!.AsObject();
+    protected JsonObject Record() => JsonNode.Parse(File.ReadAllText(RecordPath))!.AsObject();
 
     internal static JsonObject Usage(DateTimeOffset asOf) => JsonNode.Parse(
         """
@@ -108,7 +90,11 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
           "behaviors": null
         }
         """.Replace("AS_OF", asOf.ToString("O", System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal))!.AsObject();
+}
 
+[Collection(typeof(ProcessEnvironment))]
+public sealed class ClaudeCliUsageEnvironmentTests : ClaudeCliUsageTest
+{
     [Fact]
     public async Task AFreshAnswerComesBackInTheEndpointsShapeFromACleanChild()
     {
@@ -137,7 +123,7 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
         record["args"]!.AsArray().Select(static arg => arg!.GetValue<string>()).ShouldBe(ClaudeCliUsageReader.Arguments);
         string cwd = Path.TrimEndingDirectorySeparator(record["cwd"]!.GetValue<string>());
         Path.GetFileName(cwd).ShouldBe("cli-usage");
-        Path.GetFileName(Path.GetDirectoryName(cwd)).ShouldBe(Path.GetFileName(_root));
+        Path.GetFileName(Path.GetDirectoryName(cwd)).ShouldBe(Path.GetFileName(Root));
         record["configDir"]!.GetValue<string>().ShouldBe(Path.GetFullPath(LiveDirectory));
         record["flag"].ShouldBeNull();
         record["oauth"].ShouldBeNull();
@@ -146,7 +132,10 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
         request["request"]!["subtype"]!.GetValue<string>().ShouldBe("get_usage");
         request["request"]!["skip_behaviors"]!.GetValue<bool>().ShouldBeTrue();
     }
+}
 
+public sealed class ClaudeCliUsageReaderTests : ClaudeCliUsageTest
+{
     [Fact]
     public async Task AStaleSnapshotIsRefusedRatherThanShownAsCurrent()
     {
@@ -180,10 +169,10 @@ public sealed class ClaudeCliUsageReaderTests : IDisposable
     public async Task AMissingCliIsAFailure()
     {
         ClaudeCliUsageReader reader = new(
-            new ClaudeExecutable(Path.Combine(_root, "no-such-claude"), []),
+            new ClaudeExecutable(Path.Combine(Root, "no-such-claude"), []),
             LiveDirectory,
             Path.Combine(LiveDirectory, ".claude.json"),
-            _root,
+            Root,
             WorkingDirectory,
             TimeSpan.FromSeconds(5),
             TimeProvider.System);

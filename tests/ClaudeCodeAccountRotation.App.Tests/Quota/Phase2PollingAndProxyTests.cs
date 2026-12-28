@@ -16,9 +16,7 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
-using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -161,29 +159,6 @@ public sealed class Phase2PollingAndProxyTests
         refreshView["failureReason"]!.GetValue<string>().ShouldBe("session_will_refresh");
         refreshView["recordedAt"]!.GetValue<DateTimeOffset>().ShouldBe(factory.Clock.GetUtcNow());
         refreshView["recoveryHint"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
-    }
-
-    [Fact]
-    public async Task LiveDirectorySwitchStampsHasCompletedOnboardingTrue()
-    {
-        await using AppFactory factory = new();
-        const string outgoing = "out@example.com";
-        const string incoming = "in@example.com";
-        await CredentialFiles.WriteAsync(factory.LiveDirectory, "refresh-out", Token);
-        await File.WriteAllTextAsync(
-            factory.StateFilePath,
-            new JsonObject { ["numStartups"] = 2, ["oauthAccount"] = AppFactory.AccountJson(outgoing) }.ToJsonString(),
-            Token);
-        await factory.ParkedProfileAsync(incoming, "refresh-in", Token);
-        factory.Cli.Email = incoming;
-
-        LiveDirectorySwitch switcher = factory.Services.GetRequiredService<LiveDirectorySwitch>();
-        Result<SwitchOutcome, SwitchRefusal> result = await switcher.SwitchToAsync(AccountEmail.Parse(incoming).Value, Token);
-        result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
-
-        JsonObject state = JsonNode.Parse(await File.ReadAllTextAsync(factory.StateFilePath, Token))!.AsObject();
-        state["hasCompletedOnboarding"]!.GetValue<bool>().ShouldBeTrue();
-        state["oauthAccount"]!["emailAddress"]!.GetValue<string>().ShouldBe(incoming);
     }
 
     [Fact]

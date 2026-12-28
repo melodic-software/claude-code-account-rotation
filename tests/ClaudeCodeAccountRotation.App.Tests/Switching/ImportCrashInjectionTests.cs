@@ -1,100 +1,141 @@
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-[Collection(OutOfProcessFollowers.Name)]
-public sealed class ImportCrashInjectionTests
+public sealed class ImportCrashInjectionTests : IDisposable
 {
     private const string OutgoingEmail = "a@example.com";
     private const string IncomingEmail = "b@example.com";
 
-    public static IEnumerable<object[]> Cases =>
-        Enum.GetValues<ImportStep>()
-            .SelectMany(step => new[] { step.ToString(), step + ":before-journal" })
-            .Select(injection => new object[] { injection });
+    private readonly FollowerRoots _roots = new();
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    [Fact]
-    public void EveryImportStepHasBothInjectionCases()
+    public static MatrixTheoryData<ImportStep, bool, bool> Checkpoints =>
+        new(Enum.GetValues<ImportStep>(), [false, true], [false, true]);
+
+    public void Dispose() => _roots.Dispose();
+
+    [Theory]
+    [MemberData(nameof(Checkpoints))]
+    public async Task RestartAtEachJournalBoundaryPreservesBothSides(ImportStep step, bool beforeWrite, bool release)
     {
-        Cases.Count().ShouldBe(Enum.GetValues<ImportStep>().Length * 2);
-        Enum.GetValues<ImportStep>().Length.ShouldBe(6);
+        (ImportRequest request, RefreshTokenFingerprint outgoing) = await SeedAsync(release);
+
+        async Task RestartAsync()
+        {
+            using CredentialMutationGate gate = new();
+            using FollowerImport restarted = _roots.Follower(gate: gate);
+            ImportStatus status = await restarted.StatusAsync(Token);
+            await VerifyRecoveryAsync(request, outgoing, step, status.Imported, status.LiveAccount?.Email?.Value);
+        }
+
+        var journal = new InterruptedJournal(_roots.AppData, step, beforeWrite, RestartAsync);
+        using FollowerImport follower = _roots.Follower(journal: journal);
+        InvalidOperationException stopped = await Should.ThrowAsync<InvalidOperationException>(async () =>
+        {
+            (await follower.ImportAsync(request, Token)).IsSuccess.ShouldBeTrue();
+            await follower.CommitAsync(request.Email, Token);
+        });
+        stopped.ShouldBeSameAs(journal.Interruption);
     }
 
     [Theory]
-    [MemberData(nameof(Cases))]
-    public async Task ACrashAtEachStepReconcilesToItsDocumentedOutcome(string injection)
+    [InlineData(ImportStep.Exported, false)]
+    [InlineData(ImportStep.Exported, true)]
+    [InlineData(ImportStep.Swapped, false)]
+    [InlineData(ImportStep.Swapped, true)]
+    public async Task KilledFollowerRecoversAcrossTheSwap(ImportStep step, bool release)
     {
-        using FollowerRoots roots = new();
-        RefreshTokenFingerprint fa = await roots.WriteLiveAsync(OutgoingEmail, "refresh-a", Token);
-        RefreshTokenFingerprint fb = await roots.WriteClaimedAsync(IncomingEmail, "refresh-b", Token);
-        string configPath = WriteFollowerConfig(roots);
-        JsonObject request = new()
+        (ImportRequest request, RefreshTokenFingerprint outgoing) = await SeedAsync(release);
+        string config = _roots.WriteConfig();
+        string injection = step == ImportStep.Swapped ? step + ":before-journal" : step.ToString();
+        JsonObject body = new()
         {
-            ["email"] = IncomingEmail,
-            ["claimedPath"] = roots.ClaimedPath(IncomingEmail),
-            ["fingerprint"] = fb.Sha256Hex,
-            ["account"] = FollowerRoots.AccountJson(IncomingEmail),
-            ["exportPath"] = roots.ExportPath(OutgoingEmail),
+            ["email"] = request.Email.Value,
+            ["fingerprint"] = request.Fingerprint.Sha256Hex,
+            ["exportPath"] = request.ExportPath,
+            ["claimedPath"] = request.ClaimedPath,
+            ["account"] = request.Account,
         };
+        (await FollowerProcess.RunUntilTheCrashAsync(config, injection, body, Token)).ShouldBeTrue(injection);
 
-        bool killed = await FollowerProcess.RunUntilTheCrashAsync(configPath, injection, request, Token);
-        killed.ShouldBeTrue("the injected step never killed the process");
-
-        await using FollowerProcess restarted = await FollowerProcess.StartAsync(configPath, failAfterStep: null, Token);
+        await using FollowerProcess restarted = await FollowerProcess.StartAsync(config, failAfterStep: null, Token);
         using HttpClient client = restarted.Client();
-        using HttpResponseMessage status = await client.GetAsync(new Uri("/api/import-status", UriKind.Relative), Token);
-        status.IsSuccessStatusCode.ShouldBeTrue();
-        JsonNode reported = JsonNode.Parse(await status.Content.ReadAsStringAsync(Token))!;
+        string json = await client.GetStringAsync(new Uri("/api/import-status", UriKind.Relative), Token);
+        JsonNode status = JsonNode.Parse(json)!;
+        await VerifyRecoveryAsync(request, outgoing, step, status["imported"]!.GetValue<bool>(),
+            status["liveAccountBlock"]?["emailAddress"]?.GetValue<string>());
+    }
 
-        bool swapLanded = SwapHadLanded(injection);
-        reported["imported"]!.GetValue<bool>().ShouldBe(swapLanded, injection);
+    private async Task<(ImportRequest Request, RefreshTokenFingerprint Outgoing)> SeedAsync(bool release)
+    {
+        RefreshTokenFingerprint outgoing = await _roots.WriteLiveAsync(OutgoingEmail, "refresh-a", Token);
+        ImportRequest request = release
+            ? _roots.ReleaseRequest(OutgoingEmail, outgoing)
+            : _roots.Request(IncomingEmail, await _roots.WriteClaimedAsync(IncomingEmail, "refresh-b", Token), OutgoingEmail);
+        return (request, outgoing);
+    }
 
-        if (swapLanded)
+    private async Task VerifyRecoveryAsync(
+        ImportRequest request, RefreshTokenFingerprint outgoing, ImportStep step, bool imported, string? liveEmail)
+    {
+        bool swapped = step is ImportStep.Swapped or ImportStep.Released or ImportStep.Patched;
+        imported.ShouldBe(swapped);
+        if (swapped)
         {
-            (await FollowerRoots.FingerprintOfAsync(roots.LivePath, Token)).ShouldBe(fb, injection);
-            File.Exists(roots.ClaimedPath(IncomingEmail)).ShouldBeFalse(injection);
-            (await FollowerRoots.FingerprintOfAsync(roots.ExportPath(OutgoingEmail), Token)).ShouldBe(fa, injection);
+            (await FollowerRoots.FingerprintOfAsync(request.ExportPath, Token)).ShouldBe(outgoing);
+            if (request.IsRelease)
+            {
+                File.Exists(_roots.LivePath).ShouldBeFalse();
+                liveEmail.ShouldBeNull();
+            }
+            else
+            {
+                File.Exists(request.ClaimedPath).ShouldBeFalse();
+                liveEmail.ShouldBe(IncomingEmail);
+            }
         }
         else
         {
-            (await FollowerRoots.FingerprintOfAsync(roots.LivePath, Token)).ShouldBe(fa, injection);
-            (await FollowerRoots.FingerprintOfAsync(roots.ClaimedPath(IncomingEmail), Token)).ShouldBe(fb, injection);
-            File.Exists(roots.ExportPath(OutgoingEmail)).ShouldBeFalse(injection);
+            (await FollowerRoots.FingerprintOfAsync(_roots.LivePath, Token)).ShouldBe(outgoing);
+            File.Exists(request.ExportPath).ShouldBeFalse();
+            liveEmail.ShouldBe(OutgoingEmail);
         }
 
-        File.Exists(roots.StagingPath).ShouldBeFalse(injection);
-        (await roots.Journal().ReadOpenAsync(Token)).ShouldBeNull(injection);
-        (await roots.NonStagingFilesHoldingAsync(fa, Token)).Count.ShouldBe(1, injection);
-        (await roots.NonStagingFilesHoldingAsync(fb, Token)).Count.ShouldBe(1, injection);
+        if (request.ClaimedPath is string claimed)
+        {
+            (await FollowerRoots.FingerprintOfAsync(swapped ? _roots.LivePath : claimed, Token)).ShouldBe(request.Fingerprint);
+            (await _roots.NonStagingFilesHoldingAsync(request.Fingerprint, Token)).ShouldHaveSingleItem();
+        }
+
+        File.Exists(_roots.StagingPath).ShouldBeFalse();
+        (await _roots.Journal().ReadOpenAsync(Token)).ShouldBeNull();
+        (await _roots.NonStagingFilesHoldingAsync(outgoing, Token)).ShouldHaveSingleItem();
     }
 
-    internal static bool SwapHadLanded(string injection) => injection switch
+    private sealed class InterruptedJournal(string directory, ImportStep step, bool beforeWrite, Func<Task> restart)
+        : ImportJournal(directory)
     {
-        "Planned" or "Planned:before-journal" => false,
-        "Staged" or "Staged:before-journal" => false,
-        "Exported" or "Exported:before-journal" => false,
-        _ => true,
-    };
+        public InvalidOperationException Interruption { get; } = new("Interrupted at the journal boundary");
 
-    internal static string WriteFollowerConfig(FollowerRoots roots)
-    {
-        string path = Path.Combine(roots.AppData, "config.json");
-        JsonObject configuration = new()
+        public override async Task WriteAsync(ImportJournalEntry entry, CancellationToken cancellationToken)
         {
-            ["role"] = "follower",
-            ["liveConfigDirectory"] = roots.LiveDirectory,
-            ["stateFilePath"] = roots.StateFilePath,
-            ["appDataDirectory"] = roots.AppData,
-            ["profilesRoot"] = roots.Store,
-            ["mailbox"] = roots.Mailbox,
-            ["refreshLockWaitSeconds"] = 2,
-            ["claudeExecutable"] = null,
-        };
-        File.WriteAllText(path, configuration.ToJsonString());
-        return path;
+            if (entry.StepReached != step || !beforeWrite)
+            {
+                await base.WriteAsync(entry, cancellationToken);
+            }
+
+            if (entry.StepReached == step)
+            {
+                await restart();
+                throw Interruption;
+            }
+        }
     }
 }

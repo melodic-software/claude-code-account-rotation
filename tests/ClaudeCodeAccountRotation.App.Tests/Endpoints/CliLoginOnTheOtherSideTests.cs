@@ -1,7 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Switching;
@@ -109,14 +108,5 @@ public sealed class CliLoginOnTheOtherSideTests
         (await CredentialFiles.FingerprintAsync(parked, Token)).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint, "b's first family stays parked");
         File.Exists(SupersededFamilyFile.PathIn(parked)).ShouldBeFalse();
         (await HolderRecordFile.ReadAsync(Path.Combine(factory.ProfilesRoot, Spare), Token))!.Side.ShouldBe(SideName.Wsl);
-    }
-
-    [Fact]
-    public void TheAmbiguousRefusalNamesALogoutOnThatSideAndNotARestart()
-    {
-        string message = SwitchRefusalView.Of(SwitchRefusal.SideLiveAccountAmbiguous).Message;
-
-        message.ShouldContain("/logout");
-        message.ShouldNotContain("restart", Case.Insensitive);
     }
 }

@@ -106,8 +106,8 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
             laptopOverrides?.Invoke(services);
         };
 
-        _ = desktop.Services;
-        _ = laptop.Services;
+        AppFactory.PrepareEndpoints(desktop.Services);
+        AppFactory.PrepareEndpoints(laptop.Services);
         return mesh;
     }
 

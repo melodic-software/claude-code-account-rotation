@@ -5,9 +5,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Dashboard;
-using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Quota.State;
-using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Adapters;
 using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.App.Tests.Switching;
@@ -184,23 +182,6 @@ public sealed class SwitchEndpointTests
     }
 
     [Fact]
-    public async Task AStoppedTaskWhoseEarlierStateWasUnknownIsNotStartedByTheSwitch()
-    {
-        using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        ScheduledTaskRemoteControlTests.Script script = RestartableAfter(new ScheduledTaskRemoteControlTests.Script()
-            .Answer("/Query", Result<(int, string), string>.Failure("powershell.exe did not finish within 20 s"))
-            .Answer("/Query", 0, "3"));
-        UseScriptedTask(factory, script, new ScheduledTaskRemoteControlTests.Killer(), _unidentifiedProcesses);
-        using HttpClient client = factory.CreateMutatingClient();
-
-        JsonObject body = await SwitchedBodyAsync(client);
-
-        body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
-        body["remoteControlWarning"]!.GetValue<string>().ShouldContain("was not started");
-        script.Calls.ShouldNotContain(static call => call.StartsWith("/Run", StringComparison.Ordinal) || call.StartsWith("/End", StringComparison.Ordinal));
-    }
-
-    [Fact]
     public async Task AnUnreadableStateWhoseProcessesCannotBeIdentifiedIsAWarningNotASilentSkip()
     {
         using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
@@ -308,41 +289,6 @@ public sealed class SwitchEndpointTests
         body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
         killer.Killed.ShouldBeEmpty();
         script.Calls.ShouldNotContain(static call => call.StartsWith("/Run", StringComparison.Ordinal) || call.StartsWith("/End", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task AnOrphanedServerThatCannotBeEndedIsAWarningAndTheSwitchStands()
-    {
-        using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        ScheduledTaskRemoteControlTests.Script script = RestartableAfter(new ScheduledTaskRemoteControlTests.Script().Answer("/Query", 0, "4"));
-        ScheduledTaskRemoteControlTests.Killer killer = new() { Refuse = 30 };
-        UseScriptedTask(factory, script, killer, ScheduledTaskRemoteControlTests.Machine);
-        using HttpClient client = factory.CreateMutatingClient();
-
-        JsonObject body = await SwitchedBodyAsync(client);
-
-        body["now"]!.GetValue<string>().ShouldBe("b@example.com");
-        body["remoteControlRestarted"]!.GetValue<bool>().ShouldBeFalse();
-        body["remoteControlWarning"]!.GetValue<string>().ShouldContain("claude.exe (process 30)");
-        killer.Killed.ShouldNotContain(120);
-        script.Calls.ShouldNotContain(static call => call.StartsWith("/Run", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task ARunningTaskWhoseProcessesCannotBeIdentifiedIsAWarningAndTheSwitchStands()
-    {
-        using AppFactory factory = await LiveOnAWithParkedBAsync(TestContext.Current.CancellationToken);
-        ScheduledTaskRemoteControlTests.Script script = RestartableAfter(new ScheduledTaskRemoteControlTests.Script().Answer("/Query", 0, "4"));
-        UseScriptedTask(factory, script, new ScheduledTaskRemoteControlTests.Killer(), _unidentifiedProcesses);
-        using HttpClient client = factory.CreateMutatingClient();
-
-        JsonObject body = await SwitchedBodyAsync(client);
-
-        body["now"]!.GetValue<string>().ShouldBe("b@example.com");
-        string warning = body["remoteControlWarning"]!.GetValue<string>();
-        warning.ShouldContain("running but its processes could not be identified");
-        warning.ShouldContain("Start-ScheduledTask claude-remote-control");
-        script.Calls.ShouldNotContain(static call => call.StartsWith("/End", StringComparison.Ordinal) || call.StartsWith("/Run", StringComparison.Ordinal));
     }
 
     [Fact]

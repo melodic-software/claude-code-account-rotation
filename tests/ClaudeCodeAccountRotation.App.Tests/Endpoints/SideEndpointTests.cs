@@ -2,7 +2,6 @@ using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
-using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Adapters;
@@ -129,6 +128,8 @@ public sealed class SideEndpointTests
         body["now"]!.GetValue<string>().ShouldBe(Incoming);
         body["parkedAs"]!.GetValue<string>().ShouldBe(Outgoing);
         leader.RemoteControl.Restarts.ShouldBe(0);
+        follower.Logs.Lines.ShouldNotBeEmpty();
+        follower.Logs.Lines.ShouldNotContain(line => line.Contains("auth login", StringComparison.OrdinalIgnoreCase));
 
         (await FollowerRoots.FingerprintOfAsync(follower.Roots.LivePath, Token))
             .ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
@@ -354,20 +355,12 @@ public sealed class SideEndpointTests
 
         JsonArray sides = (await client.GetFromJsonAsync<JsonArray>(new Uri("/api/sides", UriKind.Relative), Token))!;
         JsonArray none = (await aloneClient.GetFromJsonAsync<JsonArray>(new Uri("/api/sides", UriKind.Relative), Token))!;
-        string script = await client.GetStringAsync(new Uri("/app.js", UriKind.Relative), Token);
-        string appActions = await client.GetStringAsync(new Uri("/modules/app-actions.js", UriKind.Relative), Token);
-        string eventStream = await client.GetStringAsync(new Uri("/modules/event-stream.js", UriKind.Relative), Token);
-        string combined = script + "\n" + appActions + "\n" + eventStream;
-
         JsonObject wsl = sides.ShouldHaveSingleItem()!.AsObject();
         wsl["side"]!.GetValue<string>().ShouldBe("wsl");
         wsl["online"]!.GetValue<bool>().ShouldBeTrue();
         wsl["liveAccount"]!.GetValue<string>().ShouldBe(Outgoing);
         wsl["canStart"]!.GetValue<bool>().ShouldBeFalse();
         none.ShouldBeEmpty();
-        combined.ShouldContain("/api/sides");
-        combined.ShouldContain("/switch");
-        combined.ShouldContain("/start");
     }
 
     [Fact]
@@ -466,20 +459,5 @@ public sealed class SideEndpointTests
         line["versionDrift"]!.GetValue<string>().ShouldContain("0.0.0-drifted");
         single["online"]!.GetValue<bool>().ShouldBeTrue();
         single["versionDrift"]!.GetValue<string>().ShouldContain("0.0.0-drifted");
-    }
-
-    [Fact]
-    public async Task NoLineTheOtherSideLoggedNamesTheCliLoginCommand()
-    {
-        await using FollowerAppFactory follower = new();
-        PeerLink link = new();
-        await using AppFactory leader = LeaderOver(follower, link);
-        await SeedHandOffAsync(follower, leader);
-        using HttpClient client = leader.CreateMutatingClient();
-
-        (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
-
-        follower.Logs.Lines.Count(line => line.Contains("auth login", StringComparison.OrdinalIgnoreCase)).ShouldBe(0);
-        follower.Logs.Lines.ShouldNotBeEmpty("a log with nothing in it would pass this for the wrong reason");
     }
 }

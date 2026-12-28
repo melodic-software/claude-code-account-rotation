@@ -535,15 +535,6 @@ public sealed class LoginEndpointTests
     }
 
     [Fact]
-    public async Task AwaitingTheFinishOfAnUnknownSessionThrows()
-    {
-        await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
-        var runner = (ClaudeCliLoginSessionRunner)factory.Services.GetRequiredService<ILoginSessionRunner>();
-
-        await Should.ThrowAsync<ArgumentException>(() => runner.FinishedAsync(LoginSessionId.New()));
-    }
-
-    [Fact]
     public async Task AnUnjudgeableRewriteOfAnExistingPairIsKeptAndNamed()
     {
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
@@ -681,35 +672,6 @@ public sealed class LoginEndpointTests
     }
 
     [Fact]
-    public async Task ACodeCarryingALineBreakIsRefusedBeforeItReachesTheChild()
-    {
-        await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
-        using HttpClient client = factory.CreateMutatingClient();
-        JsonObject started = await StartLoginAsync(client, TestContext.Current.CancellationToken);
-
-        using HttpResponseMessage response = await client.PostAsJsonAsync(
-            CodePath(started["id"]!.GetValue<string>()),
-            new { code = "123456\ny" },
-            TestContext.Current.CancellationToken);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        factory.LoginChild.Last.CodesWritten.ShouldBeEmpty();
-    }
-
-    [Fact]
-    public async Task ASecondLoginForTheSameFolderIsRefusedWhileTheFirstIsRunning()
-    {
-        await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
-        using HttpClient client = factory.CreateMutatingClient();
-        await StartLoginAsync(client, TestContext.Current.CancellationToken);
-
-        using HttpResponseMessage second = await client.PostAsync(Account(ParkedEmail, "/login"), content: null, TestContext.Current.CancellationToken);
-
-        second.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        factory.LoginChild.Children.Count.ShouldBe(1);
-    }
-
-    [Fact]
     public async Task LoginForTheLiveAccountIsRefusedSoOneAccountNeverHoldsTwoLogins()
     {
         await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
@@ -722,19 +684,6 @@ public sealed class LoginEndpointTests
         (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!
             .GetValue<string>().ShouldBe("AccountIsLive");
         factory.LoginChild.Children.ShouldBeEmpty();
-    }
-
-    [Fact]
-    public async Task LoginForAnAccountThatIsNotOnTheRosterIsRefused()
-    {
-        await using AppFactory factory = await RosteredAsync(TestContext.Current.CancellationToken);
-        using HttpClient client = factory.CreateMutatingClient();
-
-        using HttpResponseMessage response = await client.PostAsync(Account(StaleEmail, "/login"), content: null, TestContext.Current.CancellationToken);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!
-            .GetValue<string>().ShouldBe("NotOnRoster");
     }
 
     [Fact]

@@ -43,6 +43,7 @@ internal static partial class AppComposition
     private const string ConfigPathSettingKey = "ClaudeCodeAccountRotation:ConfigPath";
     private const string ConfigFileName = "config.json";
     private static readonly TimeSpan _cliTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _ghTimeout = TimeSpan.FromMinutes(1);
 
     internal const string ConsoleTimestampFormat = "yyyy-MM-ddTHH:mm:ss.fffZ ";
 
@@ -378,11 +379,12 @@ internal static partial class AppComposition
         LoginChildFactory setupTokenChild = cli.IsSuccess
             ? PseudoTerminalChild.Factory(cli.Value)
             : (_, _) => Result<ILoginChild, string>.Failure(cli.Error);
-        Result<string, string> gh = GhSecretWriter.Locate(Environment.GetEnvironmentVariable("PATH"), OperatingSystem.IsWindows());
+        Lazy<Result<string, string>> gh = new(static () =>
+            GhSecretWriter.Locate(Environment.GetEnvironmentVariable("PATH"), OperatingSystem.IsWindows()));
         AddGhWriters(services, gh);
-        services.AddSingleton<IGhApiReader>(gh.IsSuccess
-            ? new GhApiReader(gh.Value, TimeSpan.FromSeconds(60))
-            : new UnavailableGhApiReader(gh.Error));
+        services.AddSingleton(_ => gh.Value.Match<IGhApiReader>(
+            static path => new GhApiReader(path, _ghTimeout),
+            static reason => new UnavailableGhApiReader(reason)));
         services.AddSingleton<LaneCatalogStore>();
         services.AddSingleton<KeyCreditMarks>();
         services.AddSingleton<AssignJobs>();
@@ -435,7 +437,7 @@ internal static partial class AppComposition
             banner => provider.GetRequiredService<DashboardState>().Publish(current => current with { HandOffBanner = banner }),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<WslReconciliationScheduler>>()));
-        Result<PeerKeyMaterial, string> peerKeyCheck = ComposeRemotePeerServices(services, configuration, fullConfigPath);
+        Result<PeerKeyMaterial?, string> peerKeyCheck = ComposeRemotePeerServices(services, configuration, fullConfigPath);
         if (peerKeyCheck.IsFailure)
         {
             return Result<bool, string>.Failure(peerKeyCheck.Error);
@@ -499,7 +501,7 @@ internal static partial class AppComposition
         WebApplicationBuilder builder,
         int port,
         string? meshListenAddress,
-        PeerKeyMaterial peerKeys)
+        PeerKeyMaterial? peerKeys)
     {
         if (meshListenAddress is null)
         {
@@ -513,6 +515,7 @@ internal static partial class AppComposition
             return Result<Unit, string>.Failure(mesh.Error);
         }
 
+        ArgumentNullException.ThrowIfNull(peerKeys);
         X509Certificate2 certificate = peerKeys.CreateSelfSignedTlsCertificate(
             mesh.Value.Address,
             mesh.Value.Host,
@@ -842,14 +845,14 @@ internal static partial class AppComposition
             Task.FromResult(Result<Unit, string>.Failure(reason));
     }
 
-    internal static void AddGhWriters(IServiceCollection services, Result<string, string> gh)
+    internal static void AddGhWriters(IServiceCollection services, Lazy<Result<string, string>> gh)
     {
         services.AddSingleton(_ => new GhWriteGate(TimeProvider.System));
-        services.AddSingleton<ICiSecretWriter>(provider => gh.IsSuccess
-            ? new GhSecretWriter(gh.Value, TimeSpan.FromSeconds(60), provider.GetRequiredService<GhWriteGate>())
-            : new UnavailableCiSecretWriter(gh.Error));
-        services.AddSingleton<IGhVariableWriter>(provider => gh.IsSuccess
-            ? new GhVariableWriter(gh.Value, TimeSpan.FromSeconds(60), provider.GetRequiredService<GhWriteGate>())
-            : new UnavailableGhVariableWriter(gh.Error));
+        services.AddSingleton(provider => gh.Value.Match<ICiSecretWriter>(
+            path => new GhSecretWriter(path, _ghTimeout, provider.GetRequiredService<GhWriteGate>()),
+            static reason => new UnavailableCiSecretWriter(reason)));
+        services.AddSingleton(provider => gh.Value.Match<IGhVariableWriter>(
+            path => new GhVariableWriter(path, _ghTimeout, provider.GetRequiredService<GhWriteGate>()),
+            static reason => new UnavailableGhVariableWriter(reason)));
     }
 }

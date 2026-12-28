@@ -19,37 +19,38 @@ namespace ClaudeCodeAccountRotation.App.Hosting;
 internal static partial class AppComposition
 {
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Ownership of PeerKeyMaterial is transferred to the DI container via AddSingleton factory registration.")]
-    private static Result<PeerKeyMaterial, string> ComposeRemotePeerServices(
+    private static Result<PeerKeyMaterial?, string> ComposeRemotePeerServices(
         IServiceCollection services,
         ClaudeCodeAccountRotationConfiguration configuration,
         string fullConfigPath)
     {
-        bool fleetMode = configuration.RemotePeers is { Count: > 0 }
-            || configuration.Machine is { Role: not Core.Fleet.MachineRole.Standalone };
-        Result<PeerKeyMaterial, string> loadedKeys = PeerKeyStore.LoadOrCreate(configuration.AppDataDirectory);
-        PeerKeyMaterial ownedKeys;
-        if (loadedKeys.IsFailure)
+        PeerKeyMaterial? ownedKeys = null;
+        if (configuration.Machine is null && configuration.RemotePeers is not { Count: > 0 })
         {
-            if (fleetMode)
-            {
-                return Result<PeerKeyMaterial, string>.Failure(
-                    "peer identity key could not be loaded (" + PeerKeyStore.KeyPath(configuration.AppDataDirectory) + "): " + loadedKeys.Error);
-            }
-
-            ownedKeys = PeerKeyMaterial.Generate();
+            services.AddSingleton(_ => StandaloneKeys(configuration.AppDataDirectory));
         }
         else
         {
-            ownedKeys = loadedKeys.Value;
+            Result<PeerKeyMaterial, string> loaded = PeerKeyStore.LoadOrCreate(configuration.AppDataDirectory);
+            if (loaded.IsFailure && (configuration.RemotePeers is { Count: > 0 }
+                || configuration.Machine is { Role: not Core.Fleet.MachineRole.Standalone }))
+            {
+                return Result<PeerKeyMaterial?, string>.Failure(
+                    "peer identity key could not be loaded (" + PeerKeyStore.KeyPath(configuration.AppDataDirectory) + "): " + loaded.Error);
+            }
+
+            ownedKeys = loaded.IsSuccess ? loaded.Value : PeerKeyMaterial.Generate();
+            services.AddSingleton(_ => ownedKeys);
         }
 
-        services.AddSingleton(_ => ownedKeys);
         services.AddSingleton(new FleetRuntimeConfig(configuration, fullConfigPath));
 
         RemotePeerRegistry remoteRegistry = new(configuration.RemotePeers);
         services.AddSingleton(remoteRegistry);
-        services.AddSingleton<IPeerCrypto>(static provider => new EcdsaEcdhPeerCrypto(
-            provider.GetRequiredService<PeerKeyMaterial>(),
+        services.AddSingleton<IPeerCrypto>(provider => new EcdsaEcdhPeerCrypto(
+            ownedKeys is null
+                ? new Lazy<PeerKeyMaterial>(provider.GetRequiredService<PeerKeyMaterial>)
+                : new Lazy<PeerKeyMaterial>(provider.GetRequiredService<PeerKeyMaterial>()),
             provider.GetRequiredService<RemotePeerRegistry>()));
         services.AddSingleton<PeerNonceReplayCache>();
         services.AddSingleton<PeerRequestAuthenticator>();
@@ -112,6 +113,12 @@ internal static partial class AppComposition
         services.AddSingleton<HandoffChannel>();
         services.AddSingleton<ParkedFamilyHandover>();
         services.AddSingleton<FleetCiDelegator>();
-        return Result<PeerKeyMaterial, string>.Success(ownedKeys);
+        return Result<PeerKeyMaterial?, string>.Success(ownedKeys);
+    }
+
+    private static PeerKeyMaterial StandaloneKeys(string appData)
+    {
+        Result<PeerKeyMaterial, string> loaded = PeerKeyStore.LoadOrCreate(appData);
+        return loaded.IsSuccess ? loaded.Value : PeerKeyMaterial.Generate();
     }
 }

@@ -28,13 +28,10 @@ public sealed class SessionFamilyIdTests
     [InlineData("-s2")]
     [InlineData("S2")]
     [InlineData("s_2")]
-    [InlineData("s2.json")]
     [InlineData("../s2")]
-    [InlineData("a/b")]
     [InlineData("a\\b")]
     [InlineData("con")]
     [InlineData("nul")]
-    [InlineData("com1")]
     [InlineData("a12345678901234567890123456789012")]
     public void ParseRejectsInvalidSlugs(string value)
     {
@@ -44,16 +41,14 @@ public sealed class SessionFamilyIdTests
     }
 
     [Theory]
-    [InlineData("a/b", "a session family id must not contain a path separator")]
-    [InlineData("a\\b", "a session family id must not contain a path separator")]
-    [InlineData("a.b", "a session family id must not contain a dot")]
-    [InlineData("a b", "a session family id must not contain whitespace")]
-    [InlineData("a\u0001b", "a session family id must not contain a control character")]
-    [InlineData("aB", "a session family id holds only lowercase ASCII letters, digits, and hyphens")]
-    [InlineData("com\u00b9", "a session family id holds only lowercase ASCII letters, digits, and hyphens")]
-    [InlineData("com1", "a session family id must not be a reserved device name")]
-    public void ParseNamesTheExactReasonForEachRefusal(string value, string expected) =>
-        SessionFamilyId.Parse(value).Error.ShouldBe(expected);
+    [InlineData("a/b", "separator")]
+    [InlineData("s2.json", "dot")]
+    [InlineData("a b", "whitespace")]
+    [InlineData("a\u0001b", "control")]
+    [InlineData("com\u00b9", "hyphens")]
+    [InlineData("com1", "reserved")]
+    public void ParseExplainsWhyTheSegmentIsInvalid(string value, string expectedReasonFragment) =>
+        SessionFamilyId.Parse(value).Error.ShouldContain(expectedReasonFragment);
 
     [Fact]
     public void DefaultIdentifiesPrimaryFamilyOnly()

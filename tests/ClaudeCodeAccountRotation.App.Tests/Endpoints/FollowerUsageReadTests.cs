@@ -1,6 +1,5 @@
 using System.Net;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Adapters.Http;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Quota;
@@ -10,7 +9,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -176,16 +174,5 @@ public sealed class FollowerUsageReadTests : IAsyncDisposable
         _factory.Services.GetService<ITokenRefreshClient>().ShouldBeNull();
         _factory.Services.GetService<Func<ITokenRefreshClient>>().ShouldBeNull();
         _factory.Services.GetService<IUsageEndpointClient>().ShouldNotBeNull();
-    }
-
-    [Fact]
-    public void TheFollowersOwnRegistrationResolvesTheRealUsageClient()
-    {
-        ServiceCollection services = new();
-        App.Hosting.AppComposition.AddUsageClient(services, "test");
-        using ServiceProvider provider = services.BuildServiceProvider();
-
-        provider.GetService<IUsageEndpointClient>().ShouldBeOfType<AnthropicUsageEndpointClient>();
-        provider.GetService<ITokenRefreshClient>().ShouldBeNull();
     }
 }

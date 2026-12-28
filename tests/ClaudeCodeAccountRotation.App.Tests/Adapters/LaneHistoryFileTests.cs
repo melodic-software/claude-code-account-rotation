@@ -299,14 +299,4 @@ public sealed class LaneHistoryFileTests : IDisposable
         warning.ShouldContain(LaneHistoryFile.PreviousFileName);
         logger.Lines.ShouldAllBe(static line => !line.Contains("a@example.com"));
     }
-
-    [Fact]
-    public async Task AnUpdateWithoutAViaIsRecordedAsAnEdit()
-    {
-        using RosterFile file = new(_appData, _clock);
-
-        await file.UpdateAsync(roster => roster.With(Holding("a@example.com", _tokenOnly)), TestContext.Current.CancellationToken);
-
-        (await file.History.ReadAsync(since: null, TestContext.Current.CancellationToken)).Single().Via.ShouldBe("edit");
-    }
 }

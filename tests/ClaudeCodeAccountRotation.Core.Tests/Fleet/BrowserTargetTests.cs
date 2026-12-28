@@ -41,12 +41,4 @@ public sealed class BrowserTargetTests
         BrowserTargetParser.Parse(BrowserTargetParser.ToWireValue(BrowserTarget.Local)).Value.ShouldBe(BrowserTarget.Local);
         BrowserTargetParser.Parse(BrowserTargetParser.ToWireValue(BrowserTarget.Caller)).Value.ShouldBe(BrowserTarget.Caller);
     }
-
-    [Fact]
-    public void ToWireValueRejectsUnknownEnumValue()
-    {
-        var invalid = (BrowserTarget)99;
-
-        Should.Throw<ArgumentOutOfRangeException>(() => BrowserTargetParser.ToWireValue(invalid));
-    }
 }

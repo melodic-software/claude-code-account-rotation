@@ -167,7 +167,7 @@ public sealed class RequestTelemetryAndOtlpReviewTests
         var spanRing = new LocalSpanRingBuffer(TestSpanRingCapacity);
         using var telemetry = new AppTelemetry(new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"), spanRing);
         var actionRing = new OperatorActionRing();
-        using var otlp = new OtlpCapture();
+        using var otlp = new OtlpCapture(telemetry);
         otlp.Exporter.StartListeners();
 
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
@@ -214,8 +214,8 @@ public sealed class RequestTelemetryAndOtlpReviewTests
     [Fact]
     public async Task OtlpJsonExporterOmitsSpanIdWhenForeignTraceIdDiffersFromActiveSpan()
     {
-        using var otlp = new OtlpCapture();
         using var telemetry = new AppTelemetry(spanRingBuffer: new LocalSpanRingBuffer(TestSpanRingCapacity));
+        using var otlp = new OtlpCapture(telemetry);
 
         string foreignTraceId = ActivityTraceId.CreateRandom().ToString();
         string activeTraceId;

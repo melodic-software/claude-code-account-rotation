@@ -55,18 +55,6 @@ public sealed class RosterFileTests : IDisposable
     }
 
     [Fact]
-    public async Task AnEntryWithNoCiTokenDateReadsAsNull()
-    {
-        using RosterFile file = new(_appData);
-        RosterEntry entry = new(Email("a@example.com"));
-
-        await file.UpdateAsync(roster => roster.With(entry), TestContext.Current.CancellationToken);
-
-        RosterEntry stored = await FindAAsync(file);
-        stored.CiTokenGeneratedOn.ShouldBeNull();
-    }
-
-    [Fact]
     public async Task ARosterFileWrittenBeforeTheCiTokenFieldExistedStillLoads()
     {
         await WriteRosterAsync("""{ "accounts": [ { "email": "a@example.com", "alias": "work", "paused": false } ] }""");
@@ -76,25 +64,6 @@ public sealed class RosterFileTests : IDisposable
 
         stored.Alias.ShouldBe("work");
         stored.CiTokenGeneratedOn.ShouldBeNull();
-    }
-
-    [Fact]
-    public async Task TheCiSecretRoundTripsForBothScopes()
-    {
-        using RosterFile file = new(_appData);
-        CiTokenSecret repository = CiTokenSecret.Parse("CLAUDE_CODE_OAUTH_TOKEN", "octo/lane-one", null).Value;
-        CiTokenSecret organization = CiTokenSecret.Parse("LANE_TWO_TOKEN", null, "octo").Value;
-        DateOnly day = new(2026, 10, 6);
-
-        await file.UpdateAsync(
-            roster => roster
-                .With(new RosterEntry(Email("a@example.com")).ClaimingToken(CiRole.FromTokenSecret(repository), day, null))
-                .With(new RosterEntry(Email("b@example.com")).ClaimingToken(CiRole.FromTokenSecret(organization), day, null)),
-            TestContext.Current.CancellationToken);
-        Roster stored = await file.ReadAsync(TestContext.Current.CancellationToken);
-
-        stored.Find(Email("a@example.com"))!.CiTokenSecret.ShouldBe(repository);
-        stored.Find(Email("b@example.com"))!.CiTokenSecret.ShouldBe(organization);
     }
 
     [Fact]

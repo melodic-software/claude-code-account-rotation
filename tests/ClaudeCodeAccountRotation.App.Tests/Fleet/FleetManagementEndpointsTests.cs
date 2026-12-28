@@ -11,7 +11,6 @@ using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -27,6 +26,22 @@ public sealed class FleetManagementEndpointsTests
     private const string BetaEmail = "beta@example.com";
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task StandaloneHostCreatesOnePersistentIdentityAtFirstPairingRequest()
+    {
+        await using AppFactory factory = new();
+        using HttpClient client = factory.CreateClient();
+        string keyPath = PeerKeyStore.KeyPath(factory.AppData);
+        File.Exists(keyPath).ShouldBeFalse();
+
+        JsonObject config = (await client.GetFromJsonAsync<JsonObject>("/api/fleet/config", Token))!;
+        string advertised = config["pairingBundle"]!["pinnedPublicKey"]!.GetValue<string>();
+        File.Exists(keyPath).ShouldBeTrue();
+        using PeerKeyMaterial stored = PeerKeyStore.LoadOrCreate(factory.AppData).Value;
+        stored.PublicBundle.ToPinnedString().ShouldBe(advertised);
+        factory.Services.GetRequiredService<IPeerCrypto>().Sign(ReadOnlyMemory<byte>.Empty).Value.KeyId.ShouldBe(stored.PublicBundle.KeyId);
+    }
 
     [Fact]
     public async Task GetFleetConfigExposesPublicPairingBundleOnlyAndZeroPrivateKeys()

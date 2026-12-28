@@ -15,7 +15,7 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
     private const int KeySize = 32;
     private const int MaxSpkiLength = 256;
 
-    private readonly PeerKeyMaterial _localKeys;
+    private readonly Lazy<PeerKeyMaterial> _keys;
     private readonly RemotePeerRegistry? _registry;
     private readonly Dictionary<MachineId, PeerPublicKeyBundle>? _staticPinnedPeers;
 
@@ -25,21 +25,29 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
     {
         ArgumentNullException.ThrowIfNull(localKeys);
         ArgumentNullException.ThrowIfNull(pinnedPeers);
-        _localKeys = localKeys;
+        _keys = new Lazy<PeerKeyMaterial>(localKeys);
         _staticPinnedPeers = new Dictionary<MachineId, PeerPublicKeyBundle>(pinnedPeers);
     }
 
     public EcdsaEcdhPeerCrypto(
         PeerKeyMaterial localKeys,
         RemotePeerRegistry registry)
+        : this(new Lazy<PeerKeyMaterial>(localKeys), registry)
+    {
+        ArgumentNullException.ThrowIfNull(localKeys);
+    }
+
+    internal EcdsaEcdhPeerCrypto(Lazy<PeerKeyMaterial> localKeys, RemotePeerRegistry registry)
     {
         ArgumentNullException.ThrowIfNull(localKeys);
         ArgumentNullException.ThrowIfNull(registry);
-        _localKeys = localKeys;
+        _keys = localKeys;
         _registry = registry;
     }
 
-    public PeerPublicKeyBundle LocalPublicKey => _localKeys.PublicBundle;
+    public PeerPublicKeyBundle LocalPublicKey => LocalKeys.PublicBundle;
+
+    private PeerKeyMaterial LocalKeys => _keys.Value;
 
     private bool TryGetPinnedBundle(MachineId machine, out PeerPublicKeyBundle? bundle)
     {
@@ -53,8 +61,8 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
 
     public Result<PeerSignature, string> Sign(ReadOnlyMemory<byte> message)
     {
-        byte[] signature = _localKeys.SignData(message.Span);
-        return Result<PeerSignature, string>.Success(new PeerSignature(_localKeys.PublicBundle.KeyId, signature));
+        byte[] signature = LocalKeys.SignData(message.Span);
+        return Result<PeerSignature, string>.Success(new PeerSignature(LocalKeys.PublicBundle.KeyId, signature));
     }
 
     public Result<bool, string> Verify(
@@ -104,18 +112,18 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
         byte[] aesKey = new byte[KeySize];
         try
         {
-            byte[] info = BuildHkdfInfo(_localKeys.PublicBundle.KeyId, recipientBundle.KeyId);
+            byte[] info = BuildHkdfInfo(LocalKeys.PublicBundle.KeyId, recipientBundle.KeyId);
             HKDF.DeriveKey(HashAlgorithmName.SHA256, sharedSecret, aesKey, salt: nonce, info: info);
 
             byte[] ciphertext = new byte[plaintext.Length];
             byte[] tag = new byte[TagSize];
-            byte[] aad = BuildAad(_localKeys.PublicBundle.KeyId, recipientBundle.KeyId, ephemeralSpki, associatedData.Span);
+            byte[] aad = BuildAad(LocalKeys.PublicBundle.KeyId, recipientBundle.KeyId, ephemeralSpki, associatedData.Span);
             using AesGcm aes = new(aesKey, TagSize);
             aes.Encrypt(nonce, plaintext.Span, ciphertext, tag, aad);
 
             byte[] packed = PackEnvelope(ephemeralSpki, ciphertext);
             return Result<SealedPeerPayload, string>.Success(
-                new SealedPeerPayload(_localKeys.PublicBundle.KeyId, nonce, packed, tag));
+                new SealedPeerPayload(LocalKeys.PublicBundle.KeyId, nonce, packed, tag));
         }
         finally
         {
@@ -161,12 +169,12 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
                 return Result<ReadOnlyMemory<byte>, string>.Failure("ephemeral key is not a valid NIST P-256 public key");
             }
 
-            sharedSecret = _localKeys.DeriveSharedSecret(ephemeralPublic.PublicKey);
-            byte[] info = BuildHkdfInfo(senderBundle.KeyId, _localKeys.PublicBundle.KeyId);
+            sharedSecret = LocalKeys.DeriveSharedSecret(ephemeralPublic.PublicKey);
+            byte[] info = BuildHkdfInfo(senderBundle.KeyId, LocalKeys.PublicBundle.KeyId);
             HKDF.DeriveKey(HashAlgorithmName.SHA256, sharedSecret, aesKey, salt: payload.Nonce.Span, info: info);
 
             byte[] plaintext = new byte[ciphertext.Length];
-            byte[] aad = BuildAad(senderBundle.KeyId, _localKeys.PublicBundle.KeyId, ephemeralSpki, associatedData.Span);
+            byte[] aad = BuildAad(senderBundle.KeyId, LocalKeys.PublicBundle.KeyId, ephemeralSpki, associatedData.Span);
             using AesGcm aes = new(aesKey, TagSize);
             aes.Decrypt(payload.Nonce.Span, ciphertext, payload.Tag.Span, plaintext, aad);
             return Result<ReadOnlyMemory<byte>, string>.Success(plaintext);

@@ -27,26 +27,6 @@ public sealed class AtomicJsonFileTests : IDisposable
     }
 
     [Fact]
-    public void AFailedPlacementLeavesTheExistingBytesInPlace()
-    {
-        string path = Path.Combine(_directory, "state.json");
-        File.WriteAllText(path, "original");
-        string temporary = Path.Combine(_directory, "next.tmp");
-        File.WriteAllText(temporary, "next");
-        bool overwrite = false;
-
-        Should.Throw<IOException>(() => AtomicBytesFile.MoveIntoPlace(temporary, path, (_, _, overwriteFlag) =>
-        {
-            overwrite = overwriteFlag;
-            throw new IOException("sharing violation");
-        }));
-
-        overwrite.ShouldBeTrue();
-        File.ReadAllText(path).ShouldBe("original");
-        File.Exists(temporary).ShouldBeTrue();
-    }
-
-    [Fact]
     public async Task AHeldDestinationIsRetriedWhenTheMoveIsRefusedAsAccessDenied()
     {
         string path = Path.Combine(_directory, "state.json");

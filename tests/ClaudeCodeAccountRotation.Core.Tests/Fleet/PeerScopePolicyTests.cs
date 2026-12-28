@@ -4,6 +4,22 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Fleet;
 
 public sealed class PeerScopePolicyTests
 {
+    [Fact]
+    public void EveryScopeHasAnExplicitAccessPolicy()
+    {
+        foreach (PeerScope scope in Enum.GetValues<PeerScope>())
+        {
+            Should.NotThrow(() => PeerScopePolicy.CanMutateControlPlane(scope));
+            Should.NotThrow(() => PeerScopePolicy.CanReadRoster(scope));
+            Should.NotThrow(() => PeerScopePolicy.CanAccessCiSecrets(scope));
+            Should.NotThrow(() => PeerScopePolicy.CanExchangeSingleSlot(scope));
+            Should.NotThrow(() => PeerScopePolicy.CanSyncRead(scope));
+            Should.NotThrow(() => PeerScopePolicy.CanSyncWrite(scope));
+            Should.NotThrow(() => PeerScopePolicy.CanPullParkedFamily(scope));
+            Should.NotThrow(() => PeerScopePolicy.CanReportTelemetry(scope));
+        }
+    }
+
     [Theory]
     [InlineData(PeerScope.LocalWsl)]
     [InlineData(PeerScope.SingleSlotLeased)]

@@ -23,7 +23,7 @@ internal sealed class AppTelemetry : IDisposable
 
         ActivitySource = new ActivitySource(SourceName, AppVersion.Current);
         Meter = new Meter(SourceName, AppVersion.Current);
-        _localActivityListener = CreateListener((spanRingBuffer ?? new LocalSpanRingBuffer()).Record);
+        _localActivityListener = CreateListener((spanRingBuffer ?? new LocalSpanRingBuffer()).Record, this);
         ActivitySource.AddActivityListener(_localActivityListener);
 
         SwitchDurationMs = Meter.CreateHistogram<double>(
@@ -169,14 +169,22 @@ internal sealed class AppTelemetry : IDisposable
         }
     }
 
-    internal static ActivityListener CreateListener(Action<Activity> onStopped) => new()
+    internal void OwnRequest(Activity request) => request.SetCustomProperty(SourceName, ActivitySource);
+
+    internal static ActivityListener CreateListener(Action<Activity> onStopped, AppTelemetry? owner = null) => new()
     {
-        ShouldListenTo = static source =>
-            string.Equals(source.Name, SourceName, StringComparison.Ordinal)
+        ShouldListenTo = source =>
+            (owner is null ? string.Equals(source.Name, SourceName, StringComparison.Ordinal) : source == owner.ActivitySource)
             || string.Equals(source.Name, "Microsoft.AspNetCore", StringComparison.Ordinal),
         Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
         SampleUsingParentId = static (ref ActivityCreationOptions<string> _) => ActivitySamplingResult.AllDataAndRecorded,
-        ActivityStopped = onStopped,
+        ActivityStopped = activity =>
+        {
+            if (owner is null || activity.GetCustomProperty(SourceName) is not ActivitySource source || source == owner.ActivitySource)
+            {
+                onStopped(activity);
+            }
+        },
     };
 
     public void Dispose()

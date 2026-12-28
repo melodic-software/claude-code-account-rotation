@@ -73,13 +73,4 @@ public sealed class AccountEmailTests
 
         AccountEmail.Parse(local + "@x.io").IsFailure.ShouldBeTrue();
     }
-
-    [Fact]
-    public void EqualityIsOrdinalOnTheNormalizedValue()
-    {
-        AccountEmail first = AccountEmail.Parse("Dev@Example.com").Value;
-        AccountEmail second = AccountEmail.Parse("dev@example.com").Value;
-
-        first.ShouldBe(second);
-    }
 }

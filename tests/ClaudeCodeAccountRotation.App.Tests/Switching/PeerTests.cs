@@ -8,11 +8,9 @@ using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Peers;
-using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
-[Collection(StandInScripts.Name)]
 public sealed class PeerTests
 {
     [Fact]
@@ -318,29 +316,6 @@ public sealed class PeerTests
     }
 
     [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
-    public async Task ASecondStartLeavesTheFirstLogsBytesInThePreviousFile()
-    {
-        using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
-        {
-            string logPath = Path.Combine(prepared.AppData, "follower.log");
-            await WriteSiblingBinaryAsync(prepared.Binary, "first line", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
-            WrapperRun first = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken);
-
-            first.ExitCode.ShouldBe(0);
-            (await File.ReadAllTextAsync(logPath, TestContext.Current.CancellationToken)).ShouldBe("first line\n");
-
-            await WriteSiblingBinaryAsync(prepared.Binary, "second line", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
-            WrapperRun second = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken);
-
-            second.ExitCode.ShouldBe(0);
-            second.Output.ShouldBe(string.Empty);
-            (await File.ReadAllTextAsync(logPath, TestContext.Current.CancellationToken)).ShouldBe("second line\n");
-            (await File.ReadAllTextAsync(logPath + ".1", TestContext.Current.CancellationToken)).ShouldBe("first line\n");
-            File.Exists(logPath + ".2").ShouldBeFalse();
-        }
-    }
-
-    [Fact(SkipUnless = nameof(OnLinux), Skip = "The wrapper runs under /bin/sh")]
     public async Task ShiftingDropsTheOldestOnceThePreviousChainIsFull()
     {
         using (PreparedWrapper prepared = await PrepareWrapperAsync(TestContext.Current.CancellationToken))
@@ -563,8 +538,7 @@ public sealed class PeerTests
             string racyBin = Path.Combine(prepared.Root, "racy-bin");
             Directory.CreateDirectory(racyBin);
             string racyMkdir = Path.Combine(racyBin, "mkdir");
-            await File.WriteAllTextAsync(racyMkdir, "#!/bin/sh\n/bin/mkdir \"$@\" 2>/dev/null\nexit 0\n", TestContext.Current.CancellationToken);
-            File.SetUnixFileMode(racyMkdir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            StandInScripts.WriteShell(racyMkdir, "/bin/mkdir \"$@\" 2>/dev/null\nexit 0\n");
             await WriteSiblingBinaryAsync(prepared.Binary, "second", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
 
             WrapperRun second = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken, pathPrefix: racyBin);
@@ -687,15 +661,8 @@ public sealed class PeerTests
             ],
             cancellationToken);
 
-    private static async Task WriteScriptAsync(string path, string[] commands, CancellationToken cancellationToken)
-    {
-        string script = string.Join('\n', ["#!/bin/sh", .. commands, ""]);
-        await File.WriteAllTextAsync(path, script, cancellationToken);
-        if (OperatingSystem.IsLinux())
-        {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        }
-    }
+    private static Task WriteScriptAsync(string path, string[] commands, CancellationToken cancellationToken) =>
+        File.WriteAllLinesAsync(StandInScripts.BodyPath(path), commands, cancellationToken);
 
     private static ProcessStartInfo WrapperStartInfo(string wrapper, string configPath, string? follower = null)
     {

@@ -1,5 +1,4 @@
 using ClaudeCodeAccountRotation.Core.Accounts;
-using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Accounts;
 
@@ -8,13 +7,6 @@ public sealed class ApiKeyStandingTests
     private static readonly DateTimeOffset _now = new(2026, 10, 20, 12, 0, 0, TimeSpan.Zero);
 
     private static ListedApiKey Key(string status, DateTimeOffset? expiresAt = null) => new("apikey_1", "ci", status, null, expiresAt);
-
-    [Theory]
-    [InlineData("archived", ApiKeyWarning.Archived)]
-    [InlineData("inactive", ApiKeyWarning.Inactive)]
-    [InlineData("expired", ApiKeyWarning.Expired)]
-    public void EachStatusOtherThanActiveIsShown(string status, ApiKeyWarning expected) =>
-        ApiKeyStanding.Of(Key(status), _now).ShouldBe(expected);
 
     [Fact]
     public void AnActiveKeyWithNoExpiryIsFine() =>

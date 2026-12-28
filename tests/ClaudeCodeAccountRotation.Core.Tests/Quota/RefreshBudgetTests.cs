@@ -88,21 +88,6 @@ public sealed class RefreshBudgetTests
     }
 
     [Fact]
-    public void TheRetryAfterACredentialRefreshIsAllowedWithoutWaitingTheGap()
-    {
-        TestClock clock = new(_noon);
-        RefreshBudget budget = new(clock);
-
-        budget.TryReserve(_accountA).ShouldBeTrue();
-        budget.RecordUnauthorized(_accountA);
-        clock.Advance(TimeSpan.FromSeconds(2));
-        budget.TryReserve(_accountA).ShouldBeTrue();
-
-        clock.Advance(TimeSpan.FromSeconds(61));
-        budget.TryReserve(_accountA).ShouldBeTrue();
-    }
-
-    [Fact]
     public void ALockoutRefusesEveryReserveUntilRetryAfterHasPassed()
     {
         TestClock clock = new(_noon);

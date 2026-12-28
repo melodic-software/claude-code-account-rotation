@@ -161,17 +161,6 @@ public sealed class SharedStoreSlotsTests : IDisposable
     }
 
     [Fact]
-    public async Task ASlotHoldingAPairWithNoRecordIsParked()
-    {
-        string folder = Folder("a@example.com");
-
-        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: true);
-
-        slot!.State.ShouldBe(SlotState.Parked);
-        slot.StaleRecord.ShouldBeFalse();
-    }
-
-    [Fact]
     public async Task ASlotHoldingAPairAndARecordIsParkedWithTheRecordStale()
     {
         string folder = await RecordedAsync("a@example.com", SideName.Wsl);
@@ -180,28 +169,6 @@ public sealed class SharedStoreSlotsTests : IDisposable
 
         slot!.State.ShouldBe(SlotState.Parked);
         slot.StaleRecord.ShouldBeTrue();
-    }
-
-    [Fact]
-    public async Task AnEmptySlotWithNoRecordHasNeverBeenLoggedIn()
-    {
-        string folder = Folder("a@example.com");
-
-        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: false);
-
-        slot!.State.ShouldBe(SlotState.NeverLoggedIn);
-        slot.StaleRecord.ShouldBeFalse();
-    }
-
-    [Fact]
-    public async Task AnEmptySlotRecordedToTheOtherSideIsHeldElsewhere()
-    {
-        string folder = await RecordedAsync("a@example.com", SideName.Wsl);
-
-        SlotSnapshot? slot = await ReadAsync(folder, slotHoldsPair: false);
-
-        slot!.State.ShouldBe(SlotState.HeldElsewhere);
-        slot.StaleRecord.ShouldBeFalse();
     }
 
     [Fact]

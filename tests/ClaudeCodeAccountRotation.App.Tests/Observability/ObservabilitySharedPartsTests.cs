@@ -1,12 +1,6 @@
 using System.Diagnostics;
-using System.Diagnostics.Metrics;
-using System.Net;
-using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Observability;
-using ClaudeCodeAccountRotation.Core.Configuration;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Observability;
 
@@ -15,50 +9,6 @@ public sealed class ObservabilitySharedPartsTests
     private static readonly DateTimeOffset _start = new(2026, 12, 24, 9, 0, 0, TimeSpan.Zero);
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
-
-    [Fact]
-    public async Task OtlpExporterKeepsEachSignalAndMetricKindInItsOwnEnvelope()
-    {
-        Dictionary<string, string> posted = new(StringComparer.Ordinal);
-        using var handler = new RecordingHandler(posted);
-        using var exporter = new OtlpJsonExporter(
-            new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"),
-            NullLogger<OtlpJsonExporter>.Instance,
-            environment: static _ => null,
-            clientFactory: () => new HttpClient(handler, disposeHandler: false),
-            clock: new TestClock(_start));
-        exporter.StartListeners();
-
-        string prefix = "shared_parts_" + Guid.NewGuid().ToString("N");
-        using var meter = new Meter(AppTelemetry.SourceName);
-        Counter<long> counter = meter.CreateCounter<long>(prefix + "_sum", "runs", "Sum text");
-        counter.Add(2);
-        counter.Add(3);
-        meter.CreateHistogram<double>(prefix + "_histogram", "ms", "Histogram text").Record(7.5);
-        _ = meter.CreateObservableGauge(prefix + "_gauge", static () => 1.5, "%", "Gauge text");
-        exporter.EnqueueLog(LogLevel.Warning, "SharedParts", "shared-parts-log", _start);
-        await exporter.FlushOnceAsync(Token);
-
-        string stamp = ((_start.UtcTicks - DateTime.UnixEpoch.Ticks) * 100L).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        JsonObject metrics = JsonNode.Parse(posted["/v1/metrics"])!.AsObject();
-        metrics.Select(static pair => pair.Key).ShouldBe(["resourceMetrics"]);
-        JsonObject scope = metrics["resourceMetrics"]![0]!["scopeMetrics"]![0]!.AsObject();
-        scope.Select(static pair => pair.Key).ShouldBe(["scope", "metrics"]);
-        string MetricText(string suffix) => scope["metrics"]!.AsArray()
-            .Single(metric => metric!["name"]!.GetValue<string>() == prefix + suffix)!
-            .ToJsonString();
-
-        MetricText("_sum").ShouldBe(
-            $$$$"""{"name":"{{{{prefix}}}}_sum","description":"Sum text","unit":"runs","sum":{"dataPoints":[{"startTimeUnixNano":"{{{{stamp}}}}","timeUnixNano":"{{{{stamp}}}}","attributes":[],"asInt":"5"}],"aggregationTemporality":2,"isMonotonic":true}}""");
-        MetricText("_histogram").ShouldBe(
-            $$$$"""{"name":"{{{{prefix}}}}_histogram","description":"Histogram text","unit":"ms","histogram":{"dataPoints":[{"startTimeUnixNano":"{{{{stamp}}}}","timeUnixNano":"{{{{stamp}}}}","count":"1","sum":7.5,"min":7.5,"max":7.5,"bucketCounts":["0","0","1","0","0","0","0","0","0","0","0","0","0","0","0","0"],"explicitBounds":[0,5,10,25,50,75,100,250,500,750,1000,2500,5000,7500,10000],"attributes":[]}],"aggregationTemporality":2}}""");
-        MetricText("_gauge").ShouldBe(
-            $$$$"""{"name":"{{{{prefix}}}}_gauge","description":"Gauge text","unit":"%","gauge":{"dataPoints":[{"timeUnixNano":"{{{{stamp}}}}","attributes":[],"asDouble":1.5}]}}""");
-
-        JsonObject logScope = JsonNode.Parse(posted["/v1/logs"])!["resourceLogs"]![0]!["scopeLogs"]![0]!.AsObject();
-        logScope.Select(static pair => pair.Key).ShouldBe(["scope", "logRecords"]);
-        logScope["logRecords"]!.AsArray().Count.ShouldBe(1);
-    }
 
     [Fact]
     public void LocalSpanRingScrubsActivityTagsAndEventsAndDropsNullAndBlankValues()
@@ -141,13 +91,4 @@ public sealed class ObservabilitySharedPartsTests
         Outcome = "ok",
         Summary = "test",
     };
-
-    private sealed class RecordingHandler(Dictionary<string, string> posted) : HttpMessageHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            posted[request.RequestUri!.AbsolutePath] = await request.Content!.ReadAsStringAsync(cancellationToken);
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
-    }
 }

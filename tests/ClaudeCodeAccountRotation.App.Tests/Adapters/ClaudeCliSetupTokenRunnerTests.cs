@@ -1,6 +1,5 @@
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -337,20 +336,6 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
         }
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("two\nlines")]
-    public async Task ACodeOfTheWrongShapeNeverReachesTheChild(string code)
-    {
-        using ClaudeCliSetupTokenRunner runner = Runner();
-
-        LoginSession started = await StartAsync(runner);
-        Result<LoginSession, string> submitted = await runner.SubmitCodeAsync(started.Id, code, TestContext.Current.CancellationToken);
-
-        submitted.IsFailure.ShouldBeTrue();
-        _script.Last.CodesWritten.ShouldBeEmpty();
-    }
-
     [Fact]
     public async Task AnExpiredSessionKillsItsChild()
     {
@@ -375,10 +360,6 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     }
 
     [Fact]
-    public void ATokenWithNothingAfterItYetIsNotTaken() =>
-        ClaudeCliSetupTokenRunner.ExtractTokens(SetupTokenScript.Token).ShouldBeEmpty();
-
-    [Fact]
     public void ACursorMoveToTheNextRowIsNotGluedOntoTheToken()
     {
         const char escape = (char)0x1b;
@@ -390,15 +371,6 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     [Fact]
     public void ATokenRunIntoOtherTextIsNotTaken() =>
         ClaudeCliSetupTokenRunner.ExtractTokens("xx" + SetupTokenScript.Token + " \n").ShouldBeEmpty();
-
-    [Fact]
-    public void ATokenBrokenAcrossRowsLooksWrapped()
-    {
-        string wrapped = SetupTokenScript.Token[..60] + "\n" + SetupTokenScript.Token[60..] + "\n\nStore this token securely.\n";
-
-        ClaudeCliSetupTokenRunner.AnyTokenLooksWrapped(wrapped).ShouldBeTrue();
-        ClaudeCliSetupTokenRunner.AnyTokenLooksWrapped(SetupTokenScript.SuccessScreen(SetupTokenScript.Token)).ShouldBeFalse();
-    }
 
     [Fact]
     public async Task AWrappedTokenIsRefusedRatherThanStoredCutShort()

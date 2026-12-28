@@ -8,19 +8,6 @@ namespace ClaudeCodeAccountRotation.App.Tests.Hosting;
 public sealed class OutboundPrimaryHandlerTests
 {
     [Fact]
-    public void EachCallReturnsANewHandlerThatRefusesRedirects()
-    {
-        using SocketsHttpHandler first = OutboundPrimaryHandler.Create();
-        using SocketsHttpHandler second = OutboundPrimaryHandler.Create();
-
-        first.AllowAutoRedirect.ShouldBeFalse();
-        second.AllowAutoRedirect.ShouldBeFalse();
-        first.PooledConnectionLifetime.ShouldBe(TimeSpan.FromMinutes(2));
-        second.PooledConnectionLifetime.ShouldBe(TimeSpan.FromMinutes(2));
-        ReferenceEquals(first, second).ShouldBeFalse();
-    }
-
-    [Fact]
     public void EveryOutboundClientInstallsThatHandler()
     {
         CapturingFilter captured = new();

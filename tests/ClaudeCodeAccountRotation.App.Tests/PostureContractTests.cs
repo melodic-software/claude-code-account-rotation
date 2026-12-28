@@ -3,10 +3,7 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.Http;
-using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Configuration;
-using ClaudeCodeAccountRotation.App.Endpoints;
-using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Hosting;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -14,7 +11,6 @@ using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
-using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -238,24 +234,6 @@ public sealed partial class PostureContractTests
     }
 
     [Fact]
-    public void UsageReadsRemainBoundedByDefaultBudget()
-    {
-        TestClock clock = new(new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero));
-        RefreshBudget budget = new(clock);
-        AccountEmail account = AccountEmail.Parse("a@example.com").Value;
-
-        budget.TryReserve(account).ShouldBeTrue();
-        budget.TryReserve(account).ShouldBeFalse();
-        budget.GapRemaining(account).ShouldBe(TimeSpan.FromSeconds(60));
-
-        clock.Advance(TimeSpan.FromSeconds(59));
-        budget.TryReserve(account).ShouldBeFalse();
-
-        clock.Advance(TimeSpan.FromSeconds(1));
-        budget.TryReserve(account).ShouldBeTrue();
-    }
-
-    [Fact]
     public void OutboundHttpClientCompositionRegistersOnlyAllowlistedClients()
     {
         ServiceCollection leaderServices = new();
@@ -295,59 +273,6 @@ public sealed partial class PostureContractTests
         violations.ShouldBe(
             ["UnauthenticatedRemoteTransportFixture implements IPeerTransport without requiring IPeerCrypto in its constructor"],
             "non-local IPeerTransport implementations must require IPeerCrypto, while vetted local mailbox transports and authenticated transports pass");
-    }
-
-    [Fact]
-    public void PeerScopePolicyForbidsCiSecretsAndControlPlaneMutationForScopedPeers()
-    {
-        PeerScope[] scopes = Enum.GetValues<PeerScope>();
-        scopes.Length.ShouldBe(4, "update this posture contract test whenever a new PeerScope is added");
-
-        PeerScopePolicy.CanAccessCiSecrets(PeerScope.SingleSlotLeased).ShouldBeFalse();
-        PeerScopePolicy.CanMutateControlPlane(PeerScope.SingleSlotLeased).ShouldBeFalse();
-        PeerScopePolicy.CanReadRoster(PeerScope.SingleSlotLeased).ShouldBeFalse();
-        PeerScopePolicy.CanSyncRead(PeerScope.SingleSlotLeased).ShouldBeFalse();
-        PeerScopePolicy.CanSyncWrite(PeerScope.SingleSlotLeased).ShouldBeFalse();
-        PeerScopePolicy.CanPullParkedFamily(PeerScope.SingleSlotLeased).ShouldBeFalse();
-        PeerScopePolicy.CanExchangeSingleSlot(PeerScope.SingleSlotLeased).ShouldBeTrue();
-        PeerScopePolicy.CanReportTelemetry(PeerScope.SingleSlotLeased).ShouldBeTrue();
-
-        PeerScopePolicy.CanAccessCiSecrets(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
-        PeerScopePolicy.CanMutateControlPlane(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
-        PeerScopePolicy.CanExchangeSingleSlot(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
-        PeerScopePolicy.CanPullParkedFamily(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
-        PeerScopePolicy.CanReadRoster(PeerScope.ReadOnlyTelemetry).ShouldBeTrue();
-        PeerScopePolicy.CanSyncRead(PeerScope.ReadOnlyTelemetry).ShouldBeTrue();
-        PeerScopePolicy.CanSyncWrite(PeerScope.ReadOnlyTelemetry).ShouldBeFalse();
-        PeerScopePolicy.CanReportTelemetry(PeerScope.ReadOnlyTelemetry).ShouldBeTrue();
-
-        PeerScopePolicy.CanAccessCiSecrets(PeerScope.LocalWsl).ShouldBeFalse();
-        PeerScopePolicy.CanMutateControlPlane(PeerScope.LocalWsl).ShouldBeFalse();
-        PeerScopePolicy.CanReadRoster(PeerScope.LocalWsl).ShouldBeFalse();
-        PeerScopePolicy.CanSyncRead(PeerScope.LocalWsl).ShouldBeFalse();
-        PeerScopePolicy.CanSyncWrite(PeerScope.LocalWsl).ShouldBeFalse();
-        PeerScopePolicy.CanPullParkedFamily(PeerScope.LocalWsl).ShouldBeFalse();
-        PeerScopePolicy.CanExchangeSingleSlot(PeerScope.LocalWsl).ShouldBeTrue();
-        PeerScopePolicy.CanReportTelemetry(PeerScope.LocalWsl).ShouldBeTrue();
-
-        PeerScopePolicy.CanAccessCiSecrets(PeerScope.FullOperator).ShouldBeTrue();
-        PeerScopePolicy.CanMutateControlPlane(PeerScope.FullOperator).ShouldBeTrue();
-        PeerScopePolicy.CanReadRoster(PeerScope.FullOperator).ShouldBeTrue();
-        PeerScopePolicy.CanSyncRead(PeerScope.FullOperator).ShouldBeTrue();
-        PeerScopePolicy.CanSyncWrite(PeerScope.FullOperator).ShouldBeTrue();
-        PeerScopePolicy.CanPullParkedFamily(PeerScope.FullOperator).ShouldBeTrue();
-        PeerScopePolicy.CanExchangeSingleSlot(PeerScope.FullOperator).ShouldBeTrue();
-        PeerScopePolicy.CanReportTelemetry(PeerScope.FullOperator).ShouldBeTrue();
-    }
-
-    [Fact]
-    public void ProductionSourceContainsNoLegacyMaxTierAdmissionReferences()
-    {
-        string[] violations = [.. _productionSource.Value
-            .Where(static line => LegacyMaxTierPattern().IsMatch(line.Text))
-            .Select(static line => $"{line.Relative}:{line.Number} references legacy MaxTierAdmission/MaxTierVerdict")];
-
-        violations.ShouldBeEmpty();
     }
 
     private static string[] FindNonLocalPeerTransportsMissingCrypto(
@@ -455,9 +380,29 @@ public sealed partial class PostureContractTests
         return string.Join(" -> ", names);
     }
 
+    [Fact]
+    public void ProductionSourceUsesTheGlossary()
+    {
+        _productionSource.Value.GroupBy(static line => line.Relative, StringComparer.Ordinal)
+            .Where(static file => RejectedGlossaryPattern().IsMatch(string.Join('\n', file.Select(static line => line.Text))))
+            .Select(static file => file.Key).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("ClaudeCodeAccountRotation.App/Sandbox/SandboxScenario.cs")]
+    [InlineData("ClaudeCodeAccountRotation.App/Cli/CliCommands.Snapshot.cs")]
+    [InlineData("ClaudeCodeAccountRotation.App/Endpoints/KillSwitches.cs")]
+    public void SwitchConsumersDeriveNamesFromTheCatalog(string path)
+    {
+        (string Relative, int Number, string Text)[] lines = [.. _productionSource.Value.Where(line => line.Relative == path)];
+        lines.ShouldNotBeEmpty();
+        lines.Where(static line => SwitchLiteralPattern().IsMatch(line.Text))
+            .Select(static line => line.Number).ShouldBeEmpty();
+    }
+
     private static (string Relative, int Number, string Text)[] ReadProductionSource()
     {
-        string sourceRoot = Path.Combine(LocateRepositoryRoot(), "src");
+        string sourceRoot = Path.Combine(RepositoryFiles.Root, "src");
         string[] files =
         [
             .. Directory.EnumerateFiles(sourceRoot, "*.cs", SearchOption.AllDirectories)
@@ -481,30 +426,17 @@ public sealed partial class PostureContractTests
                 || string.Equals(segments[1], "bin", StringComparison.OrdinalIgnoreCase));
     }
 
-    private static string LocateRepositoryRoot()
-    {
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory is not null)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "ClaudeCodeAccountRotation.slnx")))
-            {
-                return directory.FullName;
-            }
-
-            directory = directory.Parent;
-        }
-
-        throw new InvalidOperationException("Could not locate repository root containing ClaudeCodeAccountRotation.slnx.");
-    }
-
     [GeneratedRegex(@"\b(?:api\.anthropic\.com|platform\.claude\.com)\b", RegexOptions.IgnoreCase)]
     private static partial Regex AnthropicApiHostPattern();
 
     [GeneratedRegex(@"\bFile\.Copy\s*\(")]
     private static partial Regex FileCopyCallPattern();
 
-    [GeneratedRegex(@"\bMaxTier(?:Admission|Verdict)\b")]
-    private static partial Regex LegacyMaxTierPattern();
+    [GeneratedRegex(@"\b(?:lineage|active\s+lanes)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex RejectedGlossaryPattern();
+
+    [GeneratedRegex(@"\b[A-Z][A-Z0-9_]*_(?:ENABLED|DISABLED)\b")]
+    private static partial Regex SwitchLiteralPattern();
 
     private interface IPortFixture;
 

@@ -106,12 +106,6 @@ public sealed class SignedRequestCanonicalizerTests
         }).IsFailure.ShouldBeTrue();
     }
 
-    [Fact]
-    public void DefaultMaxSkewIs120Seconds()
-    {
-        SignedRequestCanonicalizer.MaxSkew.ShouldBe(TimeSpan.FromSeconds(120));
-    }
-
     [Theory]
     [InlineData(0, true)]
     [InlineData(120, true)]
