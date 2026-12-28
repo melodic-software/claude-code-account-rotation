@@ -26,5 +26,7 @@
   "remotePeers": null,
   "observability": null,
   "ciAutomation": null,
+  "localAutomation": null,
+  "leaderInstanceFile": null,
   "ui": null
 }

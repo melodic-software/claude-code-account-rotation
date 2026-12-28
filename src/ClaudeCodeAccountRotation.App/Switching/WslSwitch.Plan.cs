@@ -16,6 +16,7 @@ internal sealed partial class WslSwitch
         PeerDashboard remote,
         AccountEmail? target,
         bool quarantineForeignFamily,
+        AccountEmail? expected,
         CancellationToken cancellationToken)
     {
         if (!_slots.Enabled)
@@ -24,6 +25,11 @@ internal sealed partial class WslSwitch
         }
 
         remote = await TrustFingerprintAsync(peer.Side, remote, cancellationToken);
+        if (expected is not null && remote.LiveAccount != expected)
+        {
+            return Refuse(SwitchRefusal.LiveNameStale);
+        }
+
         if (await PlanBlockedByAsync(remote, target, cancellationToken) is SwitchRefusal blocked)
         {
             return Refuse(blocked);

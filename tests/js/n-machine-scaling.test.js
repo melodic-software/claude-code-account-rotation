@@ -1,10 +1,10 @@
-import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import test from "node:test";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
 
-import { loadMod, REPO, WWWROOT, withFakeDom } from "./fleet-test-harness.js";
-import { walkFiles } from "./wave4-test-harness.js";
+const { loadMod, REPO, WWWROOT, withFakeDom } = require("./fleet-test-harness.js");
+const { walkFiles } = require("./wave4-test-harness.js");
 
 const NOW = Date.parse("2026-12-21T16:00:00Z");
 

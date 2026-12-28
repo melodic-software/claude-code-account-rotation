@@ -151,7 +151,7 @@ internal sealed partial class QuotaRefresh
             bool sentRead = false;
             foreach (Candidate candidate in candidates)
             {
-                if (stopping.IsCancellationRequested)
+                if (stopping.IsCancellationRequested || StopActivePass(request, ended))
                 {
                     break;
                 }
@@ -162,7 +162,7 @@ internal sealed partial class QuotaRefresh
                 sentRead |= turn.SentRead;
             }
 
-            if (request.Account is null && !stopping.IsCancellationRequested)
+            if (request.Account is null && request.ActiveAccounts is null && !stopping.IsCancellationRequested)
             {
                 Roster freshRoster = await _rosterFile.ReadAsync(stopping);
                 await RecordAlertsAsync(freshRoster, stopping);
@@ -195,6 +195,9 @@ internal sealed partial class QuotaRefresh
             }
         }
     }
+
+    private bool StopActivePass(RefreshRequest request, bool ended) =>
+        request.ActiveAccounts is not null && (ended || _fleetRuntimeConfig?.Automation.ActiveRefreshEnabled != true);
 
     public async Task<Result<Unit, SwitchRefusal>> RetryPausedLoginAsync(AccountEmail account, CancellationToken cancellationToken)
     {

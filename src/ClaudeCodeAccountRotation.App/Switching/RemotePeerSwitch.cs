@@ -99,9 +99,14 @@ internal sealed partial class RemotePeerSwitch : IDisposable
             new RemoteMachineStatus(machine, compatible, drift, view.Sides, detail));
     }
 
+    public Task<Result<RemoteSwitchOutcome, SwitchRefusal>> SwitchToAsync(
+        TargetId target, AccountEmail incoming, CancellationToken cancellationToken) =>
+        SwitchToAsync(target, incoming, null, cancellationToken);
+
     public async Task<Result<RemoteSwitchOutcome, SwitchRefusal>> SwitchToAsync(
         TargetId target,
         AccountEmail incoming,
+        AccountEmail? expected,
         CancellationToken cancellationToken)
     {
         if (!await _handOff.WaitAsync(TimeSpan.Zero, cancellationToken))
@@ -131,6 +136,11 @@ internal sealed partial class RemotePeerSwitch : IDisposable
             if (targetSideView is null || !targetSideView.Online)
             {
                 return Result<RemoteSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);
+            }
+
+            if (expected is not null && PeerV2Protocol.EmailOrNull(targetSideView.LiveAccount) != expected)
+            {
+                return Result<RemoteSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.LiveNameStale);
             }
 
             Result<RemoteSwitchJournalEntry, SwitchRefusal> claimed =

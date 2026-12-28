@@ -259,12 +259,13 @@ public sealed class AutomationApiAndCliMcpTests
 
         JsonNode listResp = JsonNode.Parse(responses[1])!;
         JsonArray tools = listResp["result"]!["tools"]!.AsArray();
-        tools.Count.ShouldBe(5);
+        tools.Count.ShouldBe(8);
         tools.OfType<JsonObject>()
             .Select(static t => t["name"]!.GetValue<string>())
-            .ShouldBe(["get_status", "get_burn_plan", "get_telemetry", "refresh_account", "smart_rotate_ci"]);
+            .ShouldBe(["get_status", "get_burn_plan", "get_telemetry", "refresh_account", "smart_rotate_ci",
+                "switch_side", "get_automation_policy", "update_automation_policy"]);
 
-        foreach (string readOnlyTool in new[] { "get_status", "get_burn_plan", "get_telemetry" })
+        foreach (string readOnlyTool in new[] { "get_status", "get_burn_plan", "get_telemetry", "get_automation_policy" })
         {
             JsonObject toolDef = tools.OfType<JsonObject>().Single(t => t["name"]!.GetValue<string>() == readOnlyTool);
             toolDef["annotations"]!["readOnlyHint"]!.GetValue<bool>().ShouldBeTrue();

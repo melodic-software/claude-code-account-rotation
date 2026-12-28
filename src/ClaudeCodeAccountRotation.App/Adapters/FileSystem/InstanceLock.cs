@@ -3,6 +3,7 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
@@ -113,6 +114,24 @@ internal sealed class InstanceLock : IDisposable
     {
         OperationStatus status = Base64Url.DecodeFromChars(presented, destination, out int charsConsumed, out int bytesWritten);
         return status == OperationStatus.Done && bytesWritten == destination.Length && charsConsumed == presented.Length;
+    }
+
+    public static (string Url, string Token)? ReadLeader(
+        ClaudeCodeAccountRotationConfiguration configuration,
+        Func<string, string?> environment)
+    {
+        string? path = environment("CCAR_INSTANCE_FILE");
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            path = configuration.LeaderInstanceFile;
+        }
+
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return ReadRunning(configuration.AppDataDirectory);
+        }
+
+        return ReadInstanceFile(path.Trim()) is { Token.Length: > 0 } leader ? leader : null;
     }
 
     public static (string Url, string Token)? ReadRunning(string appDataDirectory)

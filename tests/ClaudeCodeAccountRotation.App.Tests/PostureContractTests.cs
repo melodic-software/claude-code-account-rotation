@@ -184,7 +184,7 @@ public sealed partial class PostureContractTests
     }
 
     [Fact]
-    public void OnlyTheRefreshWorkerReachesTheRefreshPassFromABackgroundService()
+    public void OnlyTheOptInActiveLoopCanScheduleTheRefreshWorkerFromABackgroundService()
     {
         Type[] others = typeof(AppComposition).Assembly
             .GetTypes()
@@ -193,7 +193,8 @@ public sealed partial class PostureContractTests
 
         others.ShouldNotBeEmpty();
         others.SelectMany(service => FindReachableServices(service, [typeof(QuotaRefreshWorker), typeof(QuotaRefresh), typeof(ITokenRefreshClient), typeof(IUsageEndpointClient), typeof(ILiveUsageReader)], _productionAssemblies))
-            .ShouldBeEmpty("a background service that can start a refresh pass would read usage or refresh a parked login on a timer");
+            .ShouldBe(["ActiveUsageRefreshLoop -> QuotaRefreshWorker"],
+                "only the opt-in active usage loop may schedule a pass, and it must go through the shared refresh worker");
     }
 
     [Fact]

@@ -1,10 +1,12 @@
-import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import test from "node:test";
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
 
-import { attachAppActions } from "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/boot.js";
-import { loadMod, WWWROOT, withFakeDom } from "./fleet-test-harness.js";
+const {
+  attachAppActions,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/boot.js");
+const { loadMod, WWWROOT, withFakeDom } = require("./fleet-test-harness.js");
 
 function jsonRes(body, status = 200) {
   return {

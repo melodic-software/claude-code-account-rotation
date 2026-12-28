@@ -136,11 +136,12 @@ internal sealed partial class DashboardAssembler
             byCandidate[candidate] = shown;
         }
 
+        BurnPolicy displayPolicy = new(BurnNowWindowHours: spareRules.Burn?.BurnNowWindowHours ?? BurnPolicy.DefaultBurnNowWindowHours);
         IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(
             candidates,
             activeHolders,
             context.CapturedAt,
-            spareRules.Burn);
+            displayPolicy);
 
         List<AccountCardView> cards = new(ranked.Count);
         for (int index = 0; index < ranked.Count; index++)

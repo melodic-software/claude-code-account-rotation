@@ -2,7 +2,9 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Configuration;
 using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
@@ -16,6 +18,23 @@ public sealed class InstanceLockTests : IDisposable
     public static bool OnUnix => !OperatingSystem.IsWindows();
 
     public static bool OnWindows => OperatingSystem.IsWindows();
+
+    [Fact]
+    public void LeaderFileChoosesEnvironmentThenConfigurationThenLocalAndFailsClosedOnAMissingOverride()
+    {
+        ClaudeCodeAccountRotationConfiguration configuration = ConfigurationDefaults.ForUser(_appData, _appData, null) with
+        {
+            AppDataDirectory = _appData,
+        };
+        using InstanceLock local = InstanceLock.TryAcquire(_appData, "http://127.0.0.1:48211").Value;
+        using InstanceLock configured = InstanceLock.TryAcquire(Path.Combine(_appData, "configured"), "http://127.0.0.1:48212").Value;
+        using InstanceLock alternate = InstanceLock.TryAcquire(Path.Combine(_appData, "env"), "http://127.0.0.1:48213").Value;
+        InstanceLock.ReadLeader(configuration, static _ => null)?.Token.ShouldBe(local.Token);
+        configuration = configuration with { LeaderInstanceFile = configured.UrlFilePath };
+        InstanceLock.ReadLeader(configuration, static _ => " ")?.Token.ShouldBe(configured.Token);
+        InstanceLock.ReadLeader(configuration, key => key == "CCAR_INSTANCE_FILE" ? alternate.UrlFilePath : null)?.Token.ShouldBe(alternate.Token);
+        InstanceLock.ReadLeader(configuration, _ => Path.Combine(_appData, "missing")).ShouldBeNull();
+    }
 
     [Fact]
     public void ASecondInstanceIsRefusedWithTheListenUrlAndNotTheToken()

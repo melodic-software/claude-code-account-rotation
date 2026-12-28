@@ -1,17 +1,23 @@
-import assert from "node:assert/strict";
-import test from "node:test";
+const assert = require("node:assert/strict");
+const test = require("node:test");
 
-import {
+const {
   credentialBlocked,
   fleetSummary,
   loginOffered,
   stateChip,
   usableNow,
-} from "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/domain.js";
-import { renderLedgerGrid } from "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/ledger-grid.js";
-import { needsAttention } from "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/roles.js";
-import { DEFAULT_VIEW_V2 } from "../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/store.js";
-import { withFakeDom } from "./fleet-test-harness.js";
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/domain.js");
+const {
+  renderLedgerGrid,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/ledger-grid.js");
+const {
+  needsAttention,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/roles.js");
+const {
+  DEFAULT_VIEW_V2,
+} = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/modules/store.js");
+const { withFakeDom } = require("./fleet-test-harness.js");
 
 const NOW = Date.parse("2026-12-21T10:00:00Z");
 

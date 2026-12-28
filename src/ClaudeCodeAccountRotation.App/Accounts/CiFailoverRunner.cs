@@ -93,20 +93,17 @@ internal sealed partial class CiFailoverRunner(
         }
 
         CiAutomationOptions policy = Policy;
-        UsageLimit? worstOpen = snapshot.Limits
-            .Where(limit => limit.Kind is LimitKind.Session or LimitKind.WeeklyAll && !limit.HasResetBy(now))
-            .OrderByDescending(static limit => limit.Percent)
-            .FirstOrDefault();
-        if (worstOpen is null || worstOpen.Percent < policy.RotateThresholdPercent)
+        ThresholdBreach? breach = ProactiveRotationPolicy.EvaluateThreshold(
+            snapshot.Limits, now, policy.EffectiveFiveHourThresholdPercent, policy.EffectiveSevenDayThresholdPercent);
+        if (breach is null)
         {
             return null;
         }
 
-        bool exhausted = worstOpen.Percent >= 100.0;
-        string eventType = exhausted ? AppEventTypes.CiExhausted : AppEventTypes.CiThresholdHit;
-        if (_latches.TryLatchEvent(account.Value, worstOpen.Label, worstOpen.ResetsAt, eventType, now))
+        string eventType = breach.IsExhausted ? AppEventTypes.CiExhausted : AppEventTypes.CiThresholdHit;
+        if (_latches.TryLatchEvent(account.Value, breach.WindowLabel, breach.ResetsAt, eventType, now))
         {
-            await PublishLimitEventAsync(eventType, entry, worstOpen, policy, new CiAccountSearch(roster, now), cancellationToken);
+            await PublishLimitEventAsync(eventType, entry, breach, policy, new CiAccountSearch(roster, now), cancellationToken);
         }
 
         List<CiRole> autoEligibleRoles = await AutoRotatableRolesAsync(entry, policy, cancellationToken);
@@ -115,7 +112,7 @@ internal sealed partial class CiFailoverRunner(
             return null;
         }
 
-        if (!_latches.TryBeginAutoRotation(account.Value, worstOpen.Label, worstOpen.ResetsAt, now))
+        if (!_latches.TryBeginAutoRotation(account.Value, breach.WindowLabel, breach.ResetsAt, now))
         {
             return null;
         }
@@ -125,8 +122,8 @@ internal sealed partial class CiFailoverRunner(
         {
             result = await SmartRotateAsync(
                 new SmartRotateRequest(
-                    AvoidLiveHolders: policy.AvoidLocalLiveHolders,
-                    AllowLiveOverlap: !policy.AvoidLocalLiveHolders,
+                    AvoidLiveHolders: true,
+                    AllowLiveOverlap: policy.AllowOverlapFallback,
                     RequeueFailedRuns: policy.RequeueLimitFailedRuns,
                     DryRun: false,
                     Force: true,
@@ -139,8 +136,14 @@ internal sealed partial class CiFailoverRunner(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            _latches.RecordAutoRotationOutcome(account.Value, worstOpen.Label, worstOpen.ResetsAt, succeeded: false, now);
+            _latches.RecordAutoRotationOutcome(account.Value, breach.WindowLabel, breach.ResetsAt, succeeded: false, now);
+            PublishFailure(account, exception.GetType().Name, failed: 1);
             throw;
+        }
+
+        if (result.Refusal is not null || result.Failed > 0)
+        {
+            PublishFailure(account, result.Refusal, result.Failed);
         }
 
         bool succeeded = RotatedEveryRole(result);
@@ -150,11 +153,20 @@ internal sealed partial class CiFailoverRunner(
         }
         else
         {
-            _latches.RecordAutoRotationOutcome(account.Value, worstOpen.Label, worstOpen.ResetsAt, succeeded, now);
+            _latches.RecordAutoRotationOutcome(account.Value, breach.WindowLabel, breach.ResetsAt, succeeded, now);
         }
 
         return result;
     }
+
+    private void PublishFailure(AccountEmail account, string? refusal, int failed) =>
+        _ = signals.EventBus.Publish(AppEventTypes.CiRotationFailed, new JsonObject
+        {
+            ["account"] = account.Value,
+            ["trigger"] = AutoFailoverTrigger,
+            ["refusal"] = refusal,
+            ["failed"] = failed,
+        });
 
     private async Task<List<CiRole>> AutoRotatableRolesAsync(
         RosterEntry entry,
@@ -267,7 +279,7 @@ internal sealed partial class CiFailoverRunner(
     private async Task PublishLimitEventAsync(
         string eventType,
         RosterEntry entry,
-        UsageLimit limit,
+        ThresholdBreach limit,
         CiAutomationOptions policy,
         CiAccountSearch search,
         CancellationToken cancellationToken)
@@ -284,8 +296,8 @@ internal sealed partial class CiFailoverRunner(
         {
             ["account"] = entry.Email.Value,
             ["percent"] = limit.Percent,
-            ["threshold"] = policy.RotateThresholdPercent,
-            ["window"] = limit.Label,
+            ["threshold"] = limit.ThresholdPercent,
+            ["window"] = limit.WindowLabel,
             ["roles"] = new JsonArray([.. entry.CiRoles.Select(static assignment => (JsonNode)assignment.Role.Prefix)]),
             ["nextCiPick"] = nextPick?.Value,
             ["apiKeyAutoRotationEnabled"] = policy.ApiKeyAutoRotationEnabled,
@@ -297,6 +309,16 @@ internal sealed partial class CiFailoverRunner(
     {
         DateTimeOffset now = ci.Clock.GetUtcNow();
         CiAutomationOptions policy = Policy;
+        if (string.Equals(trigger, AutoFailoverTrigger, StringComparison.Ordinal))
+        {
+            request = request with
+            {
+                AllowLiveOverlap = request.AllowLiveOverlap && policy.AllowOverlapFallback,
+                AllowTokenWrites = request.AllowTokenWrites && policy.OAuthCiAutoRotationEnabled,
+                AllowKeyWrites = request.AllowKeyWrites && policy.ApiKeyAutoRotationEnabled,
+            };
+        }
+
         Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
         IReadOnlyList<FleetHolder> activeHolders = await holderReader.ReadActiveHoldersAsync(cancellationToken);
         bool avoidLive = !request.AllowLiveOverlap && (request.AvoidLiveHolders ?? policy.AvoidLocalLiveHolders);
@@ -517,20 +539,33 @@ internal sealed partial class CiFailoverRunner(
                 Refuse(context.Request, "LiveHolderConflict", conflict, requested) with { ActiveHolders = heldOn });
         }
 
-        AccountEmail? next = await SelectNextCiAccountAsync(
+        ProactiveSelectionResult selection = await SelectCiTargetAsync(
             search with
             {
                 Excluded = plan.Targets.SelectMany(static target => target.Holders).Select(static holder => holder.Email).ToHashSet(),
                 RequireKey = plan.KeyRoles.Count > 0,
                 RequireToken = plan.WritesToken,
             },
+            context.Policy,
+            allowOverlapFallback: context.IsAutoFailover && context.Request.AllowLiveOverlap,
             cancellationToken);
-        return next is AccountEmail found
+        if (context.IsAutoFailover && (!selection.Found || selection.UsedOverlapFallback))
+        {
+            _ = signals.EventBus.Publish(selection.Found ? AppEventTypes.OverlapFallbackUsed : AppEventTypes.FleetExhausted, new JsonObject
+            {
+                ["account"] = context.Request.SourceAccount?.Value,
+                ["targetAccount"] = selection.TargetAccount?.Value,
+                ["trigger"] = context.Trigger,
+                ["reason"] = selection.Reason,
+            });
+        }
+
+        return selection.TargetAccount is AccountEmail found
             ? Result<AccountEmail, SmartRotateResult>.Success(found)
             : Result<AccountEmail, SmartRotateResult>.Failure(Refuse(
                 context.Request,
                 "NoEligibleCiAccount",
-                "No eligible non-local burn-order account with stored CI credentials is available for rotation.",
+                selection.Reason,
                 skippedRoles: plan.RolePrefixes));
     }
 

@@ -352,10 +352,16 @@ internal static partial class AutomationEndpoints
         }
 
         IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(candidates, holders, now, spareRules.Burn);
-        BurnRankedAccount? localPick = ranked.FirstOrDefault(static item => item.Standing == AvailabilityStanding.Usable && !item.IsHeldLiveOnOnlineSide)
-            ?? ranked.FirstOrDefault(static item => item.Standing == AvailabilityStanding.Usable);
-
-        HashSet<AccountEmail> excludeLocal = localPick is null ? [] : [localPick.Candidate.Email];
+        LocalAutomationOptions local = runtimeConfig.LocalAutomation;
+        AccountEmail? localPick = ProactiveRotationPolicy.SelectLocalTarget(new LocalSelectionRequest(
+            candidates,
+            holders,
+            now,
+            local.FiveHourThresholdPercent,
+            local.SevenDayThresholdPercent,
+            Excluded: roster.Entries.Where(static entry => entry.BacksCiRole).Select(static entry => entry.Email).ToHashSet(),
+            BurnPolicy: spareRules.Burn)).TargetAccount;
+        HashSet<AccountEmail> excludeLocal = localPick is AccountEmail selected ? [selected] : [];
 
         CiAccountSearch search = new(roster, now) { ActiveHolders = holders, ConflictPolicy = spareRules.Conflict };
         AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(search with { Excluded = excludeLocal }, cancellationToken)
@@ -366,13 +372,15 @@ internal static partial class AutomationEndpoints
         return Results.Ok(new
         {
             computedAt = now,
-            nextLocalPick = localPick?.Candidate.Email.Value,
+            nextLocalPick = localPick?.Value,
             nextCiPick = nextCiPick?.Value,
             burnNow = ranked.Where(static r => r.IsBurnNow).Select(static r => r.Candidate.Email.Value).ToList(),
             policy = new
             {
                 burnNowWindowHours = policy.BurnNowWindowHours,
                 rotateThresholdPercent = policy.RotateThresholdPercent,
+                fiveHourThresholdPercent = policy.EffectiveFiveHourThresholdPercent,
+                sevenDayThresholdPercent = policy.EffectiveSevenDayThresholdPercent,
                 avoidLocalLiveHolders = policy.AvoidLocalLiveHolders,
             },
             ranked = ranked.Select(static item => new

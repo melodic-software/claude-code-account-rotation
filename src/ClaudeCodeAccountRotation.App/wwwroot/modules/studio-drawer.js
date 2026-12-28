@@ -10,9 +10,11 @@ import {
 import { passState, pluralize } from "./domain.js";
 import { icon } from "./icons.js";
 import {
+  CI_POLICY_RANGES,
   DEFAULT_ACCENT_HUE,
   DEFAULT_AUTOMATION_POLICY,
   DEFAULT_RADIUS_LG,
+  LOCAL_POLICY_RANGES,
   parseAutomationPolicy,
   uiPreferencesFromState,
 } from "./store.js";
@@ -253,7 +255,25 @@ const PRESETS = [
   ["high-contrast", "High-contrast ops", PRESET_HUE_HIGH_CONTRAST],
 ];
 
-const POLICY_TOGGLES = [
+const CI_SLIDERS = [
+  ["rotateThresholdPercent", "ci-threshold", "CI default threshold", "%"],
+  ["fiveHourThresholdPercent", "ci-five-hour", "CI 5-hour threshold", "%", "5-hour"],
+  ["sevenDayThresholdPercent", "ci-seven-day", "CI 7-day threshold", "%", "7-day"],
+  ["staleThresholdMinutes", "stale-min", "Stale warning after", "m"],
+  ["burnNowWindowHours", "burn-hours", "Burn-now urgency window", "h"],
+];
+const CI_AUTOMATION_SLIDERS = [
+  ["overlapMaxUsedPercent", "ci-overlap", "CI overlap ceiling", "%"],
+  ["activeRefreshIntervalMinutes", "ci-interval", "CI refresh interval", "m"],
+];
+const LOCAL_SLIDERS = [
+  ["fiveHourThresholdPercent", "local-five-hour", "Local 5-hour threshold", "%"],
+  ["sevenDayThresholdPercent", "local-seven-day", "Local 7-day threshold", "%"],
+  ["activeRefreshIntervalMinutes", "local-interval", "Local refresh interval", "m"],
+  ["cooldownMinutes", "local-cooldown", "Cooldown per side", "m"],
+];
+
+const CI_TOGGLES = [
   [
     "avoidLocalLiveHolders",
     "Avoid live local holders in CI",
@@ -269,6 +289,39 @@ const POLICY_TOGGLES = [
     "requeueLimitFailedRuns",
     "Auto-requeue limit-failed runs",
     "Re-run org Actions killed by 429 after failover",
+  ],
+  [
+    "activeRefreshEnabled",
+    "Refresh active accounts",
+    "Check CI holders and sides without recent usage.",
+  ],
+  [
+    "allowOverlapFallback",
+    "Allow CI overlap fallback",
+    "When no spare qualifies, allow a live account below the ceiling.",
+  ],
+  ["allowMcpSmartRotate", "Allow MCP CI rotation", "Permit smart_rotate_ci to move CI roles."],
+];
+const LOCAL_TOGGLES = [
+  [
+    "enabled",
+    "Auto-switch local sides",
+    "Refresh active accounts and switch to a free account at either threshold.",
+  ],
+  [
+    "includeRemotePeers",
+    "Include remote sides",
+    "Extend automatic switching to online peers with full operator access.",
+  ],
+  [
+    "allowMcpLocalSwitch",
+    "Allow MCP side switches",
+    "Permit switch_side to execute a switch. Previews are always available.",
+  ],
+  [
+    "allowMcpPolicyUpdates",
+    "Allow MCP policy changes",
+    "Permit update_automation_policy to edit these settings.",
   ],
 ];
 
@@ -325,6 +378,7 @@ function buildRangeControl(options) {
   wrap.appendChild(input);
   return {
     node: wrap,
+    head,
     sync(value) {
       const text = String(value);
       if (String(input.value) !== text) {
@@ -382,7 +436,6 @@ export function createStudioDrawer(host, options = {}) {
   let policy = parseAutomationPolicy(DEFAULT_AUTOMATION_POLICY);
   let savedPolicy = parseAutomationPolicy(DEFAULT_AUTOMATION_POLICY);
   let uiDirty = false;
-  const dirtyPolicyKeys = new Set();
   /** @type {any} */
   let lastState = null;
   /** @type {any} */
@@ -404,7 +457,7 @@ export function createStudioDrawer(host, options = {}) {
   const lifecycle = typeof AbortController === "function" ? new AbortController() : null;
 
   function syncDirtyUi() {
-    const policyDirty = dirtyPolicyKeys.size > 0;
+    const policyDirty = isPolicyDirty();
     const anyDirty = uiDirty || policyDirty;
     if (dirtyPill) {
       dirtyPill.hidden = !policyDirty;
@@ -489,14 +542,12 @@ export function createStudioDrawer(host, options = {}) {
 
   function buildExportJson(state, currentPolicy) {
     const parsedPolicy = parseAutomationPolicy(currentPolicy);
-    const { webhookUrl, ...restPolicy } = parsedPolicy;
+    const { webhookUrl, localAutomation, ...ciAutomation } = parsedPolicy;
     return JSON.stringify(
       {
         ui: uiPreferencesFromState(state || {}),
-        ciAutomation: {
-          ...restPolicy,
-          webhookConfigured: Boolean(webhookUrl),
-        },
+        ciAutomation,
+        localAutomation,
       },
       null,
       2,
@@ -601,63 +652,64 @@ export function createStudioDrawer(host, options = {}) {
     return appearance;
   }
 
-  function buildThresholdsSection(refs) {
-    const thresholds = el("section", "studio-section");
-    thresholds.appendChild(el("h3", "studio-section-title", "Policy thresholds"));
-
-    refs.rotateThresholdPercent = buildRangeControl({
-      id: "studio-ci-threshold",
-      label: "CI rotate threshold",
-      min: 70,
-      max: 100,
-      unit: "%",
-      onInput: (rotateThresholdPercent) => updatePolicy({ rotateThresholdPercent }),
-    });
-    thresholds.appendChild(refs.rotateThresholdPercent.node);
-
-    refs.staleThresholdMinutes = buildRangeControl({
-      id: "studio-stale-min",
-      label: "Stale warning after",
-      min: 5,
-      max: 1440,
-      unit: "m",
-      onInput: (staleThresholdMinutes) => updatePolicy({ staleThresholdMinutes }),
-    });
-    thresholds.appendChild(refs.staleThresholdMinutes.node);
-
-    refs.burnNowWindowHours = buildRangeControl({
-      id: "studio-burn-hours",
-      label: "Burn-now urgency window",
-      min: 1,
-      max: 168,
-      unit: "h",
-      onInput: (burnNowWindowHours) => updatePolicy({ burnNowWindowHours }),
-    });
-    thresholds.appendChild(refs.burnNowWindowHours.node);
-    return thresholds;
+  function buildPolicySection(refs, title, sliders, toggles, local = false) {
+    const section = el("section", "studio-section");
+    section.appendChild(el("h3", "studio-section-title", title));
+    const ranges = local ? LOCAL_POLICY_RANGES : CI_POLICY_RANGES;
+    const current = () => (local ? policy.localAutomation : policy);
+    const change = (key, value) =>
+      updatePolicy(local ? { localAutomation: { [key]: value } } : { [key]: value });
+    for (const [key, name, label, unit, override] of sliders) {
+      const slider = buildRangeControl({
+        id: `studio-${name}`,
+        label,
+        ...ranges[key],
+        unit,
+        onInput: (value) => change(key, value),
+      });
+      section.appendChild(slider.node);
+      const reset = override
+        ? actionButton("Use CI default", "btn quiet sm", () => change(key, null))
+        : null;
+      if (reset) {
+        reset.setAttribute("aria-label", `Use CI default for ${override} threshold`);
+        slider.head.appendChild(reset);
+      }
+      refs.policySync.add(() => {
+        const value = current()[key];
+        slider.sync(value ?? policy.rotateThresholdPercent);
+        if (reset) {
+          reset.disabled = value == null;
+          reset.textContent = value == null ? "CI default" : "Use CI default";
+        }
+      });
+    }
+    for (const [key, title, sub] of toggles) {
+      const row = buildSwitchRow({
+        id: key,
+        title,
+        sub,
+        onToggle: () => change(key, !current()[key]),
+      });
+      refs.policySync.add(() => row.sync(current()[key]));
+      section.appendChild(row.node);
+    }
+    return section;
   }
 
   function ensureBody() {
     if (!bodyEl || (controls && bodyEl.children.length)) {
       return;
     }
-    const refs = { switches: new Map() };
+    const refs = { policySync: new Set() };
     bodyEl.appendChild(buildAppearanceSection(refs));
-    bodyEl.appendChild(buildThresholdsSection(refs));
-
-    const automation = el("section", "studio-section");
-    automation.appendChild(el("h3", "studio-section-title", "CI automation & guard toggles"));
-    for (const [key, title, sub] of POLICY_TOGGLES) {
-      const row = buildSwitchRow({
-        id: key,
-        title,
-        sub,
-        onToggle: () => updatePolicy({ [key]: !policy[key] }),
-      });
-      refs.switches.set(key, row);
-      automation.appendChild(row.node);
-    }
-    bodyEl.appendChild(automation);
+    bodyEl.appendChild(buildPolicySection(refs, "Policy thresholds", CI_SLIDERS, []));
+    bodyEl.appendChild(
+      buildPolicySection(refs, "CI automation", CI_AUTOMATION_SLIDERS, CI_TOGGLES),
+    );
+    bodyEl.appendChild(
+      buildPolicySection(refs, "Local automation", LOCAL_SLIDERS, LOCAL_TOGGLES, true),
+    );
 
     const interaction = el("section", "studio-section");
     interaction.appendChild(el("h3", "studio-section-title", "Accessibility & shortcuts"));
@@ -695,15 +747,6 @@ export function createStudioDrawer(host, options = {}) {
     controls.keyboardShortcuts?.sync(state.keyboardShortcuts ?? true);
   }
 
-  function syncPolicyControls() {
-    controls.rotateThresholdPercent.sync(policy.rotateThresholdPercent);
-    controls.staleThresholdMinutes.sync(policy.staleThresholdMinutes);
-    controls.burnNowWindowHours.sync(policy.burnNowWindowHours);
-    for (const [key, row] of controls.switches) {
-      row.sync(policy[key]);
-    }
-  }
-
   function syncBody(state) {
     if (!bodyEl || !state) {
       return;
@@ -713,28 +756,29 @@ export function createStudioDrawer(host, options = {}) {
       return;
     }
     syncAppearanceControls(state);
-    syncPolicyControls();
+    for (const sync of controls.policySync) {
+      sync();
+    }
     syncDirtyUi();
     controls.jsonPre.textContent = buildExportJson(state, policy);
   }
 
-  function reconcileSavedPolicy(sentPolicy) {
-    savedPolicy = parseAutomationPolicy({ ...savedPolicy, ...sentPolicy });
-    for (const key of Object.keys(sentPolicy)) {
-      if (policy[key] === sentPolicy[key]) {
-        dirtyPolicyKeys.delete(key);
-      }
-    }
+  function mergePolicy(base, patch) {
+    return parseAutomationPolicy({
+      ...base,
+      ...patch,
+      localAutomation: { ...base.localAutomation, ...patch.localAutomation },
+    });
   }
 
   async function handleSaveServer() {
     if (typeof onSaveServer !== "function") {
       return;
     }
-    const sendUi = uiDirty || dirtyPolicyKeys.size === 0;
+    const changes = getPolicyPatch();
+    const policyPatch = Object.keys(changes).length ? changes : null;
+    const sendUi = uiDirty || !policyPatch;
     const uiPayload = sendUi ? uiPreferencesFromState(lastState) : null;
-    const policyPatch = dirtyPolicyKeys.size > 0 ? getPolicyPatch() : null;
-    const sentPolicy = policyPatch ? { ...policyPatch } : null;
     const { clearUi, clearPolicy } = resolveSaveFlags(
       await onSaveServer(uiPayload, policyPatch),
       sendUi,
@@ -742,8 +786,8 @@ export function createStudioDrawer(host, options = {}) {
     if (clearUi) {
       uiDirty = false;
     }
-    if (clearPolicy && sentPolicy) {
-      reconcileSavedPolicy(sentPolicy);
+    if (clearPolicy && policyPatch) {
+      savedPolicy = mergePolicy(savedPolicy, policyPatch);
     }
     syncDirtyUi();
   }
@@ -755,21 +799,22 @@ export function createStudioDrawer(host, options = {}) {
   }
 
   function getPolicyPatch() {
-    const patch = {};
-    for (const key of dirtyPolicyKeys) {
-      patch[key] = policy[key];
-    }
-    return patch;
+    const { localAutomation, webhookUrl, webhookConfigured, ...ci } = policy;
+    const patch = Object.fromEntries(
+      Object.entries(ci).filter(([key, value]) => value !== savedPolicy[key]),
+    );
+    const local = Object.entries(localAutomation).filter(
+      ([key, value]) => value !== savedPolicy.localAutomation[key],
+    );
+    return local.length ? { ...patch, localAutomation: Object.fromEntries(local) } : patch;
+  }
+
+  function isPolicyDirty() {
+    return Object.keys(getPolicyPatch()).length > 0;
   }
 
   function updatePolicy(patch) {
-    const next = parseAutomationPolicy({ ...policy, ...patch });
-    for (const key of Object.keys(patch || {})) {
-      if (Object.hasOwn(next, key)) {
-        dirtyPolicyKeys.add(key);
-      }
-    }
-    policy = next;
+    policy = mergePolicy(policy, patch);
     syncDirtyUi();
     if (openState && lastState) {
       syncBody(lastState);
@@ -803,7 +848,7 @@ export function createStudioDrawer(host, options = {}) {
     openState = true;
     render(state || lastState);
     closeBtn?.focus?.({ preventScroll: true });
-    if (typeof api?.fetchAutomationSettings === "function" && dirtyPolicyKeys.size === 0) {
+    if (typeof api?.fetchAutomationSettings === "function" && !isPolicyDirty()) {
       void api
         .fetchAutomationSettings()
         .then((res) => {
@@ -819,7 +864,7 @@ export function createStudioDrawer(host, options = {}) {
     if (!openState) {
       return;
     }
-    if (!closeOpts.force && dirtyPolicyKeys.size > 0) {
+    if (!closeOpts.force && isPolicyDirty()) {
       const ask = api?.confirm || confirmAction;
       const discard = await ask({
         title: "Discard unsaved policy changes?",
@@ -831,7 +876,6 @@ export function createStudioDrawer(host, options = {}) {
         return;
       }
       policy = parseAutomationPolicy(savedPolicy);
-      dirtyPolicyKeys.clear();
       syncDirtyUi();
       onPolicyChange?.(policy);
     }
@@ -843,14 +887,11 @@ export function createStudioDrawer(host, options = {}) {
   }
 
   function setPolicy(nextPolicy, opts = {}) {
-    if (opts.fromServer && dirtyPolicyKeys.size > 0) {
+    if (opts.fromServer && isPolicyDirty()) {
       return false;
     }
     policy = parseAutomationPolicy(nextPolicy);
-    if (opts.fromServer) {
-      savedPolicy = parseAutomationPolicy(policy);
-      dirtyPolicyKeys.clear();
-    }
+    savedPolicy = parseAutomationPolicy(policy);
     syncDirtyUi();
     if (openState && lastState) {
       syncBody(lastState);
@@ -894,7 +935,7 @@ export function createStudioDrawer(host, options = {}) {
     destroy,
     isOpen: () => openState,
     isUiDirty: () => uiDirty,
-    isPolicyDirty: () => dirtyPolicyKeys.size > 0,
+    isPolicyDirty,
     getPolicy: () => policy,
     getPolicyPatch,
     setPolicy,

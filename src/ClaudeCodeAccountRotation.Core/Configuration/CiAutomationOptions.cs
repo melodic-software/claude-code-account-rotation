@@ -9,13 +9,35 @@ public sealed record CiAutomationOptions(
     int StaleThresholdMinutes = CiAutomationOptions.DefaultStaleThresholdMinutes,
     int BurnNowWindowHours = CiAutomationOptions.DefaultBurnNowWindowHours,
     string? WebhookEndpoint = null,
-    bool AllowMcpSmartRotate = false)
+    bool AllowMcpSmartRotate = false,
+    int? FiveHourThresholdPercent = null,
+    int? SevenDayThresholdPercent = null,
+    bool AllowOverlapFallback = false,
+    int OverlapMaxUsedPercent = CiAutomationOptions.DefaultOverlapMaxUsedPercent,
+    bool ActiveRefreshEnabled = false,
+    int ActiveRefreshIntervalMinutes = CiAutomationOptions.DefaultActiveRefreshIntervalMinutes)
 {
     public const int DefaultRotateThresholdPercent = 95;
 
     public const int MinRotateThresholdPercent = 70;
 
     public const int MaxRotateThresholdPercent = 100;
+
+    public const int DefaultFiveHourThresholdPercent = 88;
+
+    public const int DefaultSevenDayThresholdPercent = 94;
+
+    public const int DefaultOverlapMaxUsedPercent = 96;
+
+    public const int MinOverlapMaxUsedPercent = 80;
+
+    public const int MaxOverlapMaxUsedPercent = 99;
+
+    public const int DefaultActiveRefreshIntervalMinutes = 5;
+
+    public const int MinActiveRefreshIntervalMinutes = 2;
+
+    public const int MaxActiveRefreshIntervalMinutes = 60;
 
     public const int DefaultStaleThresholdMinutes = 30;
 
@@ -34,6 +56,10 @@ public sealed record CiAutomationOptions(
     public const string DefaultCreditStopArtifactPrefix = DefaultCreditStopReason + "-";
 
     public static CiAutomationOptions Default { get; } = new();
+
+    public int EffectiveFiveHourThresholdPercent => FiveHourThresholdPercent ?? RotateThresholdPercent;
+
+    public int EffectiveSevenDayThresholdPercent => SevenDayThresholdPercent ?? RotateThresholdPercent;
 
     public static string CreditStopMarkerNameFor(string secretName) => DefaultCreditStopArtifactPrefix + secretName;
 

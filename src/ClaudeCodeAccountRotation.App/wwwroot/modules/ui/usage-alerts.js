@@ -2,9 +2,9 @@ import { confirmAction, el } from "../dom.js";
 import { pluralize } from "../domain.js";
 import { icon } from "../icons.js";
 import { alertLines, alertRole, bestSpareActions, refused, roleTitle } from "../roles.js";
+import { ciThresholds } from "../store.js";
 import { usageAlertKey } from "./change-tracker.js";
 
-const DEFAULT_ROTATE_THRESHOLD = 95;
 const MAX_INLINE_ALERT_ROLES = 2;
 const DEFAULT_WEEKLY_THRESHOLDS = [70, 90];
 const DEFAULT_SESSION_THRESHOLDS = [50, 75];
@@ -18,14 +18,14 @@ function formatThresholdPair(pair, fallback) {
 
 export function buildSmartRotateConfirmBody(options) {
   const { count, targetAccount, policy, dashboard } = options || {};
-  const threshold = policy?.rotateThresholdPercent ?? DEFAULT_ROTATE_THRESHOLD;
+  const { label } = ciThresholds(policy);
   const raw = dashboard?.alertThresholds;
   const weekly = formatThresholdPair(
     Array.isArray(raw) ? raw : (raw?.weekly ?? raw?.sevenDay),
     DEFAULT_WEEKLY_THRESHOLDS,
   );
   const session = formatThresholdPair(raw?.session ?? raw?.fiveHour, DEFAULT_SESSION_THRESHOLDS);
-  return `No CI role is at or above the ${threshold}% auto-rotate threshold yet (alerts warn earlier at ${weekly} 7-day and ${session} 5-hour). Force-rotate ${pluralize(count, "CI role")} now onto ${targetAccount}?`;
+  return `No CI role is at or above the ${label} auto-rotate threshold yet (alerts warn earlier at ${weekly} 7-day and ${session} 5-hour). Force-rotate ${pluralize(count, "CI role")} now onto ${targetAccount}?`;
 }
 
 export function buildSmartRotatePayload(alertEmail, alertRoles, extra = {}) {
@@ -124,15 +124,16 @@ function buildBusyAlertButton(options) {
   return btn;
 }
 
-function maxAlertPercentForAccount(dashboard, alertEmail) {
-  if (!alertEmail) {
-    return null;
-  }
+function belowCiThresholds(dashboard, alertEmail, policy) {
   const matches = (dashboard?.alerts || []).filter((item) => item.account === alertEmail);
-  if (!matches.length) {
-    return null;
-  }
-  return matches.reduce((worst, item) => Math.max(worst, Number(item.percent || 0)), 0);
+  const { five, seven } = ciThresholds(policy);
+  return (
+    matches.length > 0 &&
+    matches.every((item) => {
+      const threshold = item.window === "5-hour" ? five : seven;
+      return Number(item.percent || 0) < threshold;
+    })
+  );
 }
 
 function buildAlertSmartRotateButton(alert, dashboard, api, policy) {
@@ -147,10 +148,10 @@ function buildAlertSmartRotateButton(alert, dashboard, api, policy) {
     .map((role) => role.prefix || role.name || role.tokenSecret)
     .filter(Boolean);
   const smartKey = alertEmail ? `ci:smart-rotate:${alertEmail}` : "ci:smart-rotate";
-  const threshold = policy?.rotateThresholdPercent ?? DEFAULT_ROTATE_THRESHOLD;
-  const maxPct = maxAlertPercentForAccount(dashboard, alertEmail);
   const needsPreviewConfirm =
-    typeof api.send === "function" && maxPct !== null && maxPct < threshold;
+    typeof api.send === "function" &&
+    alertEmail &&
+    belowCiThresholds(dashboard, alertEmail, policy);
 
   return buildBusyAlertButton({
     cls: "btn primary sm",

@@ -1,6 +1,6 @@
 import { el, restoreFocus } from "../dom.js";
+import { ciThresholds } from "../store.js";
 
-const DEFAULT_ROTATE_THRESHOLD = 95;
 const DEFAULT_BURN_WINDOW_HOURS = 36;
 const DEFAULT_SESSION_WARN = 50;
 const DEFAULT_SESSION_CRIT = 75;
@@ -99,7 +99,7 @@ function readAlertPair(thresholds, fallbackWarn, fallbackCrit) {
 }
 
 export function buildThresholdsExplainer(policy, options = {}) {
-  const rotateThreshold = policy?.rotateThresholdPercent ?? DEFAULT_ROTATE_THRESHOLD;
+  const { label } = ciThresholds(policy);
   const burnWindow = policy?.burnNowWindowHours ?? DEFAULT_BURN_WINDOW_HOURS;
   const rawThresholds = options.alertThresholds ?? options.dashboard?.alertThresholds;
   const [sessionWarn, sessionCrit] = readAlertPair(
@@ -121,7 +121,7 @@ export function buildThresholdsExplainer(policy, options = {}) {
     lines: [
       `5-hour alerts: ${sessionWarn}% warn / ${sessionCrit}% crit`,
       `7-day alerts: ${weeklyWarn}% warn / ${weeklyCrit}% crit`,
-      `CI auto-rotate: ${rotateThreshold}%`,
+      `CI auto-rotate: ${label}`,
       `Burn now: at least 25% unused within ${burnWindow}h, or 30% behind weekly pace`,
     ],
     linkLabel: options.linkLabel,

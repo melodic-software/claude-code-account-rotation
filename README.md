@@ -34,16 +34,21 @@ Code session open on that side follows the switch on its next request. The [glos
   (`cmdkey /delete:<target>` on Windows; on Linux, unlock the keyring first, since `secret-tool
   clear` removes only unlocked items).
 - The tool identifies itself honestly on every request it makes.
-- Every subscription switch is a human click. A parked login's OAuth tokens are refreshed only
-  inside a usage read or switch that someone asked for, never on a timer.
-  [Usage alerts](#usage-alerts) are informational by default; their Move buttons act only on click.
-  Opt-in `apiKeyAutoRotation` (`enabled: false` by default) is scoped to **CI Console API keys**
-  (`*_CLAUDE_API_KEY`) and `METERED_API_KEYS_ENABLED` ([rules](#opt-in-ci-api-key-auto-rotation)),
-  never switching local CLI logins or refreshing OAuth tokens. Under `ciAutomation`, opt-in
-  `apiKeyAutoRotationEnabled`, `oauthCiAutoRotationEnabled`, and `allowMcpSmartRotate` default to
-  `false`, while `requeueLimitFailedRuns` defaults to `true` after any successful CI rotation
-  (manual or automatic) and `webhookUrl` / `observability.otlpEndpoint` default to `null`; opted-in
-  failover moves eligible CI roles only after a requested read, with no timer or local switch.
+- Automatic switching and scheduled usage reads are **off by default**. The leader watches
+  the statusline file without making a network request. Opting into `localAutomation.enabled` lets
+  one designated leader switch native and WSL sides at 88% of the 5-hour window or 94% of the
+  7-day window by default. It can also switch online `FullOperator` peers unless you turn off
+  `includeRemotePeers`. A switch affects open sessions and can restart Remote Control.
+- Local rotation or `ciAutomation.activeRefreshEnabled` turns on bounded reads of active accounts
+  every five minutes by default. The leader checks CI role holders and online sides with stale or
+  missing usage. A parked login backing CI may therefore refresh without a click. Idle spares
+  stay outside the scheduled pass. A 429 stops the pass and the existing lockout applies.
+- CI failover has separate opt-ins for OAuth tokens and Console keys. It prefers a spare below
+  both thresholds and outside live use. Only `allowOverlapFallback` permits automatic fallback
+  below a separate ceiling. A failed search leaves the role unchanged. The separate
+  [CI API key schedule](#opt-in-ci-api-key-auto-rotation) still handles credit stops.
+  Review the [automation settings](docs/automation-and-observability.md#proactive-rotation)
+  before enabling unattended switches, scheduled reads or MCP writes.
 - The live account on each side (Windows, and a WSL follower) is read through the unmodified
   `claude` binary: one `get_usage` control request over `--input-format stream-json`, which makes
   no model call, run under that side's own live config directory, from an empty folder in the
@@ -60,8 +65,8 @@ Code session open on that side follows the switch on its next request. The [glos
   with the reason), goes to the undocumented usage endpoint with the tool's own User-Agent, which
   no Anthropic statement allows or forbids. A binary that sent its own request and then failed
   makes that turn two requests. It reads when the dashboard is opened, Refresh is pressed, the
-  rate-limit stop hook fires, or `--read-ci-usage` asks, at most once a minute per account. No
-  account is read on a timer. It reads GitHub only through `gh api`, with gh's
+  rate-limit stop hook fires, `--read-ci-usage` asks, or the opt-in active pass runs, at most once a minute
+  per account. It reads GitHub only through `gh api`, with gh's
   own User-Agent and sign-in, and only when you click Load lane catalog, Check roles, Generate CI
   token, Assign to role (or an alert's Move button), Assign roles' Apply, Push API key, or a
   kill switch's Stop or Start, when the opt-in `apiKeyAutoRotation` described above runs a check,
@@ -161,9 +166,9 @@ its terms at any time.
 - [ ] Sign in through Claude Code's own login flow (`claude auth login`), never by pasting tokens
   taken from somewhere else: sign-in "must complete through Anthropic's own flow"
   ([legal page](https://code.claude.com/docs/en/legal-and-compliance)).
-- [ ] Switch by hand. Do not add automatic rotation at usage limits: limits "assume ordinary,
-  individual usage" ([legal page](https://code.claude.com/docs/en/legal-and-compliance)); see the
-  human-click bullet under [Posture](#posture).
+- [ ] Leave proactive rotation and scheduled refresh off unless you have reviewed the
+  [Posture](#posture) trade-offs and your account terms. Choose just one leader for remote
+  automation. Use `switch --dry-run` to inspect a selection before making a change.
 - [ ] Keep the tool's own User-Agent and never imitate Claude Code's: Anthropic has banned tools
   that spoofed the Claude Code client ([public report](https://x.com/trq212/status/2009689809875591565)).
 - [ ] Read usage only inside the read budget the [Posture](#posture) read bullet sets. The usage
@@ -191,10 +196,11 @@ its terms at any time.
 | --- | --- | --- |
 | Model inference outside `claude` | No | [Posture](#posture), first bullet |
 | Proxy between `claude` and Anthropic | No | [Posture](#posture), first bullet |
-| Background timer for reads, refreshes or switches | Usage reads and token refreshes: none. Opt-in `apiKeyAutoRotation` (off by default) polls `key-credit-stop-*` artifacts across `laneRepositories` (default 15 min) and rotates only CI Console API keys and `METERED_API_KEYS_ENABLED` under strict zero-billing checks; opt-in `ciAutomation.oauthCiAutoRotationEnabled` (off by default) acts only on explicit failover triggers or post-read alert events, never on a usage-polling timer, and never switches local CLI accounts | [Posture](#posture); [`ApiKeyAutoRotationSchedule.cs`](src/ClaudeCodeAccountRotation.App/Accounts/ApiKeyAutoRotationSchedule.cs), [`CiFailoverRunner.cs`](src/ClaudeCodeAccountRotation.App/Accounts/CiFailoverRunner.cs) |
-| Refreshes a parked token | Only inside a read or switch that someone asked for. A read refreshes it when its recorded expiry has passed, or once when the usage endpoint answers 401, followed by one retried read; a switch tries once more when earlier refreshes failed without a clear reason. Done under the tool's own write gate; a switch holds Claude Code's own refresh lock | [`QuotaRefresh.cs`](src/ClaudeCodeAccountRotation.App/Quota/QuotaRefresh.cs), [`OAuthRefreshLock.cs`](src/ClaudeCodeAccountRotation.App/Adapters/FileSystem/OAuthRefreshLock.cs) |
-| Usage reads | Bounded: at most once a minute per account, only on request or from the optional stop hook. The live account's through the unmodified `claude` binary, every other account's through the usage endpoint | [Posture](#posture), read bullets; [`RefreshBudget.cs`](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs), [`ClaudeCliUsageReader.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/ClaudeCliUsageReader.cs) |
-| Usage alerts | Information only by default (a line on the page and a desktop notification); opt-in `ciAutomation` failover may move eligible CI role secrets after a requested usage read crosses the configured threshold | [Usage alerts](#usage-alerts) |
+| Scheduled reads | Off by default. With local rotation or CI active refresh enabled, only CI holders and stale online sides enter the bounded pass | [ActiveUsageRefreshLoop.cs](src/ClaudeCodeAccountRotation.App/Quota/ActiveUsageRefreshLoop.cs) |
+| Proactive rotation | Off by default. Local and remote sides use disjoint spares and a per-side cooldown. CI has a separate opt-in overlap fallback. The CI key credit-stop schedule remains independent | [LocalAutoRotator.cs](src/ClaudeCodeAccountRotation.App/Switching/LocalAutoRotator.cs), [CiFailoverRunner.cs](src/ClaudeCodeAccountRotation.App/Accounts/CiFailoverRunner.cs) |
+| Refreshes a parked token | During a requested read or switch, an opted-in switch, or a scheduled read of a CI role holder. Idle spares receive no scheduled refresh | [QuotaRefresh.cs](src/ClaudeCodeAccountRotation.App/Quota/QuotaRefresh.cs), [OAuthRefreshLock.cs](src/ClaudeCodeAccountRotation.App/Adapters/FileSystem/OAuthRefreshLock.cs) |
+| Usage reads | Statusline observations are passive. Active reads use the existing one-minute per-account budget and respect rate-limit lockouts | [RefreshBudget.cs](src/ClaudeCodeAccountRotation.Core/Quota/RefreshBudget.cs) |
+| Usage alerts | Informational by default. Automation uses separate thresholds for the two windows | [Usage alerts](#usage-alerts) |
 | User-Agent | Its own on every Anthropic request; GitHub reads and writes go through `gh`, with gh's own | [`AnthropicEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicEndpoints.cs), [`GhProcess.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Process/GhProcess.cs) |
 | Admin API reads | Only on Check API key, with a stored Admin key: the organization's key list, metadata only, never a model call | [Posture](#posture); [`AnthropicAdminKeysClient.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicAdminKeysClient.cs) |
 | OAuth `client_id` for parked refreshes | Claude Code's public one | [Posture](#posture); [`AnthropicEndpoints.cs`](src/ClaudeCodeAccountRotation.App/Adapters/Http/AnthropicEndpoints.cs) |
@@ -397,9 +403,8 @@ refresh is already running).
 ## Usage alerts
 
 An account that backs a CI role spends its windows on CI runs as well as on your sessions, often
-while nobody is watching its card. The leader does not watch it either: no timer reads usage, so an
-alert comes only from a read that someone or the optional stop hook starts, and a window that has
-reset shows no figure until the next read. `claude-code-account-rotation --read-ci-usage` asks the
+while nobody is watching its card. Scheduled reads are optional. A window that has reset
+shows no figure until the next observation. `claude-code-account-rotation --read-ci-usage` asks the
 running instance to read every such account at once (`POST /api/refresh/ci-roles?wait=true`, with the headers
 `POST /api/shutdown` takes), for example when a CI run reports its subscription is warning. It is
 the same refresh pass the page starts, under the same once-a-minute budget and lockouts; an account
@@ -451,8 +456,9 @@ off the account instead, open Generate CI token on the account that is to take i
 The alerts are computed at the end of a full refresh pass (page open, Refresh) and of each
 CI-role pass, which only `--read-ci-usage` starts. The 10-second poll only shows the last result and its time, and a card's own
 Refresh usage leaves the alerts as they were. They use the figures the cards show, so a window
-that has reset since it was read raises nothing. No alert switches an account, moves a role, or
-sends anything off this machine by itself; only a click on a Move button moves a role.
+that has reset since it was read raises nothing. Alert buttons still require a click.
+[Proactive rotation](docs/automation-and-observability.md#proactive-rotation) acts independently
+on usage events when enabled.
 
 ## Remote Control after a switch
 
@@ -921,9 +927,9 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
 ## Automation API, CLI, MCP and observability
 
 See [docs/automation-and-observability.md](docs/automation-and-observability.md) for the CLI
-subcommands (`status`, `refresh`, `plan`, `rotate-ci`, `diagnostics`, `mcp`), embedded MCP server,
+subcommands (`status`, `refresh`, `plan`, `switch`, `automation`, `rotate-ci`, `diagnostics`, `mcp`), embedded MCP server,
 `/api/status` (`ETag`/`304`), `/api/recommendations`, `/api/diagnostics`, `/api/events`,
-`/api/settings/{ui,automation}`, `/api/ci/smart-rotate`, and the `observability`, `ciAutomation`,
+`/api/settings/{ui,automation}`, `/api/local/smart-switch`, `/api/ci/smart-rotate`, and the `observability`, `ciAutomation`, `localAutomation`,
 and `ui` blocks in `config.json`.
 
 ## Build

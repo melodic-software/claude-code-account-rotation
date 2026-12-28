@@ -29,11 +29,15 @@ public sealed record ClaudeCodeAccountRotationConfiguration(
     ObservabilityOptions? Observability = null,
     CiAutomationOptions? CiAutomation = null,
     UiPreferencesOptions? Ui = null,
-    IReadOnlyList<string>? TokenOnlyRolePrefixes = null)
+    IReadOnlyList<string>? TokenOnlyRolePrefixes = null,
+    LocalAutomationOptions? LocalAutomation = null,
+    string? LeaderInstanceFile = null)
 {
     public ObservabilityOptions EffectiveObservability => Observability ?? ObservabilityOptions.Default;
 
     public CiAutomationOptions EffectiveCiAutomation => CiAutomation ?? CiAutomationOptions.Default;
+
+    public LocalAutomationOptions EffectiveLocalAutomation => LocalAutomation ?? LocalAutomationOptions.Default;
 
     public UiPreferencesOptions EffectiveUi => Ui ?? UiPreferencesOptions.Default;
 }

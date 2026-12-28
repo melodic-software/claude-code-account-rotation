@@ -97,6 +97,7 @@ internal static class ConfigurationFile
             ("admittedRateLimitTiers", IsStringArray, "an array of strings"),
             ("observability", static node => ParseObservability(node) is not null, "an object with valid retention/export fields"),
             ("ciAutomation", static node => ParseCiAutomation(node) is not null, "an object with valid automation policy fields"),
+            ("localAutomation", static node => ParseLocalAutomation(node) is not null, "an object with valid local automation policy fields"),
             ("ui", static node => ParseUiPreferences(node) is not null, "an object with valid UI preference fields"),
         ];
         foreach ((string property, Func<JsonNode, bool> isValid, string expected) in shapes)
@@ -170,20 +171,9 @@ internal static class ConfigurationFile
                 ["hashAccountEmailsInMetrics"] = obs.HashAccountEmailsInMetrics,
             }
             : null,
-        ["ciAutomation"] = configuration.CiAutomation is CiAutomationOptions ci
-            ? new JsonObject
-            {
-                ["apiKeyAutoRotationEnabled"] = ci.ApiKeyAutoRotationEnabled,
-                ["oauthCiAutoRotationEnabled"] = ci.OAuthCiAutoRotationEnabled,
-                ["rotateThresholdPercent"] = ci.RotateThresholdPercent,
-                ["requeueLimitFailedRuns"] = ci.RequeueLimitFailedRuns,
-                ["avoidLocalLiveHolders"] = ci.AvoidLocalLiveHolders,
-                ["staleThresholdMinutes"] = ci.StaleThresholdMinutes,
-                ["burnNowWindowHours"] = ci.BurnNowWindowHours,
-                ["webhookUrl"] = ci.WebhookEndpoint,
-                ["allowMcpSmartRotate"] = ci.AllowMcpSmartRotate,
-            }
-            : null,
+        ["ciAutomation"] = configuration.CiAutomation is CiAutomationOptions ci ? ToJson(ci) : null,
+        ["localAutomation"] = configuration.LocalAutomation is LocalAutomationOptions local ? ToJson(local) : null,
+        ["leaderInstanceFile"] = configuration.LeaderInstanceFile,
         ["ui"] = configuration.Ui is UiPreferencesOptions ui
             ? new JsonObject
             {
@@ -196,6 +186,37 @@ internal static class ConfigurationFile
                 ["radiusLg"] = ui.RadiusLg,
             }
             : null,
+    };
+
+    internal static JsonObject ToJson(CiAutomationOptions ci) => new()
+    {
+        ["apiKeyAutoRotationEnabled"] = ci.ApiKeyAutoRotationEnabled,
+        ["oauthCiAutoRotationEnabled"] = ci.OAuthCiAutoRotationEnabled,
+        ["rotateThresholdPercent"] = ci.RotateThresholdPercent,
+        ["fiveHourThresholdPercent"] = ci.FiveHourThresholdPercent,
+        ["sevenDayThresholdPercent"] = ci.SevenDayThresholdPercent,
+        ["allowOverlapFallback"] = ci.AllowOverlapFallback,
+        ["overlapMaxUsedPercent"] = ci.OverlapMaxUsedPercent,
+        ["activeRefreshEnabled"] = ci.ActiveRefreshEnabled,
+        ["activeRefreshIntervalMinutes"] = ci.ActiveRefreshIntervalMinutes,
+        ["requeueLimitFailedRuns"] = ci.RequeueLimitFailedRuns,
+        ["avoidLocalLiveHolders"] = ci.AvoidLocalLiveHolders,
+        ["staleThresholdMinutes"] = ci.StaleThresholdMinutes,
+        ["burnNowWindowHours"] = ci.BurnNowWindowHours,
+        ["webhookUrl"] = ci.WebhookEndpoint,
+        ["allowMcpSmartRotate"] = ci.AllowMcpSmartRotate,
+    };
+
+    internal static JsonObject ToJson(LocalAutomationOptions local) => new()
+    {
+        ["enabled"] = local.Enabled,
+        ["fiveHourThresholdPercent"] = local.FiveHourThresholdPercent,
+        ["sevenDayThresholdPercent"] = local.SevenDayThresholdPercent,
+        ["activeRefreshIntervalMinutes"] = local.ActiveRefreshIntervalMinutes,
+        ["cooldownMinutes"] = local.CooldownMinutes,
+        ["includeRemotePeers"] = local.IncludeRemotePeers,
+        ["allowMcpLocalSwitch"] = local.AllowMcpLocalSwitch,
+        ["allowMcpPolicyUpdates"] = local.AllowMcpPolicyUpdates,
     };
 
     private static JsonArray PeersToJson(IReadOnlyList<PeerConfiguration>? peers)
@@ -271,7 +292,9 @@ internal static class ConfigurationFile
             Observability: raw["observability"] is JsonNode obsNode ? ParseObservability(obsNode) : defaults.Observability,
             CiAutomation: raw["ciAutomation"] is JsonNode ciNode ? ParseCiAutomation(ciNode) : defaults.CiAutomation,
             Ui: raw["ui"] is JsonNode uiNode ? ParseUiPreferences(uiNode) : defaults.Ui,
-            TokenOnlyRolePrefixes: TrimmedRawStringList(raw, "tokenOnlyRolePrefixes") ?? defaults.TokenOnlyRolePrefixes);
+            TokenOnlyRolePrefixes: TrimmedRawStringList(raw, "tokenOnlyRolePrefixes") ?? defaults.TokenOnlyRolePrefixes,
+            LocalAutomation: raw["localAutomation"] is JsonNode localNode ? ParseLocalAutomation(localNode) : defaults.LocalAutomation,
+            LeaderInstanceFile: Text(raw, "leaderInstanceFile") ?? defaults.LeaderInstanceFile);
     }
 
     private static bool IsStringArray(JsonNode node) =>
@@ -351,7 +374,7 @@ internal static class ConfigurationFile
             hashEmails);
     }
 
-    private static CiAutomationOptions? ParseCiAutomation(JsonNode node)
+    internal static CiAutomationOptions? ParseCiAutomation(JsonNode node)
     {
         if (node is not JsonObject settings)
         {
@@ -361,6 +384,12 @@ internal static class ConfigurationFile
         if (!TryOptionalBool(settings, "apiKeyAutoRotationEnabled", defaultValue: false, out bool apiKeyAuto)
             || !TryOptionalBool(settings, "oauthCiAutoRotationEnabled", defaultValue: false, out bool oauthAuto)
             || !TryOptionalInt32(settings, "rotateThresholdPercent", CiAutomationOptions.DefaultRotateThresholdPercent, out int threshold)
+            || !TryOptionalNullableInt32(settings, "fiveHourThresholdPercent", defaultValue: null, out int? fiveHourThreshold)
+            || !TryOptionalNullableInt32(settings, "sevenDayThresholdPercent", defaultValue: null, out int? sevenDayThreshold)
+            || !TryOptionalBool(settings, "allowOverlapFallback", defaultValue: false, out bool allowOverlapFallback)
+            || !TryOptionalInt32(settings, "overlapMaxUsedPercent", CiAutomationOptions.DefaultOverlapMaxUsedPercent, out int overlapMaxUsed)
+            || !TryOptionalBool(settings, "activeRefreshEnabled", defaultValue: false, out bool activeRefreshEnabled)
+            || !TryOptionalInt32(settings, "activeRefreshIntervalMinutes", CiAutomationOptions.DefaultActiveRefreshIntervalMinutes, out int activeRefreshMinutes)
             || !TryOptionalBool(settings, "requeueLimitFailedRuns", defaultValue: true, out bool requeue)
             || !TryOptionalBool(settings, "avoidLocalLiveHolders", defaultValue: true, out bool avoidLocal)
             || !TryOptionalInt32(settings, "staleThresholdMinutes", CiAutomationOptions.DefaultStaleThresholdMinutes, out int staleMinutes)
@@ -380,7 +409,60 @@ internal static class ConfigurationFile
             staleMinutes,
             burnHours,
             string.IsNullOrWhiteSpace(webhookUrl) ? null : webhookUrl.Trim(),
-            allowMcpSmartRotate);
+            allowMcpSmartRotate,
+            fiveHourThreshold,
+            sevenDayThreshold,
+            allowOverlapFallback,
+            overlapMaxUsed,
+            activeRefreshEnabled,
+            activeRefreshMinutes);
+    }
+
+    internal static LocalAutomationOptions? ParseLocalAutomation(JsonNode node)
+    {
+        if (node is not JsonObject settings)
+        {
+            return null;
+        }
+
+        if (!TryOptionalBool(settings, "enabled", defaultValue: false, out bool enabled)
+            || !TryOptionalInt32(settings, "fiveHourThresholdPercent", LocalAutomationOptions.DefaultFiveHourThresholdPercent, out int fiveHourThreshold)
+            || !TryOptionalInt32(settings, "sevenDayThresholdPercent", LocalAutomationOptions.DefaultSevenDayThresholdPercent, out int sevenDayThreshold)
+            || !TryOptionalInt32(settings, "activeRefreshIntervalMinutes", LocalAutomationOptions.DefaultActiveRefreshIntervalMinutes, out int activeRefreshMinutes)
+            || !TryOptionalInt32(settings, "cooldownMinutes", LocalAutomationOptions.DefaultCooldownMinutes, out int cooldownMinutes)
+            || !TryOptionalBool(settings, "includeRemotePeers", defaultValue: true, out bool includeRemotePeers)
+            || !TryOptionalBool(settings, "allowMcpLocalSwitch", defaultValue: false, out bool allowMcpLocalSwitch)
+            || !TryOptionalBool(settings, "allowMcpPolicyUpdates", defaultValue: false, out bool allowMcpPolicyUpdates))
+        {
+            return null;
+        }
+
+        return new LocalAutomationOptions(
+            enabled,
+            fiveHourThreshold,
+            sevenDayThreshold,
+            activeRefreshMinutes,
+            cooldownMinutes,
+            includeRemotePeers,
+            allowMcpLocalSwitch,
+            allowMcpPolicyUpdates);
+    }
+
+    private static bool TryOptionalNullableInt32(JsonObject obj, string key, int? defaultValue, out int? value)
+    {
+        value = defaultValue;
+        if (!obj.TryGetPropertyValue(key, out JsonNode? node) || node is null)
+        {
+            return true;
+        }
+
+        if (node is JsonValue jsonValue && jsonValue.TryGetValue(out int parsed))
+        {
+            value = parsed;
+            return true;
+        }
+
+        return false;
     }
 
     private static UiPreferencesOptions? ParseUiPreferences(JsonNode node)

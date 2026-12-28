@@ -13,9 +13,11 @@ Source: [Program.cs](src/ClaudeCodeAccountRotation.App/Program.cs), [StartupArgu
 | `claude-code-account-rotation status [--json]` | Reads `GET /api/status` from the running leader and prints a concise fleet status summary (or raw JSON) |
 | `claude-code-account-rotation refresh [--account <email>] [--machine <id>] [--wait]` | Triggers a bounded usage refresh pass (all, one account, or one paired machine) against the running leader |
 | `claude-code-account-rotation plan [--json]` | Reads `GET /api/recommendations` from the running leader to print the SSOT burn-order plan |
+| `claude-code-account-rotation switch [--machine <id>] [--side <name>] [--account <email>] [--dry-run]` | Selects an eligible account for a native, WSL or paired side and previews or applies the switch |
+| `claude-code-account-rotation automation [--json]` | Prints CI and local automation policy without the webhook URL |
 | `claude-code-account-rotation rotate-ci [--account <email>] [--roles <csv>] [--role <name>] [--dry-run] [--force] [--requeue] [--no-requeue] [--allow-overlap]` | Calls `POST /api/ci/smart-rotate` on the running leader to preview or execute burn-order CI failover |
 | `claude-code-account-rotation diagnostics [--limit <n>] [--json]` | Reads `GET /api/diagnostics` from the running leader's in-memory structured ring buffer |
-| `claude-code-account-rotation mcp [--config <path>]` | Runs a stdio JSON-RPC 2.0 MCP server exposing `get_status`, `get_burn_plan`, `get_telemetry` (streams: `diagnostics`, `actions`, `traces`, `logs`, `events`, `ui_snapshot`), `refresh_account`, and `smart_rotate_ci` backed by the running leader |
+| `claude-code-account-rotation mcp [--config <path>]` | Runs a stdio JSON-RPC 2.0 MCP server exposing `get_status`, `get_burn_plan`, `get_telemetry` (streams: `diagnostics`, `actions`, `traces`, `logs`, `events`, `ui_snapshot`), `refresh_account`, `smart_rotate_ci`, `switch_side`, `get_automation_policy` and `update_automation_policy` backed by the running leader |
 | `claude-code-account-rotation --version` | Prints informational version and exits `0` |
 | `claude-code-account-rotation --help` | Prints CLI usage and exits `0` |
 
@@ -36,7 +38,7 @@ Auth by path: `GET /healthz`, the leader's `GET /`, the static assets listed bel
 | `GET /api/diagnostics`, `/api/actions`, `/api/traces`, `/api/logs/recent`, `/api/events/recent`, `/api/ui/state` | Leader | Recent local telemetry, also read by the MCP `get_telemetry` streams |
 | `POST /api/telemetry/ui` | Leader | Stores browser UI telemetry |
 | `GET /api/events` | Leader | Server-Sent Events stream of live refresh, switch and failover events |
-| `GET`/`PUT /api/settings/ui`, `GET`/`PUT /api/settings/automation` | Leader | `ui` and `ciAutomation` sections of `config.json` |
+| `GET`/`PUT /api/settings/ui`, `GET`/`PUT /api/settings/automation` | Leader | `ui`, `ciAutomation` and `localAutomation` sections of `config.json` |
 | `POST /api/refresh`, `/api/accounts/{email}/refresh`, `/api/machines/{machine}/refresh`, `/api/refresh/ci-roles`, `/api/hooks/rate-limit` | Leader | On-demand usage read of all accounts, one account, a paired machine, CI-role accounts, or the live account |
 | `POST /api/accounts`, `PATCH`/`DELETE /api/accounts/{email}`, `POST /api/accounts/{email}/adopt-live` | Leader | Roster edits and adoption of the live login |
 | `POST /api/accounts/{email}/login`, `GET /api/login-sessions/{id}`, `POST /api/login-sessions/{id}/code`, `/api/login-sessions/{id}/cancel` | Leader | Account login session |
@@ -47,6 +49,7 @@ Auth by path: `GET /healthz`, the leader's `GET /`, the static assets listed bel
 | `PUT`/`DELETE /api/accounts/{email}/api-key`, `PUT`/`DELETE /api/accounts/{email}/admin-key`, `PUT`/`DELETE /api/accounts/{email}/ci-token-value` | Leader | Sets or removes a secret in the OS credential store |
 | `POST /api/accounts/{email}/api-key/check`, `/api/accounts/{email}/api-key/push`, `/api/key-credit/check` | Leader | Checks or pushes a stored Console key; runs one opt-in key-credit pass |
 | `POST /api/accounts/{email}/assign`, `/api/assign`, `GET /api/assign/{id}` | Leader | Starts and reads CI role assign jobs |
+| `POST /api/local/smart-switch` | Leader | Switches a native, WSL or authorized remote side to a disjoint spare. Set `dryRun` for a preview |
 | `POST /api/ci/smart-rotate` | Leader | Previews (`dryRun`) or executes burn-order CI role failover while avoiding live holders |
 | `GET /api/lane-catalog`, `POST /api/lane-catalog/refresh`, `GET /api/lane-history`, `POST /api/roles/check`, `/api/kill-switches` | Leader | CI role catalog, assignment history, role checks and kill switches |
 | `GET /api/old-credentials`, `POST /api/old-credentials/delete` | Leader | Lists old credential files and deletes the confirmed ones |
@@ -70,7 +73,7 @@ Auth by path: `GET /healthz`, the leader's `GET /`, the static assets listed bel
 3. **Security Headers** ([SecurityHeadersMiddleware.cs](src/ClaudeCodeAccountRotation.App/Security/SecurityHeadersMiddleware.cs)): Responses include `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'`.
 4. **No Token Exposure on Dashboard Views** ([DashboardViews.cs](src/ClaudeCodeAccountRotation.App/Dashboard/DashboardViews.cs)): Dashboard payloads carry account metadata and refresh telemetry without raw secret tokens.
 5. **Bounded Loopback Latency**: Loopback `/healthz` and read API probes complete within `--max-latency-ms` (default `2000` ms).
-6. **No Timed Usage Reads or Token Refreshes** ([RefreshRequest.cs](src/ClaudeCodeAccountRotation.App/Quota/RefreshRequest.cs)): Only a request route starts a refresh pass. No background service reads usage or refreshes a parked login, so a usage alert comes only after a read that someone or the optional stop hook started.
+6. **Active-only refresh** ([ActiveUsageRefreshLoop.cs](src/ClaudeCodeAccountRotation.App/Quota/ActiveUsageRefreshLoop.cs)) is off by default. Enabling local rotation or scheduled CI refresh allows the leader to refresh CI holders and stale online sides under the shared budget. The statusline watcher makes no usage request. [Proactive rotation](docs/automation-and-observability.md#proactive-rotation) has separate local, CI and MCP permissions.
 
 ## Live Verification Gate
 

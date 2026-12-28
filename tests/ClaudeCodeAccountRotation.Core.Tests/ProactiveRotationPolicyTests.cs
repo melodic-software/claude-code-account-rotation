@@ -1,0 +1,158 @@
+using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Quota;
+using ClaudeCodeAccountRotation.Core.Routing;
+
+namespace ClaudeCodeAccountRotation.Core.Tests;
+
+public sealed class ProactiveRotationPolicyTests
+{
+    private static readonly DateTimeOffset _now = new(2026, 12, 28, 5, 0, 0, TimeSpan.Zero);
+
+    private static AccountEmail Email(string value) => AccountEmail.Parse(value).Value;
+
+    private static UsageLimit SessionLimit(double percent, DateTimeOffset? resetsAt = null) =>
+        new("five_hour", LimitKind.Session, Group: null, percent, "normal", resetsAt ?? _now.AddHours(3), ScopeDisplayName: null, IsActive: true);
+
+    private static UsageLimit WeeklyLimit(double percent, DateTimeOffset? resetsAt = null) =>
+        new("seven_day", LimitKind.WeeklyAll, Group: null, percent, "normal", resetsAt ?? _now.AddDays(2), ScopeDisplayName: null, IsActive: true);
+
+    private static BurnCandidate Candidate(
+        string email,
+        double? fiveHour,
+        double? sevenDay,
+        DateTimeOffset? weeklyReset = null,
+        int order = 0)
+    {
+        List<UsageLimit> limits = [];
+        if (fiveHour is double f)
+        {
+            limits.Add(SessionLimit(f));
+        }
+
+        if (sevenDay is double s)
+        {
+            limits.Add(WeeklyLimit(s, weeklyReset));
+        }
+
+        return new BurnCandidate(
+            Email(email),
+            IsPaused: false,
+            Limits: limits,
+            HasCredentials: true,
+            HasStoredCiToken: true,
+            RosterOrder: order);
+    }
+
+    [Fact]
+    public void EvaluateThreshold_TriggersOnSplitFiveHourBeforeSevenDay()
+    {
+        IReadOnlyList<UsageLimit> limits =
+        [
+            SessionLimit(89, _now.AddHours(2)),
+            WeeklyLimit(45, _now.AddDays(3)),
+        ];
+
+        ThresholdBreach? breach = ProactiveRotationPolicy.EvaluateThreshold(limits, _now, 88, 94);
+
+        Assert.NotNull(breach);
+        Assert.Equal(LimitKind.Session, breach.Kind);
+        Assert.Equal(89, breach.Percent);
+        Assert.Equal(88, breach.ThresholdPercent);
+        Assert.False(breach.IsExhausted);
+    }
+
+    [Fact]
+    public void EvaluateThreshold_AllowsSevenDayUpToNinetyThreeWhenFiveHourLow()
+    {
+        IReadOnlyList<UsageLimit> limits =
+        [
+            SessionLimit(20, _now.AddHours(2)),
+            WeeklyLimit(93, _now.AddDays(1)),
+        ];
+
+        ThresholdBreach? breach = ProactiveRotationPolicy.EvaluateThreshold(limits, _now, 88, 94);
+
+        Assert.Null(breach);
+    }
+
+    [Fact]
+    public void SelectLocalTarget_SkipsAlreadyNearLimitAccountsWithEarliestReset()
+    {
+        List<BurnCandidate> candidates =
+        [
+            Candidate("near-limit@example.test", fiveHour: 10, sevenDay: 95, weeklyReset: _now.AddHours(10), order: 0),
+            Candidate("live-other@example.test", fiveHour: 10, sevenDay: 20, weeklyReset: _now.AddHours(12), order: 1),
+            Candidate("healthy-spare@example.test", fiveHour: 5, sevenDay: 30, weeklyReset: _now.AddHours(24), order: 2),
+        ];
+        List<FleetHolder> holders = [new(Email("live-other@example.test"), "laptop-01", "wsl", Online: true)];
+
+        ProactiveSelectionResult picked = ProactiveRotationPolicy.SelectLocalTarget(
+            new LocalSelectionRequest(
+                candidates,
+                holders,
+                _now,
+                FiveHourThresholdPercent: 88,
+                SevenDayThresholdPercent: 94));
+
+        Assert.True(picked.Found);
+        Assert.Equal(RotationSelectionTier.DisjointBurnOrder, picked.Tier);
+        Assert.Equal(Email("healthy-spare@example.test"), picked.TargetAccount);
+    }
+
+    [Fact]
+    public void SelectCiTarget_FallsBackToOverlapUnderCeilingWhenNoDisjointSpareExists()
+    {
+        List<BurnCandidate> candidates =
+        [
+            Candidate("current-ci@example.test", fiveHour: 90, sevenDay: 70, weeklyReset: _now.AddHours(10), order: 0),
+            Candidate("near-limit@example.test", fiveHour: 10, sevenDay: 97, weeklyReset: _now.AddHours(12), order: 1),
+            Candidate("live-desktop@example.test", fiveHour: 30, sevenDay: 40, weeklyReset: _now.AddHours(20), order: 2),
+        ];
+        List<FleetHolder> holders = [new(Email("live-desktop@example.test"), "desktop-01", "wsl", Online: true)];
+
+        ProactiveSelectionResult picked = ProactiveRotationPolicy.SelectCiTarget(
+            new CiSelectionRequest(
+                candidates,
+                holders,
+                _now,
+                FiveHourThresholdPercent: 88,
+                SevenDayThresholdPercent: 94,
+                AvoidLiveHolders: true,
+                AllowOverlapFallback: true,
+                OverlapMaxUsedPercent: 96,
+                Excluded: new HashSet<AccountEmail> { Email("current-ci@example.test") },
+                Needs: new CiSecretNeeds(CiToken: true)));
+
+        Assert.True(picked.Found);
+        Assert.True(picked.UsedOverlapFallback);
+        Assert.Equal(RotationSelectionTier.OverlapFallback, picked.Tier);
+        Assert.Equal(Email("live-desktop@example.test"), picked.TargetAccount);
+    }
+
+    [Fact]
+    public void SelectCiTarget_FailsClosedWhenAllAccountsAtOrAboveOverlapCeiling()
+    {
+        List<BurnCandidate> candidates =
+        [
+            Candidate("current-ci@example.test", fiveHour: 95, sevenDay: 80, order: 0),
+            Candidate("live-desktop@example.test", fiveHour: 96, sevenDay: 40, order: 1),
+        ];
+        List<FleetHolder> holders = [new(Email("live-desktop@example.test"), "desktop-01", "wsl", Online: true)];
+
+        ProactiveSelectionResult picked = ProactiveRotationPolicy.SelectCiTarget(
+            new CiSelectionRequest(
+                candidates,
+                holders,
+                _now,
+                FiveHourThresholdPercent: 88,
+                SevenDayThresholdPercent: 94,
+                AvoidLiveHolders: true,
+                AllowOverlapFallback: true,
+                OverlapMaxUsedPercent: 96,
+                Excluded: new HashSet<AccountEmail> { Email("current-ci@example.test") },
+                Needs: new CiSecretNeeds(CiToken: true)));
+
+        Assert.False(picked.Found);
+        Assert.Equal(RotationSelectionTier.None, picked.Tier);
+    }
+}

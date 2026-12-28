@@ -332,7 +332,7 @@ internal static partial class AppComposition
             configuration.ProfilesRoot,
             provider.GetRequiredService<ILogger<ProfileFolderStore>>()));
         services.AddSingleton(new SessionFamilyStore(configuration.ProfilesRoot));
-        services.AddSingleton(new RateLimitsTeeFileReader(configuration.StatuslineTeePath));
+        services.AddSingleton(ConfigurationDefaults.CreateTeeReader(configuration));
         services.AddSingleton<PeerSyncTrigger>();
         services.AddSingleton(provider => new RosterFile(
             configuration.AppDataDirectory,
@@ -465,6 +465,14 @@ internal static partial class AppComposition
         services.AddHostedService<StateFileWatcher>();
         services.AddSingleton<QuotaRefreshWorker>();
         services.AddHostedService(static provider => provider.GetRequiredService<QuotaRefreshWorker>());
+        services.AddSingleton<StatuslineCarryover>(static provider =>
+        {
+            DashboardState state = provider.GetRequiredService<DashboardState>();
+            return snapshot => state.Read().PreSwitchWindows?.StillCarriedBy(snapshot) == true;
+        });
+        services.AddHostedService<RateLimitsTeeWatcher>();
+        services.AddSingleton<ActiveUsageRefreshDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
+        services.AddHostedService<ActiveUsageRefreshLoop>();
         services.AddSingleton<CiRoleWaitDelay>(static (ceiling, cancellationToken) => Task.Delay(ceiling, cancellationToken));
         services.AddSingleton<ApiKeyAutoRotationDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddHostedService<ApiKeyAutoRotationSchedule>();
@@ -694,7 +702,7 @@ internal static partial class AppComposition
     {
         services.AddSingleton(new ClaudeStateFile(configuration.StateFilePath));
         services.AddSingleton<CredentialMutationGate>();
-        services.AddSingleton(new RateLimitsTeeFileReader(configuration.StatuslineTeePath));
+        services.AddSingleton(ConfigurationDefaults.CreateTeeReader(configuration));
         AddUsageClient(services, AnthropicEndpoints.UserAgent(configuration.UserAgentProductToken, Version));
         AddLiveUsageReader(services, LocateCli(configuration), configuration);
         services.AddSingleton(new ImportJournal(configuration.AppDataDirectory));

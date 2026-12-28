@@ -99,10 +99,15 @@ internal sealed partial class WslSwitch : IDisposable
 
     public void Dispose() => _handOff.Dispose();
 
+    public Task<Result<WslSwitchOutcome, SwitchRefusal>> SwitchToAsync(
+        SideName side, AccountEmail target, bool quarantineForeignFamily, CancellationToken cancellationToken) =>
+        SwitchToAsync(side, target, quarantineForeignFamily, null, cancellationToken);
+
     public async Task<Result<WslSwitchOutcome, SwitchRefusal>> SwitchToAsync(
         SideName side,
         AccountEmail target,
         bool quarantineForeignFamily,
+        AccountEmail? expected,
         CancellationToken cancellationToken)
     {
         using Activity? activity = _telemetry?.StartActivity("wsl.switch");
@@ -118,7 +123,7 @@ internal sealed partial class WslSwitch : IDisposable
 
         try
         {
-            Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchUnderHandOffAsync(side, target, quarantineForeignFamily, cancellationToken);
+            Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchUnderHandOffAsync(side, target, quarantineForeignFamily, expected, cancellationToken);
             _telemetry?.RecordSwitch(
                 side.Value,
                 result.IsSuccess,
@@ -145,7 +150,7 @@ internal sealed partial class WslSwitch : IDisposable
 
         try
         {
-            return await SwitchUnderHandOffAsync(side, target: null, quarantineForeignFamily, cancellationToken);
+            return await SwitchUnderHandOffAsync(side, target: null, quarantineForeignFamily, null, cancellationToken);
         }
         finally
         {
@@ -157,6 +162,7 @@ internal sealed partial class WslSwitch : IDisposable
         SideName side,
         AccountEmail? target,
         bool quarantineForeignFamily,
+        AccountEmail? expected,
         CancellationToken cancellationToken)
     {
         string named = target?.Value ?? "nothing";
@@ -185,7 +191,8 @@ internal sealed partial class WslSwitch : IDisposable
             return RefuseSwitch(SwitchRefusal.SideOffline);
         }
 
-        Result<WslSwitchJournalEntry, SwitchRefusal> claimed = await ClaimAsync(peer, dashboard.Value, target, quarantineForeignFamily, cancellationToken);
+        Result<WslSwitchJournalEntry, SwitchRefusal> claimed = await ClaimAsync(
+            peer, dashboard.Value, target, quarantineForeignFamily, expected, cancellationToken);
         if (claimed.IsFailure)
         {
             LogRefused(side.Value, named, claimed.Error);
@@ -536,6 +543,7 @@ internal sealed partial class WslSwitch : IDisposable
         PeerDashboard remote,
         AccountEmail? target,
         bool quarantineForeignFamily,
+        AccountEmail? expected,
         CancellationToken cancellationToken)
     {
         IDisposable? permit = null;
@@ -555,7 +563,7 @@ internal sealed partial class WslSwitch : IDisposable
                 return Refuse(SwitchRefusal.RefreshInProgress);
             }
 
-            Result<WslSwitchJournalEntry, SwitchRefusal> planned = await PlanAsync(peer, remote, target, quarantineForeignFamily, cancellationToken);
+            Result<WslSwitchJournalEntry, SwitchRefusal> planned = await PlanAsync(peer, remote, target, quarantineForeignFamily, expected, cancellationToken);
             if (planned.IsFailure)
             {
                 return planned;

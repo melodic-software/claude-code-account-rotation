@@ -1,8 +1,8 @@
-import assert from "node:assert/strict";
-import test from "node:test";
+const assert = require("node:assert/strict");
+const test = require("node:test");
 
-import app from "../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js";
-import { loadMod, withFakeDom } from "./fleet-test-harness.js";
+const app = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
+const { loadMod, withFakeDom } = require("./fleet-test-harness.js");
 
 const { multiActiveBadge, canOfferTokenFamilyLoginForSide } = app;
 

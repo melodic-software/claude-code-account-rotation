@@ -12,7 +12,14 @@ namespace ClaudeCodeAccountRotation.App.Accounts;
 
 internal sealed partial class CiFailoverRunner
 {
-    public async Task<AccountEmail?> SelectNextCiAccountAsync(CiAccountSearch search, CancellationToken cancellationToken)
+    public async Task<AccountEmail?> SelectNextCiAccountAsync(CiAccountSearch search, CancellationToken cancellationToken) =>
+        (await SelectCiTargetAsync(search, Policy, allowOverlapFallback: false, cancellationToken)).TargetAccount;
+
+    private async Task<ProactiveSelectionResult> SelectCiTargetAsync(
+        CiAccountSearch search,
+        CiAutomationOptions policy,
+        bool allowOverlapFallback,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(search);
         List<BurnCandidate> candidates = [];
@@ -26,14 +33,18 @@ internal sealed partial class CiFailoverRunner
             });
         }
 
-        return BurnOrderPlanner.SelectNextCiAccount(
+        return ProactiveRotationPolicy.SelectCiTarget(new CiSelectionRequest(
             candidates,
             search.ActiveHolders,
-            search.Excluded,
             search.Now,
-            CiSpareRules.From(Policy).Burn,
-            search.ConflictPolicy,
-            new CiSecretNeeds(CiToken: search.RequireToken, ApiKey: search.RequireKey));
+            policy.EffectiveFiveHourThresholdPercent,
+            policy.EffectiveSevenDayThresholdPercent,
+            AvoidLiveHolders: allowOverlapFallback || search.ConflictPolicy == ConflictPolicy.AvoidLiveHolders,
+            AllowOverlapFallback: allowOverlapFallback,
+            OverlapMaxUsedPercent: policy.OverlapMaxUsedPercent,
+            Excluded: search.Excluded,
+            BurnPolicy: CiSpareRules.From(policy).Burn,
+            Needs: new CiSecretNeeds(CiToken: search.RequireToken, ApiKey: search.RequireKey)));
     }
 
     private async Task<bool> HasUsableTokenAsync(RosterEntry entry, CiAccountSearch search, CancellationToken cancellationToken)
@@ -104,16 +115,13 @@ internal sealed partial class CiFailoverRunner
         return targets;
     }
 
-    private bool IsPastLimit(RosterEntry entry, CiAutomationOptions policy, DateTimeOffset now)
-    {
-        double worstPercent = ci.Quota.MergedFor(entry.Email)?
-            .Rows
-            .Where(row => row.Limit.Kind is LimitKind.Session or LimitKind.WeeklyAll && !row.Limit.HasResetBy(now))
-            .Select(static row => row.Limit.Percent)
-            .DefaultIfEmpty(0.0)
-            .Max() ?? 0.0;
-        return worstPercent >= policy.RotateThresholdPercent || ApiCreditPool.IsExhausted(entry, now);
-    }
+    private bool IsPastLimit(RosterEntry entry, CiAutomationOptions policy, DateTimeOffset now) =>
+        ApiCreditPool.IsExhausted(entry, now)
+        || ProactiveRotationPolicy.EvaluateThreshold(
+            ci.Quota.MergedLimitsFor(entry.Email),
+            now,
+            policy.EffectiveFiveHourThresholdPercent,
+            policy.EffectiveSevenDayThresholdPercent) is not null;
 
     private async Task<(HashSet<string> RunningOrgs, bool RateLimited, string? Error)> CheckAutoFailoverCostGatesAsync(
         IEnumerable<CiRole> keyRoles,

@@ -239,6 +239,15 @@ public sealed class LiveAlertsAndSseTests
         }
     }
 
+    [Theory]
+    [InlineData("local_threshold_hit")]
+    [InlineData("local_rotation_failed")]
+    [InlineData("ci_rotation_failed")]
+    [InlineData("overlap_fallback_used")]
+    [InlineData("fleet_exhausted")]
+    public void ProactiveEscalationsAreWebhookAllowed(string type) =>
+        AppEventTypes.IsWebhookAllowed(type).ShouldBeTrue();
+
     [Fact]
     public async Task AppEventBusDispatchesInOrderReplaysSinceLastIdAndExcludesInternalTypesFromWebhooks()
     {

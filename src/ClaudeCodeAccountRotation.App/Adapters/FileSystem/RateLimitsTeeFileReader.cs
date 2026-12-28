@@ -4,16 +4,33 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
-internal sealed class RateLimitsTeeFileReader(string teeFilePath)
+internal sealed class RateLimitsTeeFileReader(string teeFilePath, string? alternative = null)
 {
-    private readonly string _teeFilePath = Path.GetFullPath(teeFilePath);
+    public IReadOnlyList<string> Paths { get; } = alternative is null
+        ? [Path.GetFullPath(teeFilePath)]
+        : [Path.GetFullPath(teeFilePath), Path.GetFullPath(alternative)];
 
     public async Task<StatuslineSnapshot?> ReadAsync(CancellationToken cancellationToken)
+    {
+        StatuslineSnapshot? latest = null;
+        foreach (string path in Paths)
+        {
+            if (File.Exists(path) && await ReadFileAsync(path, cancellationToken) is StatuslineSnapshot snapshot
+                && (latest is null || snapshot.CapturedAt > latest.CapturedAt))
+            {
+                latest = snapshot;
+            }
+        }
+
+        return latest;
+    }
+
+    private static async Task<StatuslineSnapshot?> ReadFileAsync(string path, CancellationToken cancellationToken)
     {
         byte[] bytes;
         try
         {
-            bytes = await SharedFileReader.ReadAllBytesAsync(_teeFilePath, cancellationToken);
+            bytes = await SharedFileReader.ReadAllBytesAsync(path, cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

@@ -1,9 +1,8 @@
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const REPO = path.resolve(HERE, "../..");
-export const WWWROOT = path.join(REPO, "src/ClaudeCodeAccountRotation.App/wwwroot");
+const REPO = path.resolve(__dirname, "../..");
+const WWWROOT = path.join(REPO, "src/ClaudeCodeAccountRotation.App/wwwroot");
 
 function matchesSelector(node, selector) {
   if (selector === '[data-drawer-sides="true"]') {
@@ -18,7 +17,7 @@ function matchesSelector(node, selector) {
   return selector.startsWith(".") && node.className.split(/\s+/).includes(selector.slice(1));
 }
 
-export class FakeNode {
+class FakeNode {
   constructor(tag, text = "") {
     this.tagName = tag.toUpperCase();
     this.parentNode = null;
@@ -155,7 +154,7 @@ export class FakeNode {
   }
 }
 
-export async function withFakeDom(fn) {
+async function withFakeDom(fn) {
   const prevDoc = globalThis.document;
   const listeners = new Map();
   const doc = {
@@ -188,6 +187,8 @@ export async function withFakeDom(fn) {
   }
 }
 
-export function loadMod(rel) {
+function loadMod(rel) {
   return import(pathToFileURL(path.join(WWWROOT, "modules", rel)).href);
 }
+
+module.exports = { FakeNode, loadMod, REPO, WWWROOT, withFakeDom };

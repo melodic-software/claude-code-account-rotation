@@ -14,15 +14,23 @@ const PAGE_SIZE_MEDIUM = 15;
 const PAGE_SIZE_LARGE = 25;
 export const VIEW_PAGE_SIZES = ["all", PAGE_SIZE_SMALL, PAGE_SIZE_MEDIUM, PAGE_SIZE_LARGE];
 const RETIRED_PAGE_SIZES = { 5: PAGE_SIZE_SMALL, 13: "all" };
-const ROTATE_THRESHOLD_MIN = 70;
-const ROTATE_THRESHOLD_MAX = 100;
-const ROTATE_THRESHOLD_DEFAULT = 95;
-const STALE_MINUTES_MIN = 5;
-const STALE_MINUTES_MAX = 1440;
-const STALE_MINUTES_DEFAULT = 30;
-const BURN_WINDOW_HOURS_MIN = 1;
-const BURN_WINDOW_HOURS_MAX = 168;
-const BURN_WINDOW_HOURS_DEFAULT = 36;
+const ACTIVE_INTERVAL = { min: 2, max: 60, fallback: 5 };
+const CI_OVERRIDE = { min: 70, max: 100, fallback: null };
+export const CI_POLICY_RANGES = {
+  rotateThresholdPercent: { ...CI_OVERRIDE, fallback: 95 },
+  fiveHourThresholdPercent: CI_OVERRIDE,
+  sevenDayThresholdPercent: CI_OVERRIDE,
+  overlapMaxUsedPercent: { min: 80, max: 99, fallback: 96 },
+  activeRefreshIntervalMinutes: ACTIVE_INTERVAL,
+  staleThresholdMinutes: { min: 5, max: 1440, fallback: 30 },
+  burnNowWindowHours: { min: 1, max: 168, fallback: 36 },
+};
+export const LOCAL_POLICY_RANGES = {
+  fiveHourThresholdPercent: { min: 70, max: 99, fallback: 88 },
+  sevenDayThresholdPercent: { min: 70, max: 99, fallback: 94 },
+  activeRefreshIntervalMinutes: ACTIVE_INTERVAL,
+  cooldownMinutes: { min: 1, max: 60, fallback: 5 },
+};
 const ACCENT_HUE_MIN = 0;
 const ACCENT_HUE_MAX = 360;
 export const DEFAULT_ACCENT_HUE = 38;
@@ -34,17 +42,6 @@ const VIEW_TABS = ["burn", "assign", "fleet", "accounts"];
 export const MACHINE_FILTER_BUILTINS = ["all", "local", "ready-here", "needs-login-here"];
 const SELECTED_MACHINE_BUILTINS = ["local", "all"];
 export const MACHINE_ID_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$/;
-
-export const DEFAULT_AUTOMATION_POLICY = Object.freeze({
-  avoidLocalLiveHolders: true,
-  apiKeyAutoRotationEnabled: false,
-  oauthCiAutoRotationEnabled: false,
-  rotateThresholdPercent: 95,
-  requeueLimitFailedRuns: true,
-  staleThresholdMinutes: 30,
-  burnNowWindowHours: 36,
-  webhookUrl: null,
-});
 
 function pick(list, value) {
   return list.includes(value) ? value : list[0];
@@ -88,39 +85,80 @@ function parseSelectedMachine(value) {
   return MACHINE_ID_PATTERN.test(trimmed) ? trimmed : "local";
 }
 
+function policyRange(value, { min, max, fallback }) {
+  return value == null ? fallback : clampInt(value, min, max, fallback);
+}
+
 export function parseAutomationPolicy(raw) {
-  const obj =
-    typeof raw === "string"
-      ? parseJsonObject(raw) || {}
-      : raw && typeof raw === "object"
-        ? raw
-        : {};
-  const rawWebhook = typeof obj.webhookUrl === "string" ? obj.webhookUrl.trim() : "";
+  const source = typeof raw === "string" ? parseJsonObject(raw) : raw;
+  const ci = { ...source, ...source?.ciAutomation };
+  const local = source?.localAutomation ?? {};
+  const rawWebhook = typeof ci.webhookUrl === "string" ? ci.webhookUrl.trim() : "";
   return {
-    avoidLocalLiveHolders: onByDefault(obj.avoidLocalLiveHolders),
-    apiKeyAutoRotationEnabled: offByDefault(obj.apiKeyAutoRotationEnabled),
-    oauthCiAutoRotationEnabled: offByDefault(obj.oauthCiAutoRotationEnabled),
-    rotateThresholdPercent: clampInt(
-      obj.rotateThresholdPercent,
-      ROTATE_THRESHOLD_MIN,
-      ROTATE_THRESHOLD_MAX,
-      ROTATE_THRESHOLD_DEFAULT,
+    rotateThresholdPercent: policyRange(
+      ci.rotateThresholdPercent,
+      CI_POLICY_RANGES.rotateThresholdPercent,
     ),
-    requeueLimitFailedRuns: onByDefault(obj.requeueLimitFailedRuns),
-    staleThresholdMinutes: clampInt(
-      obj.staleThresholdMinutes,
-      STALE_MINUTES_MIN,
-      STALE_MINUTES_MAX,
-      STALE_MINUTES_DEFAULT,
+    fiveHourThresholdPercent: policyRange(
+      ci.fiveHourThresholdPercent,
+      CI_POLICY_RANGES.fiveHourThresholdPercent,
     ),
-    burnNowWindowHours: clampInt(
-      obj.burnNowWindowHours,
-      BURN_WINDOW_HOURS_MIN,
-      BURN_WINDOW_HOURS_MAX,
-      BURN_WINDOW_HOURS_DEFAULT,
+    sevenDayThresholdPercent: policyRange(
+      ci.sevenDayThresholdPercent,
+      CI_POLICY_RANGES.sevenDayThresholdPercent,
     ),
+    overlapMaxUsedPercent: policyRange(
+      ci.overlapMaxUsedPercent,
+      CI_POLICY_RANGES.overlapMaxUsedPercent,
+    ),
+    activeRefreshIntervalMinutes: policyRange(
+      ci.activeRefreshIntervalMinutes,
+      CI_POLICY_RANGES.activeRefreshIntervalMinutes,
+    ),
+    staleThresholdMinutes: policyRange(
+      ci.staleThresholdMinutes,
+      CI_POLICY_RANGES.staleThresholdMinutes,
+    ),
+    burnNowWindowHours: policyRange(ci.burnNowWindowHours, CI_POLICY_RANGES.burnNowWindowHours),
+    avoidLocalLiveHolders: onByDefault(ci.avoidLocalLiveHolders),
+    apiKeyAutoRotationEnabled: offByDefault(ci.apiKeyAutoRotationEnabled),
+    oauthCiAutoRotationEnabled: offByDefault(ci.oauthCiAutoRotationEnabled),
+    requeueLimitFailedRuns: onByDefault(ci.requeueLimitFailedRuns),
+    allowOverlapFallback: offByDefault(ci.allowOverlapFallback),
+    activeRefreshEnabled: offByDefault(ci.activeRefreshEnabled),
+    allowMcpSmartRotate: offByDefault(ci.allowMcpSmartRotate),
     webhookUrl: rawWebhook || null,
+    webhookConfigured: Boolean(rawWebhook) || offByDefault(ci.webhookConfigured),
+    localAutomation: {
+      fiveHourThresholdPercent: policyRange(
+        local.fiveHourThresholdPercent,
+        LOCAL_POLICY_RANGES.fiveHourThresholdPercent,
+      ),
+      sevenDayThresholdPercent: policyRange(
+        local.sevenDayThresholdPercent,
+        LOCAL_POLICY_RANGES.sevenDayThresholdPercent,
+      ),
+      activeRefreshIntervalMinutes: policyRange(
+        local.activeRefreshIntervalMinutes,
+        LOCAL_POLICY_RANGES.activeRefreshIntervalMinutes,
+      ),
+      cooldownMinutes: policyRange(local.cooldownMinutes, LOCAL_POLICY_RANGES.cooldownMinutes),
+      enabled: offByDefault(local.enabled),
+      includeRemotePeers: onByDefault(local.includeRemotePeers),
+      allowMcpLocalSwitch: offByDefault(local.allowMcpLocalSwitch),
+      allowMcpPolicyUpdates: offByDefault(local.allowMcpPolicyUpdates),
+    },
   };
+}
+
+export const DEFAULT_AUTOMATION_POLICY = Object.freeze(parseAutomationPolicy({}));
+
+export function ciThresholds(policy) {
+  const base = policy?.rotateThresholdPercent ?? CI_POLICY_RANGES.rotateThresholdPercent.fallback;
+  const five = policy?.fiveHourThresholdPercent ?? base;
+  const seven = policy?.sevenDayThresholdPercent ?? base;
+  const label = five === seven ? `${five}%` : `${five}% (5-hour) / ${seven}% (7-day)`;
+  return { five, seven, label };
 }
 
 function parseJsonObject(raw) {
