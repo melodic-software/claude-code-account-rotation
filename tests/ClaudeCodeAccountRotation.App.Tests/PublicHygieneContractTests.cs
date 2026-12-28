@@ -104,7 +104,7 @@ public sealed partial class PublicHygieneContractTests
         return false;
     }
 
-    private static string LocateRepositoryRoot()
+    internal static string LocateRepositoryRoot()
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "ClaudeCodeAccountRotation.slnx")))
