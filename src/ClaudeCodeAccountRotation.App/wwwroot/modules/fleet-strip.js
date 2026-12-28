@@ -43,14 +43,14 @@ function bestLocalCandidate(options) {
   return recommended(nonLive, takes, at, staleThresholdMinutes);
 }
 
-function resolveLaneBeaconClass(lane, account, say, hasPrompt) {
-  if (lane.paused || lane.peer?.lastSyncError) {
+function resolveSideBeaconClass(sideEntry, account, say, hasPrompt) {
+  if (sideEntry.paused || sideEntry.peer?.lastSyncError) {
     return "dot warn";
   }
-  if (!lane.online) {
+  if (!sideEntry.online) {
     return "dot offline";
   }
-  if (!account && !lane.liveAccount) {
+  if (!account && !sideEntry.liveAccount) {
     return "dot idle";
   }
   if (account?.cliLoggedOut || say?.kind === "crit") {
@@ -71,31 +71,31 @@ function buildChipWhere(beaconClass, label, versionDrift) {
   title.title = label;
   where.appendChild(title);
   if (versionDrift) {
-    const drift = el("span", "badge drift lane-drift", versionDrift);
+    const drift = el("span", "badge drift side-drift", versionDrift);
     drift.title = `Version drift (${versionDrift})`;
     where.appendChild(drift);
   }
   return where;
 }
 
-function buildChipHead(lane, account, say, hasPrompt) {
+function buildChipHead(sideEntry, account, say, hasPrompt) {
   const head = el("div", "side-chip-head");
   head.appendChild(
     buildChipWhere(
-      resolveLaneBeaconClass(lane, account, say, hasPrompt),
-      sideTitleOf(lane),
-      lane.versionDrift,
+      resolveSideBeaconClass(sideEntry, account, say, hasPrompt),
+      sideTitleOf(sideEntry),
+      sideEntry.versionDrift,
     ),
   );
 
   const stat = el("span", "side-chip-stat");
-  if (lane.paused) {
+  if (sideEntry.paused) {
     stat.className = "side-chip-stat muted";
     stat.textContent = "Paused";
-  } else if (!lane.online) {
+  } else if (!sideEntry.online) {
     stat.className = "side-chip-stat muted";
     stat.textContent = "Offline";
-  } else if (!account && !lane.liveAccount) {
+  } else if (!account && !sideEntry.liveAccount) {
     stat.className = "side-chip-stat muted";
     stat.textContent = "Idle";
   } else {
@@ -113,25 +113,25 @@ function buildChipHead(lane, account, say, hasPrompt) {
   return head;
 }
 
-function isLaneActionBusy(api, actionKey) {
+function isSideActionBusy(api, actionKey) {
   if (typeof api?.isActionInFlight === "function") {
     return Boolean(actionKey && api.isActionInFlight(actionKey));
   }
   return Boolean(api?.isBusy?.());
 }
 
-function sideKeyOf(lane) {
-  return `${lane.machineId}:${lane.side}`;
+function sideKeyOf(sideEntry) {
+  return `${sideEntry.machineId}:${sideEntry.side}`;
 }
 
-function laneSwitchActionKey(lane, email) {
-  if (lane.isLocal && lane.isNative) {
+function sideSwitchActionKey(sideEntry, email) {
+  if (sideEntry.isLocal && sideEntry.isNative) {
     return `switch:local:${email}`;
   }
-  if (lane.isLocal) {
-    return `switch:${lane.side}:${email}`;
+  if (sideEntry.isLocal) {
+    return `switch:${sideEntry.side}:${email}`;
   }
-  return `switch:${lane.machineId}:${lane.side}:${email}`;
+  return `switch:${sideEntry.machineId}:${sideEntry.side}:${email}`;
 }
 
 function isBetterBurnCandidate(candidate, currentAccount, accounts) {
@@ -143,8 +143,8 @@ function isBetterBurnCandidate(candidate, currentAccount, accounts) {
   return candIdx >= 0 && curIdx >= 0 && candIdx < curIdx;
 }
 
-function buildLaneSwitchButton({
-  lane,
+function buildSideSwitchButton({
+  sideEntry,
   candidate,
   accounts,
   dashboard,
@@ -154,17 +154,17 @@ function buildLaneSwitchButton({
 }) {
   const isRotate = variant === "rotate";
   const targetName = uniqueName(candidate, accounts);
-  const laneTitle = sideTitleOf(lane);
+  const sideTitle = sideTitleOf(sideEntry);
   const label = isRotate ? "Rotate" : labelOverride || `Switch to ${targetName}`;
   const cls = isRotate
-    ? "btn quiet sm lane-action-btn side-rotate-btn"
-    : "btn secondary lane-action-btn";
-  const actionKey = laneSwitchActionKey(lane, candidate.email);
-  const inFlight = isLaneActionBusy(api, actionKey);
+    ? "btn quiet sm side-action-btn side-rotate-btn"
+    : "btn secondary side-action-btn";
+  const actionKey = sideSwitchActionKey(sideEntry, candidate.email);
+  const inFlight = isSideActionBusy(api, actionKey);
   const btn = el("button", cls);
   btn.type = "button";
   btn.dataset.actionKey = actionKey;
-  btn.dataset.sideKey = sideKeyOf(lane);
+  btn.dataset.sideKey = sideKeyOf(sideEntry);
   if (inFlight) {
     btn.setAttribute("aria-busy", "true");
     const spin = el("span", "spinner");
@@ -181,32 +181,32 @@ function buildLaneSwitchButton({
     if (btn.disabled) {
       return;
     }
-    switchSide(api, lane, candidate.email, targetName);
+    switchSide(api, sideEntry, candidate.email, targetName);
   });
-  const tip = `${isRotate ? "Rotate" : "Switch"} ${laneTitle} to ${targetName}`;
+  const tip = `${isRotate ? "Rotate" : "Switch"} ${sideTitle} to ${targetName}`;
   btn.title = tip;
   if (isRotate) {
     btn.setAttribute("aria-label", tip);
   }
   btn.disabled =
-    lane.isLocal && lane.isNative
+    sideEntry.isLocal && sideEntry.isNative
       ? switchBlocked(candidate, dashboard, inFlight)
       : Boolean(dashboard.banner) || inFlight;
   return btn;
 }
 
-function buildReleaseIconButton(lane, accountName, dashboard, api) {
-  const laneTitle = sideTitleOf(lane);
-  const actionKey = lane.isLocal
-    ? `release:${lane.side}`
-    : `release:${lane.machineId}:${lane.side}`;
-  const inFlight = isLaneActionBusy(api, actionKey);
+function buildReleaseIconButton(sideEntry, accountName, dashboard, api) {
+  const sideTitle = sideTitleOf(sideEntry);
+  const actionKey = sideEntry.isLocal
+    ? `release:${sideEntry.side}`
+    : `release:${sideEntry.machineId}:${sideEntry.side}`;
+  const inFlight = isSideActionBusy(api, actionKey);
   const btn = el("button", "btn quiet side-release-btn");
   btn.type = "button";
   btn.dataset.actionKey = actionKey;
-  btn.dataset.sideKey = sideKeyOf(lane);
-  btn.setAttribute("aria-label", `Release ${laneTitle}`);
-  btn.title = `Release ${accountName} from ${laneTitle}`;
+  btn.dataset.sideKey = sideKeyOf(sideEntry);
+  btn.setAttribute("aria-label", `Release ${sideTitle}`);
+  btn.title = `Release ${accountName} from ${sideTitle}`;
   btn.disabled = Boolean(dashboard?.banner) || inFlight;
   if (inFlight) {
     btn.setAttribute("aria-busy", "true");
@@ -221,16 +221,16 @@ function buildReleaseIconButton(lane, accountName, dashboard, api) {
     if (btn.disabled) {
       return;
     }
-    releaseSide(api, lane, lane.liveAccount, accountName);
+    releaseSide(api, sideEntry, sideEntry.liveAccount, accountName);
   });
   return btn;
 }
 
-function candidateForLane(options) {
-  const { lane, accounts, dashboard, sides, at, staleThresholdMinutes } = options;
-  if (lane.isLocal) {
+function candidateForSide(options) {
+  const { sideEntry, accounts, dashboard, sides, at, staleThresholdMinutes } = options;
+  if (sideEntry.isLocal) {
     return bestLocalCandidate({
-      sideName: lane.isNative ? null : lane.side,
+      sideName: sideEntry.isNative ? null : sideEntry.side,
       accounts,
       dashboard,
       sides,
@@ -239,8 +239,8 @@ function candidateForLane(options) {
     });
   }
   return bestRemoteCandidate({
-    peer: lane.peer,
-    side: lane.sideObj,
+    peer: sideEntry.peer,
+    side: sideEntry.sideObj,
     accounts,
     dashboard,
     sides,
@@ -249,18 +249,18 @@ function candidateForLane(options) {
   });
 }
 
-function buildLaneRefreshButton({ lane, dashboard, at, api }) {
+function buildSideRefreshButton({ sideEntry, dashboard, at, api }) {
   const actionKey = "refresh:all";
   const locked = Boolean(
     dashboard?.refresh?.lockedUntil && Date.parse(dashboard.refresh.lockedUntil) > at,
   );
-  const inFlight = Boolean(isLaneActionBusy(api, actionKey) || dashboard?.refresh?.inProgress);
+  const inFlight = Boolean(isSideActionBusy(api, actionKey) || dashboard?.refresh?.inProgress);
   const label = "Refresh usage";
-  const btn = el("button", "btn secondary lane-action-btn lane-refresh-btn");
+  const btn = el("button", "btn secondary side-action-btn side-refresh-btn");
   btn.type = "button";
   btn.dataset.actionKey = actionKey;
-  btn.dataset.sideKey = sideKeyOf(lane);
-  btn.dataset.testid = "lane-refresh-usage-btn";
+  btn.dataset.sideKey = sideKeyOf(sideEntry);
+  btn.dataset.testid = "side-refresh-usage-btn";
   if (locked) {
     btn.setAttribute("data-base-disabled", "true");
   }
@@ -293,14 +293,14 @@ function appendMultiActiveBadge(main, account, dashboard) {
     return;
   }
   const count = Math.max(2, onlineHolders.length);
-  const pill = el("span", "badge multi-active lane-2x", `${count}x`);
+  const pill = el("span", "badge multi-active side-2x", `${count}x`);
   pill.title = multi?.title || `Active on ${count} sides`;
   main.appendChild(pill);
 }
 
 function buildActiveChipPrimaryAction(options) {
   const {
-    lane,
+    sideEntry,
     account,
     accounts,
     dashboard,
@@ -312,11 +312,11 @@ function buildActiveChipPrimaryAction(options) {
     prompt,
     wording,
   } = options;
-  if (!lane.canSwitch || !lane.online) {
+  if (!sideEntry.canSwitch || !sideEntry.online) {
     return null;
   }
-  const candidate = candidateForLane({
-    lane,
+  const candidate = candidateForSide({
+    sideEntry,
     accounts,
     dashboard,
     sides,
@@ -326,8 +326,8 @@ function buildActiveChipPrimaryAction(options) {
   if (needsSwitch && candidate) {
     const labelOverride =
       prompt?.to && sameEmail(prompt.to, candidate.email) ? wording?.button : null;
-    return buildLaneSwitchButton({
-      lane,
+    return buildSideSwitchButton({
+      sideEntry,
       candidate,
       accounts,
       dashboard,
@@ -337,21 +337,28 @@ function buildActiveChipPrimaryAction(options) {
     });
   }
   if (prompt && !prompt.to && prompt.unverified) {
-    return buildLaneRefreshButton({ lane, dashboard, at, api });
+    return buildSideRefreshButton({ sideEntry, dashboard, at, api });
   }
   if (candidate && isBetterBurnCandidate(candidate, account, accounts)) {
-    return buildLaneSwitchButton({ lane, candidate, accounts, dashboard, api, variant: "rotate" });
+    return buildSideSwitchButton({
+      sideEntry,
+      candidate,
+      accounts,
+      dashboard,
+      api,
+      variant: "rotate",
+    });
   }
   return null;
 }
 
 function buildActiveChipMain(main, options) {
-  const { lane, account, accounts, dashboard, api, onInspect } = options;
+  const { sideEntry, account, accounts, dashboard, api, onInspect } = options;
   const label = uniqueName(account, accounts);
-  const openBtn = el("button", "lane-account-btn");
+  const openBtn = el("button", "side-account-btn");
   openBtn.type = "button";
   openBtn.title = `Inspect ${label}`;
-  openBtn.appendChild(el("span", "lane-account-name", label));
+  openBtn.appendChild(el("span", "side-account-name", label));
   openBtn.addEventListener("click", () => onInspect(account.email));
   main.appendChild(openBtn);
 
@@ -362,8 +369,8 @@ function buildActiveChipMain(main, options) {
   if (primaryAction) {
     actions.appendChild(primaryAction);
   }
-  if (lane.canRelease) {
-    actions.appendChild(buildReleaseIconButton(lane, label, dashboard, api));
+  if (sideEntry.canRelease) {
+    actions.appendChild(buildReleaseIconButton(sideEntry, label, dashboard, api));
   }
   if (actions.children.length) {
     main.appendChild(actions);
@@ -371,22 +378,22 @@ function buildActiveChipMain(main, options) {
 }
 
 function buildIdleChipMain(main, options) {
-  const { lane, accounts, dashboard, sides, at, staleThresholdMinutes, api } = options;
-  if (lane.liveAccount) {
-    main.appendChild(el("span", "lane-account-empty", lane.liveAccount));
-    if (lane.canRelease) {
-      main.appendChild(buildReleaseIconButton(lane, lane.liveAccount, dashboard, api));
+  const { sideEntry, accounts, dashboard, sides, at, staleThresholdMinutes, api } = options;
+  if (sideEntry.liveAccount) {
+    main.appendChild(el("span", "side-account-empty", sideEntry.liveAccount));
+    if (sideEntry.canRelease) {
+      main.appendChild(buildReleaseIconButton(sideEntry, sideEntry.liveAccount, dashboard, api));
     }
     return;
   }
-  if (!lane.online && lane.isLocal && lane.canStart) {
-    const startKey = `start:${lane.side}`;
-    const inFlight = isLaneActionBusy(api, startKey);
-    const label = `Start ${lane.label}`;
-    const btn = el("button", "btn secondary lane-action-btn");
+  if (!sideEntry.online && sideEntry.isLocal && sideEntry.canStart) {
+    const startKey = `start:${sideEntry.side}`;
+    const inFlight = isSideActionBusy(api, startKey);
+    const label = `Start ${sideEntry.label}`;
+    const btn = el("button", "btn secondary side-action-btn");
     btn.type = "button";
     btn.dataset.actionKey = startKey;
-    btn.dataset.sideKey = sideKeyOf(lane);
+    btn.dataset.sideKey = sideKeyOf(sideEntry);
     btn.disabled = inFlight;
     if (inFlight) {
       btn.setAttribute("aria-busy", "true");
@@ -399,15 +406,15 @@ function buildIdleChipMain(main, options) {
     }
     btn.addEventListener("click", () => {
       if (!btn.disabled) {
-        api.startSide(lane.side);
+        api.startSide(sideEntry.side);
       }
     });
     main.appendChild(btn);
     return;
   }
-  if (lane.online && lane.canSwitch) {
-    const candidate = candidateForLane({
-      lane,
+  if (sideEntry.online && sideEntry.canSwitch) {
+    const candidate = candidateForSide({
+      sideEntry,
       accounts,
       dashboard,
       sides,
@@ -416,17 +423,24 @@ function buildIdleChipMain(main, options) {
     });
     if (candidate) {
       main.appendChild(
-        buildLaneSwitchButton({ lane, candidate, accounts, dashboard, api, variant: "switch" }),
+        buildSideSwitchButton({
+          sideEntry,
+          candidate,
+          accounts,
+          dashboard,
+          api,
+          variant: "switch",
+        }),
       );
       return;
     }
   }
-  const idleText = lane.paused
+  const idleText = sideEntry.paused
     ? "Sync paused"
-    : lane.online
+    : sideEntry.online
       ? "No account active"
       : "Not answering";
-  main.appendChild(el("span", "lane-account-empty muted", idleText));
+  main.appendChild(el("span", "side-account-empty muted", idleText));
 }
 
 function buildChipMain(options) {
@@ -439,25 +453,25 @@ function buildChipMain(options) {
   return main;
 }
 
-function resolveIdleCaption(lane, at) {
-  if (!lane.peer) {
-    return lane.online ? "Ready for assignment" : lane.sideObj?.detail || "Offline";
+function resolveIdleCaption(sideEntry, at) {
+  if (!sideEntry.peer) {
+    return sideEntry.online ? "Ready for assignment" : sideEntry.sideObj?.detail || "Offline";
   }
-  if (lane.paused) {
+  if (sideEntry.paused) {
     return "Peer paused";
   }
-  if (lane.peer.lastSyncError) {
-    return lane.peer.lastSyncError;
+  if (sideEntry.peer.lastSyncError) {
+    return sideEntry.peer.lastSyncError;
   }
-  if (lane.online) {
-    const rel = compactAgo(lane.peer.lastSyncedAt || lane.peer.lastSeenAt, at);
+  if (sideEntry.online) {
+    const rel = compactAgo(sideEntry.peer.lastSyncedAt || sideEntry.peer.lastSeenAt, at);
     return rel ? `Synced ${rel}` : "Online";
   }
-  const seen = compactAgo(lane.peer.lastSeenAt, at);
+  const seen = compactAgo(sideEntry.peer.lastSeenAt, at);
   return seen ? `Last seen ${seen}` : "Not synced yet";
 }
 
-function buildChipFoot(lane, account, dashboard, at, showPaceTick) {
+function buildChipFoot(sideEntry, account, dashboard, at, showPaceTick) {
   const foot = el("div", "side-chip-foot");
   const weekly = account
     ? account.usage.limits.find((limit) => limit.kind === "weekly_all") ||
@@ -465,12 +479,12 @@ function buildChipFoot(lane, account, dashboard, at, showPaceTick) {
       null
     : null;
   if (!weekly) {
-    foot.appendChild(el("span", "lane-foot-caption", resolveIdleCaption(lane, at)));
+    foot.appendChild(el("span", "side-foot-caption", resolveIdleCaption(sideEntry, at)));
     return foot;
   }
   const ticks = meterTicks(account, dashboard.alertThresholds);
-  foot.appendChild(buildMeterBar(weekly, at, { className: "bar lane-bar", ticks, showPaceTick }));
-  const timer = el("span", "lane-reset");
+  foot.appendChild(buildMeterBar(weekly, at, { className: "bar side-bar", ticks, showPaceTick }));
+  const timer = el("span", "side-reset");
   const hasFutureReset =
     Boolean(weekly.resetsAt) && !weekly.windowReset && Date.parse(weekly.resetsAt) > at;
   if (hasFutureReset) {
@@ -478,21 +492,21 @@ function buildChipFoot(lane, account, dashboard, at, showPaceTick) {
     timer.title = `7-day reset, ${resetTitle(weekly.resetsAt)}`;
   } else {
     timer.textContent = "\u2013";
-    timer.className = "lane-reset muted";
+    timer.className = "side-reset muted";
   }
   foot.appendChild(timer);
   return foot;
 }
 
-function resolveLanePrompt(lane, prompts) {
-  if (!lane.isLocal) {
+function resolveSidePrompt(sideEntry, prompts) {
+  if (!sideEntry.isLocal) {
     return null;
   }
-  const promptKey = lane.isNative ? null : lane.side;
+  const promptKey = sideEntry.isNative ? null : sideEntry.side;
   return prompts.find((candidate) => candidate.side === promptKey) || null;
 }
 
-function buildLaneChip(lane, ctx) {
+function buildSideChip(sideEntry, ctx) {
   const {
     accounts,
     dashboard,
@@ -504,33 +518,33 @@ function buildLaneChip(lane, ctx) {
     onInspect,
     showPaceTick,
   } = ctx;
-  const account = lane.liveAccount
-    ? accounts.find((candidate) => sameEmail(candidate.email, lane.liveAccount)) || null
+  const account = sideEntry.liveAccount
+    ? accounts.find((candidate) => sameEmail(candidate.email, sideEntry.liveAccount)) || null
     : null;
   const say = account ? sentence(account, at, dashboard, staleThresholdMinutes) : null;
-  const prompt = resolveLanePrompt(lane, prompts);
+  const prompt = resolveSidePrompt(sideEntry, prompts);
   const wording = prompt ? promptWording(prompt, accounts, at, staleThresholdMinutes) : null;
   const hasPrompt = Boolean(prompt);
   const needsSwitch = Boolean(hasPrompt || say?.kind === "crit" || (account && spent(account)));
-  const isIdle = !account && !lane.liveAccount && lane.online;
+  const isIdle = !account && !sideEntry.liveAccount && sideEntry.online;
   const cls = [
     "side-chip",
-    lane.isLocal ? "local" : "remote",
-    lane.online ? "" : "offline",
+    sideEntry.isLocal ? "local" : "remote",
+    sideEntry.online ? "" : "offline",
     isIdle ? "idle" : "",
     needsSwitch ? "attention" : "",
   ]
     .filter(Boolean)
     .join(" ");
   const chip = el("article", cls);
-  chip.dataset.machine = lane.machineId;
-  chip.dataset.side = lane.side;
-  chip.dataset.sideKey = sideKeyOf(lane);
-  chip.setAttribute("aria-label", sideTitleOf(lane));
-  chip.appendChild(buildChipHead(lane, account, say, hasPrompt));
+  chip.dataset.machine = sideEntry.machineId;
+  chip.dataset.side = sideEntry.side;
+  chip.dataset.sideKey = sideKeyOf(sideEntry);
+  chip.setAttribute("aria-label", sideTitleOf(sideEntry));
+  chip.appendChild(buildChipHead(sideEntry, account, say, hasPrompt));
   chip.appendChild(
     buildChipMain({
-      lane,
+      sideEntry,
       account,
       accounts,
       dashboard,
@@ -544,7 +558,7 @@ function buildLaneChip(lane, ctx) {
       wording,
     }),
   );
-  chip.appendChild(buildChipFoot(lane, account, dashboard, at, showPaceTick));
+  chip.appendChild(buildChipFoot(sideEntry, account, dashboard, at, showPaceTick));
   return chip;
 }
 
@@ -564,14 +578,14 @@ function buildEmptyPeerChip(group, at) {
   chip.appendChild(head);
 
   const main = el("div", "side-chip-main");
-  main.appendChild(el("span", "lane-account-empty muted", "No sides reported yet"));
+  main.appendChild(el("span", "side-account-empty muted", "No sides reported yet"));
   chip.appendChild(main);
 
   const foot = el("div", "side-chip-foot");
   foot.appendChild(
     el(
       "span",
-      "lane-foot-caption",
+      "side-foot-caption",
       resolveIdleCaption({ peer, paused: group.paused, online: group.online }, at),
     ),
   );
@@ -608,9 +622,9 @@ function buildScrollButton(track, dir) {
   return btn;
 }
 
-function buildStripHeaderBar(machineCount, totalLanes, track) {
+function buildStripHeaderBar(machineCount, totalSides, track) {
   const bar = el("div", "fleet-strip-bar");
-  const summary = `${pluralize(machineCount, "machine")} \u00b7 ${pluralize(totalLanes, "side")}`;
+  const summary = `${pluralize(machineCount, "machine")} \u00b7 ${pluralize(totalSides, "side")}`;
   bar.appendChild(el("span", "fleet-strip-summary", summary));
 
   const nav = el("div", "fleet-strip-nav");
@@ -621,12 +635,12 @@ function buildStripHeaderBar(machineCount, totalLanes, track) {
 }
 
 function appendGroupChips(container, group, chipCtx) {
-  if (!group.lanes.length) {
+  if (!group.sides.length) {
     container.appendChild(buildEmptyPeerChip(group, chipCtx.at));
     return;
   }
-  for (const lane of group.lanes) {
-    container.appendChild(buildLaneChip(lane, chipCtx));
+  for (const sideEntry of group.sides) {
+    container.appendChild(buildSideChip(sideEntry, chipCtx));
   }
 }
 
@@ -652,17 +666,17 @@ export function renderFleetStrip(options) {
     state?.selectedMachine === undefined
       ? visibleGroups
       : scopeMachineGroups(visibleGroups, state.selectedMachine);
-  const totalLanes = groups.reduce((sum, group) => sum + group.lanes.length, 0);
-  const totalChips = groups.reduce((sum, group) => sum + Math.max(1, group.lanes.length), 0);
+  const totalSides = groups.reduce((sum, group) => sum + group.sides.length, 0);
+  const totalChips = groups.reduce((sum, group) => sum + Math.max(1, group.sides.length), 0);
   const isCarousel = totalChips >= CAROUSEL_MIN_CHIPS;
 
   const cols = Math.min(STRIP_MAX_COLUMNS, Math.max(1, totalChips));
   if (typeof host.style?.setProperty === "function") {
-    host.style.setProperty("--lane-count", String(cols));
+    host.style.setProperty("--side-count", String(cols));
   } else if (host.style) {
-    host.style["--lane-count"] = String(cols);
+    host.style["--side-count"] = String(cols);
   }
-  host.dataset.laneCount = String(totalLanes);
+  host.dataset.sideCount = String(totalSides);
   host.dataset.chipCount = String(totalChips);
   host.dataset.machineCount = String(groups.length);
   host.dataset.layout = isCarousel ? "carousel" : "grid";
@@ -683,14 +697,14 @@ export function renderFleetStrip(options) {
     host.className = "fleet-strip fleet-strip-grouped";
     const track = el("div", "fleet-strip-track");
     for (const group of groups) {
-      const box = el("div", "lane-machine-group");
+      const box = el("div", "side-machine-group");
       box.setAttribute("role", "group");
       box.setAttribute("aria-label", `${group.machineLabel} sides`);
       box.dataset.machine = group.machineId;
       appendGroupChips(box, group, chipCtx);
       track.appendChild(box);
     }
-    host.appendChild(buildStripHeaderBar(groups.length, totalLanes, track));
+    host.appendChild(buildStripHeaderBar(groups.length, totalSides, track));
     host.appendChild(track);
     return host;
   }

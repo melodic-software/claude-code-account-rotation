@@ -131,7 +131,7 @@ export function startApp(runtime) {
   let remoteControl = initialRemoteControl || null;
   /** @type {any} */
   let drawerMode = null;
-  let drawerFocusLanes = false;
+  let drawerFocusSides = false;
   let connectionError = "";
   /** @type {any} */
   let renderedTab = null;
@@ -401,10 +401,10 @@ export function startApp(runtime) {
     }
   }
 
-  const openDrawerMode = (mode, email, focusLanes) => {
+  const openDrawerMode = (mode, email, focusSides) => {
     const proceed = () => {
       drawerMode = mode;
-      drawerFocusLanes = Boolean(focusLanes);
+      drawerFocusSides = Boolean(focusSides);
       store.setState({ inspector: email });
       renderDrawer();
     };
@@ -416,12 +416,12 @@ export function startApp(runtime) {
     }
     proceed();
   };
-  const openInspector = (email, options) => openDrawerMode("account", email, options?.focusLanes);
+  const openInspector = (email, options) => openDrawerMode("account", email, options?.focusSides);
   const openAddAccount = () => openDrawerMode("add", null, false);
 
   function closeDrawer() {
     drawerMode = null;
-    drawerFocusLanes = false;
+    drawerFocusSides = false;
     if (store.getState().inspector) {
       store.setState({ inspector: null });
     }
@@ -432,7 +432,7 @@ export function startApp(runtime) {
     return {
       mode: drawerMode,
       email: store.getState().inspector,
-      focusLanes: drawerFocusLanes,
+      focusSides: drawerFocusSides,
       dashboard,
       sides,
       policy: studio.getPolicy(),

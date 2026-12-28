@@ -86,7 +86,7 @@ function buildResetCell(options) {
   }
   const assignBtn = actionButton("Assign", "btn secondary sm row-mobile-assign", (event) => {
     event.stopPropagation();
-    onInspect(account.email, { focusLanes: true });
+    onInspect(account.email, { focusSides: true });
   });
   assignBtn.setAttribute("aria-label", `Assign a side to ${label}`);
   resetCellEl.appendChild(assignBtn);
@@ -492,21 +492,21 @@ export function renderLedgerGrid(options) {
   const at = new Date(dashboard.capturedAt).getTime();
   const show5h = fiveHourShown(accounts);
   const allGroups = buildFleetMachineGroups(dashboard, sides).filter(
-    (group) => group.lanes.length > 0,
+    (group) => group.sides.length > 0,
   );
   const groups =
     state?.selectedMachine === undefined
       ? allGroups
       : scopeMachineGroups(allGroups, state.selectedMachine);
-  const totalLanes = groups.reduce((sum, group) => sum + group.lanes.length, 0);
-  const MATRIX_SCROLL_MIN_LANES = 5;
+  const totalSides = groups.reduce((sum, group) => sum + group.sides.length, 0);
+  const MATRIX_SCROLL_MIN_SIDES = 5;
   const MATRIX_SCROLL_MIN_GROUPS = 3;
   const matrixScroll =
-    totalLanes >= MATRIX_SCROLL_MIN_LANES || groups.length >= MATRIX_SCROLL_MIN_GROUPS;
+    totalSides >= MATRIX_SCROLL_MIN_SIDES || groups.length >= MATRIX_SCROLL_MIN_GROUPS;
 
   const wrapper = el("div", `ledger-shell${show5h ? "" : " no-5h"}`);
   wrapper.dataset.machineGroups = String(groups.length);
-  wrapper.setAttribute("data-seg-cols", String(totalLanes));
+  wrapper.setAttribute("data-seg-cols", String(totalSides));
   if (matrixScroll) {
     wrapper.dataset.matrixScroll = "true";
     const hint = el("div", "ledger-scroll-hint", "Scroll right \u2192 to reach all peers");

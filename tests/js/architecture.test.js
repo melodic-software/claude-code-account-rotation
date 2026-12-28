@@ -211,15 +211,30 @@ test("wwwroot JS and CSS files block reintroducing removed rejected glossary ide
     /\breleaseLane\b/,
     /\bswitchLane\b/,
     /\bisActiveOnAnyLane\b/,
-    /\.lane-chip\b|\blane-chip(?:-[a-z-]+)?\b/,
-    /\.lane-release-btn\b|\blane-release-btn\b/,
-    /\.drawer-lane-groups\b|\bdrawer-lane-groups\b/,
-    /\bactive lanes\b/i,
+    /\b(?:buildDrawerFleetLanes|canReleaseRemoteLane|candidateForLane|isLaneActionBusy)\b/,
+    /\bbuildLane(?:Chip|RefreshButton|Segment|SwitchButton)\b/,
+    /\bresolveLane(?:BeaconClass|Prompt)\b/,
+    /\b(?:drawerFocusLanes|focusLanes|totalLanes|MATRIX_SCROLL_MIN_LANES)\b/,
+    /\blane(?:Btn|Count|SwitchActionKey|Title)\b/,
+    /\bgroup\.lanes\b|\blane\.(?:side|sideObj|machineId|machineLabel|isLocal|isNative)\b/,
+    /\b(?:drawer|fleet-peer)-lanes?\b/,
+    /\bdata-(?:drawer-)?lanes\b|--group-lanes\b/,
+    /\blane-(?:2x|account|action|bar|chip|count|drift|foot|machine|refresh|release|reset)\b/,
+    /\b(?:active|fleet|local|machine|remote) lanes?\b/i,
   ];
+
+  const fleetModules = new Set([
+    "fleet-domain.js",
+    "fleet-strip.js",
+    "ledger-grid.js",
+    "matrix-cells.js",
+  ]);
+  const fleetForbidden = [...forbidden, /(?<![\w-])lanes?(?![\w-])/i];
   const violations = [];
   for (const filePath of assetFiles) {
     const text = fs.readFileSync(filePath, "utf8");
-    for (const pattern of forbidden) {
+    const patterns = fleetModules.has(path.basename(filePath)) ? fleetForbidden : forbidden;
+    for (const pattern of patterns) {
       const match = text.match(pattern);
       if (match) {
         violations.push(`${path.relative(WWWROOT, filePath)}: matched "${match[0]}"`);

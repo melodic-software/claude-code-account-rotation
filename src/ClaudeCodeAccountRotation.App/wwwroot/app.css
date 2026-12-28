@@ -326,7 +326,7 @@
   .pct,
   .reset-when,
   .side-chip-stat,
-  .lane-reset {
+  .side-reset {
     font-family: var(--mono);
     font-variant-numeric: tabular-nums;
   }
@@ -334,7 +334,7 @@
   .figures-asof,
   .badge.stale-badge,
   .badge.multi-active,
-  .lane-2x,
+  .side-2x,
   .pager-info,
   .pager-page,
   .pager-pill,

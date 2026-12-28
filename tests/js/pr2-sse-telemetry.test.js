@@ -777,7 +777,7 @@ test("boot.js exposes frozen secret-free __CCAR_INSPECT__, preserves open drawer
     assert.equal(Object.hasOwn(state, "instanceToken"), false);
     assert.equal(JSON.stringify(state).includes(sentinelSecret), false);
 
-    const inspectBtn = viewRoot.findAll((n) => n.className === "lane-account-btn")[0];
+    const inspectBtn = viewRoot.findAll((n) => n.className === "side-account-btn")[0];
     assert.ok(inspectBtn);
     inspectBtn.dispatch("click");
     assert.equal(inspect.getDomSummary().drawerOpen, true);

@@ -174,7 +174,7 @@ test("store.js defaults pageSize to all and domain.js omits client-side isBurnNo
   assert.equal("isBurnNow" in domain, false);
 });
 
-test("fleet-strip renders compact 4-lane strip with neutral idle dot, non-live recommendations, and release actions", async () => {
+test("fleet-strip renders four sides with a neutral idle dot, non-live recommendations, and release actions", async () => {
   await withFakeDom(async () => {
     const { renderFleetStrip } = await loadMod("fleet-strip.js");
     const alpha = makeAccount("alpha@example.com", {
@@ -223,9 +223,12 @@ test("fleet-strip renders compact 4-lane strip with neutral idle dot, non-live r
       onInspect: (email) => calls.push(["inspect", email]),
     });
 
-    assert.equal(strip.dataset.laneCount, "4");
+    assert.equal(strip.dataset.sideCount, "4");
     const chips = strip.findAll((n) => n.className.includes("side-chip "));
-    assert.equal(chips.length, 4);
+    assert.deepEqual(
+      chips.map((chip) => chip.dataset.sideKey),
+      ["desktop-01:windows", "desktop-01:wsl", "laptop-01:windows", "laptop-01:wsl"],
+    );
 
     const desktopWsl = chips[1];
     assert.match(desktopWsl.collectText(), /Desktop · WSL/);
@@ -237,9 +240,9 @@ test("fleet-strip renders compact 4-lane strip with neutral idle dot, non-live r
 
     const laptopWsl = chips[3];
     const idleDot = laptopWsl.findAll((n) => n.className.includes("dot idle"))[0];
-    assert.ok(idleDot, "online-idle lane must render neutral dot idle");
+    assert.ok(idleDot, "online-idle side must render neutral dot idle");
     assert.equal(laptopWsl.findAll((n) => n.className.includes("warn")).length, 0);
-    const swBtn = laptopWsl.findAll((n) => n.className.includes("lane-action-btn"))[0];
+    const swBtn = laptopWsl.findAll((n) => n.className.includes("side-action-btn"))[0];
     assert.equal(swBtn.textContent, "Switch to spare");
     swBtn.click();
     assert.equal(calls[1][1], "/api/machines/laptop-01/sides/wsl/switch");
@@ -377,7 +380,7 @@ test("unified matrix renders grouped machine headers, handles all cell states, s
     const mobileAssign = rows[0].findAll((n) => n.className.includes("row-mobile-assign"))[0];
     assert.ok(mobileAssign);
     mobileAssign.click();
-    assert.deepEqual(calls[2], ["inspect", "same@example.com", { focusLanes: true }]);
+    assert.deepEqual(calls[2], ["inspect", "same@example.com", { focusSides: true }]);
 
     const pagerPills = grid
       .findAll((n) => n.className.includes("pager-pill"))
@@ -387,7 +390,7 @@ test("unified matrix renders grouped machine headers, handles all cell states, s
   });
 });
 
-test("inspector drawer uses uniqueName heading, avoids conflicting login buttons on remote-held accounts, and renders unified fleet lanes", async () => {
+test("inspector drawer uses uniqueName heading, avoids conflicting login buttons on remote-held accounts, and renders unified fleet sides", async () => {
   await withFakeDom(async () => {
     const { createInspectorDrawer } = await loadMod("inspector-drawer.js");
     const dup1 = makeAccount("alex@alpha.example", {
@@ -410,7 +413,7 @@ test("inspector drawer uses uniqueName heading, avoids conflicting login buttons
     drawer.render({
       mode: "account",
       email: "alex@alpha.example",
-      focusLanes: true,
+      focusSides: true,
       dashboard,
       sides: [{ side: "wsl", online: true, liveAccount: null }],
       api: { isBusy: () => false, getProfiles: () => [] },
@@ -429,11 +432,11 @@ test("inspector drawer uses uniqueName heading, avoids conflicting login buttons
       "remote-held account must not show conflicting Sign in buttons",
     );
 
-    const laneSec = host.findAll((n) => n.getAttribute("data-drawer-lanes") === "true")[0];
-    assert.ok(laneSec);
-    const laneBtns = laneSec.findAll((n) => n.className.includes("seg-opt"));
-    assert.equal(laneBtns.length, 4);
-    assert.equal(laneBtns[3].focused, true, "focusLanes focuses first enabled lane button");
+    const sideSection = host.findAll((n) => n.getAttribute("data-drawer-sides") === "true")[0];
+    assert.ok(sideSection);
+    const sideButtons = sideSection.findAll((n) => n.className.includes("seg-opt"));
+    assert.equal(sideButtons.length, 4);
+    assert.equal(sideButtons[3].focused, true, "focusSides focuses first enabled side button");
   });
 });
 
@@ -562,7 +565,7 @@ test("CSS cascade layers, focus rings, sticky headers, and viewport safety hold"
   assert.ok(fleetCss.includes("min-inline-size: 28px;"));
   assert.equal(/\.seg-switch\s*\{[^}]*overflow:\s*hidden/.test(fleetCss), false);
   assert.ok(fleetCss.includes(".seg-opt:focus-visible"));
-  assert.ok(fleetCss.includes("repeat(var(--lane-count, 4), minmax(0, 1fr))"));
+  assert.ok(fleetCss.includes("repeat(var(--side-count, 4), minmax(0, 1fr))"));
 
   const drawerCss = fs.readFileSync(path.join(WWWROOT, "modules/drawer.css"), "utf8");
   assert.ok(drawerCss.includes(".ledger-head .head-mobile"));
