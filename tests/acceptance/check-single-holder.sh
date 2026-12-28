@@ -1,11 +1,54 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+usage() {
+  cat <<'EOF'
+usage: check-single-holder.sh <profiles-root> <live-dir> [app-data-dir]
+   or: check-single-holder.sh --root <dir> [--root <dir>]...
+
+Read-only single-holder sweep: it never changes or moves a credential. It reads
+the directories passed. The single-side form also reads the default app data
+directory when none is passed, and .*claude*.tmp files directly in
+${CLAUDE_CONFIG_DIR:-$HOME}.
+
+Forms:
+  <profiles-root> <live-dir> [app-data-dir]
+      Single-side check used by the manual acceptance steps below.
+  --root <dir> (repeatable)
+      Sweeps whole trees; required when two sides share one store because it
+      counts mailbox claims under .transit/ and *.incoming staging files as
+      holders so an in-flight hand-off is checked rather than passed over.
+      Pass each side's app data directory as a root too: recovery/ and
+      quarantine/ are counted only directly under a root.
+
+Output:
+  Prints files/distinct/duplicates/unreadable, recovery, and quarantine counts.
+  Exits 0 only when duplicates=0 and unreadable=0; recovery does not change the
+  exit code. A non-zero recovery names each file. For one directly in recovery/,
+  restart the tool or click that account's own Refresh usage, then run the check
+  again. Files in recovery/stale/ count too, and neither action removes them.
+EOF
+  local checklist
+  checklist="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/manual-checklist.json"
+  if [[ -f "$checklist" ]]; then
+    printf '\nManual acceptance checklist (tests/acceptance/manual-checklist.json):\n'
+    if command -v jq >/dev/null 2>&1; then
+      jq -r '.safety, "", (.checks[] | "- " + .name, (.steps | to_entries[] | "  " + ((.key + 1) | tostring) + ". " + .value), "")' "$checklist"
+    else
+      cat "$checklist"
+    fi
+  fi
+}
+
 product="claude-code-account-rotation"
 declare -a roots=()
 declare -a positional=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    -h | --help)
+      usage
+      exit 0
+      ;;
     --root)
       [[ $# -ge 2 ]] || {
         echo "usage: $0 --root <dir> [--root <dir>]..." >&2

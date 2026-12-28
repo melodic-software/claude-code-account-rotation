@@ -59,6 +59,8 @@ internal sealed class ClaudeStateFile
     public Task PatchAccountBlockAndOnboardingAsync(OAuthAccountBlock account, CancellationToken cancellationToken) =>
         PatchAccountBlockCoreAsync(account, recordCompletedOnboarding: true, cancellationToken);
 
+    // Why: switched CLI sessions bill the incoming account but never re-stamp oauthAccount in ~/.claude.json,
+    // so identity stays on the outgoing account unless this patch runs unconditionally.
     private async Task PatchAccountBlockCoreAsync(OAuthAccountBlock account, bool recordCompletedOnboarding, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(account);

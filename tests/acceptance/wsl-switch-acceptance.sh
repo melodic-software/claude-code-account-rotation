@@ -3,6 +3,53 @@
 set -euo pipefail
 shopt -s inherit_errexit
 
+usage() {
+  cat <<'EOF'
+usage: wsl-switch-acceptance.sh --leader <win-dir> --follower <linux-dir-in-distro> [--distro D] [--switches N] [--keep]
+
+The only script under tests/acceptance/ that touches no real root and can run
+unattended (~40 minutes; nothing under tests/acceptance/ runs in CI). Drives a
+real Windows leader and WSL follower over the real 9P mount on temp roots and
+fake credential pairs, with a non-existent claudeExecutable so no real CLI is
+ever started.
+
+Build and run (from the Windows side):
+  dotnet publish src/ClaudeCodeAccountRotation.App -c Release -r win-x64 --self-contained false -o <win>
+  dotnet publish src/ClaudeCodeAccountRotation.App -c Release -r linux-x64 --self-contained true -o <linux>
+  # Copy <linux> into the distro off the mount. Publish writes
+  # claude-code-account-rotation-follower-log beside the binary; this script
+  # copies it from the repo tree if it is missing, and marks both executable.
+  bash tests/acceptance/wsl-switch-acceptance.sh --leader <win> --follower <linux-inside-distro>
+
+Constraints:
+  - Must run on Windows and call into WSL via wsl.exe (forced: the leader binds
+    loopback only and under default WSL NAT a distro process cannot reach
+    Windows loopback). The single-holder sweep needs every root at once, so it
+    runs inside the distro, where all of them are readable.
+  - The follower build is self-contained because the distro's runtime need not
+    match the leader's SDK (eng/smoke-linux-publish.sh and CI cover
+    framework-dependent linux-x64).
+  - Both binaries must be published from the same commit: the leader restarts a
+    side on another version and refuses an unsupported wire protocol.
+
+Options:
+  --leader <dir>    Published Windows leader directory (contains .exe).
+  --follower <dir>  Published Linux follower directory inside the WSL distro.
+  --distro <name>   WSL distribution name (default: first distro from wsl.exe).
+  --switches <n>    Switches per side after crash/gate rows (default: 20).
+  --keep            Keep temp roots and all process logs after exit (for debugging failures).
+  -h, --help        Print this usage text and exit.
+
+Fault injection (this script sets these for the processes it starts; the program
+reads them only from the environment, never from config.json):
+  CCAR_FAIL_AFTER_STEP              Names one ImportStep or WslSwitchStep and kills the process at it;
+                                    <step>:before-journal kills it before the journal records the step.
+  CCAR_CORRUPT_EXPORT_BEFORE_GATE   Truncates the exported pair between the follower's Exported answer and
+                                    the leader's native read, the one window no external script can hit
+                                    deterministically.
+EOF
+}
+
 leader_publish=""
 follower_publish=""
 distro=""
@@ -10,6 +57,10 @@ switches=20
 keep_roots="no"
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    -h | --help)
+      usage
+      exit 0
+      ;;
     --leader)
       leader_publish="${2:?--leader needs a directory}"
       shift 2
