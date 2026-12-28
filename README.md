@@ -898,30 +898,30 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   Errors and notices go to `stderr`, so `stdout` stays clean for `jq` and JSON-RPC.
 - **MCP writes are off by default:** `switch_side` needs `localAutomation.allowMcpLocalSwitch`,
   `smart_rotate_ci` needs `ciAutomation.allowMcpSmartRotate`, and `update_automation_policy` needs
-  `localAutomation.allowMcpPolicyUpdates`. That tool changes only thresholds, intervals and cooldowns:
-  a patch that names anything else is refused whole and recorded in the diagnostics.
+  `localAutomation.allowMcpPolicyUpdates`. That tool changes only thresholds, intervals and cooldowns and
+  refuses any other patch whole. A write refused for a missing grant is recorded in the diagnostics.
 - **Telemetry leaves the machine only where you send it:** `observability.otlpEndpoint`, or
   `CCAR_OTLP_ENDPOINT` when it is unset. The general `OTEL_EXPORTER_OTLP_ENDPOINT` is ignored.
 - **Webhooks:** `ciAutomation.webhookUrl`, or `CCAR_WEBHOOK_URL` when it is unset, receives
   `{ id, type, timestamp, payload }` for the types that `AppEventTypes` in
   [AppEventBus.cs](src/ClaudeCodeAccountRotation.App/Observability/AppEventBus.cs) allows. E-mail
-  addresses are hashed unless `observability.hashAccountEmailsInMetrics` is `false`. The page and the
-  API show whether a URL is set, never the URL.
+  addresses are hashed unless `observability.hashAccountEmailsInMetrics` is `false`. The URL is never shown.
 - Both addresses need `https://` outside loopback and refuse embedded credentials.
 
 ### Proactive rotation
 
-Configure one leader for the fleet in **Theme & policy studio**. A changed usage window in the
-statusline file can start an evaluation without an API call.
+Configure one leader for the fleet in **Theme & policy studio**. A changed usage window in
+`rate-limits/rate-limits.json` or `statusline/rate-limits.json` under `liveConfigDirectory` can start an
+evaluation without an API call, but only if the file names its account in `account.email`.
 
-- **Local sides** (`localAutomation.enabled`): either open window above its threshold (by default 88% of
-  the 5-hour and 94% of the 7-day window) can start a switch. The leader takes a usable parked login in
+- **Local sides** (`localAutomation.enabled`): either open window at or above its threshold (by default
+  88% of the 5-hour and 94% of the 7-day window) can start a switch. The leader takes a usable parked login in
   burn order, below both thresholds and outside online sides and CI roles. `cooldownMinutes` applies to
   each side; while no account qualifies, the leader reports it again after each cooldown. A paired side
   also needs `includeRemotePeers` and an online, unpaused `FullOperator` peer that permits it.
 - **Scheduled reads:** local rotation reads online sides without a fresh figure. Only
-  `ciAutomation.activeRefreshEnabled` reads CI role holders, which can refresh parked logins. The
-  reads share the budget of manual refreshes and stop at a 429.
+  `ciAutomation.activeRefreshEnabled` reads CI role holders, which can refresh parked logins. With both on,
+  the shorter `activeRefreshIntervalMinutes` applies. Reads share the manual budget and stop at a 429.
 - **CI roles** (`ciAutomation`): a write needs `oauthCiAutoRotationEnabled` or
   `apiKeyAutoRotationEnabled`, and an evaluation on a statusline change needs
   `statuslineFailoverEnabled`. Unset window thresholds inherit `rotateThresholdPercent`. Failover first
@@ -933,7 +933,7 @@ statusline file can start an evaluation without an API call.
 
 `switch --dry-run` previews what automatic switching would choose. `rotate-ci --dry-run` previews a
 manual rotation: it ignores the grants, the cooldown, the overlap fallback and the
-`METERED_API_KEYS_ENABLED` check, and follows `avoidLocalLiveHolders`.
+`METERED_API_KEYS_ENABLED` check, and avoids accounts an online side holds unless `--allow-overlap` is set.
 
 ## Build
 

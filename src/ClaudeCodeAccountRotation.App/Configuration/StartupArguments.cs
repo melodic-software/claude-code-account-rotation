@@ -30,7 +30,7 @@ internal sealed record StartupArguments(
           plan              print burn-order queue and local/CI recommendations JSON (--json) and exit
           switch            switch an eligible side (--machine <id>, --side <name>, --account <email>, --dry-run) and exit
           automation        print the running leader's automation policy (--json) and exit
-          rotate-ci         execute Smart Rotate CI (--dry-run, --allow-overlap, --no-requeue, --force, --role <prefix>) and exit
+          rotate-ci         execute Smart Rotate CI (--dry-run, --account <current holder>, --role <prefix>, --roles <csv>, --allow-overlap, --requeue, --no-requeue, --force) and exit
           diagnostics       print diagnostics ring-buffer, log retention stats, and health JSON (--machine <id>, --limit <n>, --json) and exit
           snapshot-redacted capture an anonymized sandbox scenario JSON from the running leader and exit
           mcp               run the built-in stdio MCP JSON-RPC 2.0 server backed by the running leader
