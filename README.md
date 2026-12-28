@@ -4,7 +4,7 @@ Account switching and quota dashboard for Claude Code.
 
 A single local executable that serves a loopback web page showing every one of your Claude Max
 accounts with its 5-hour and 7-day headroom, ranks them by earliest weekly reset, and switches one
-[side](GLOSSARY.md#side) of a machine to the account you pick, with no browser step. Every Claude
+[side](https://github.com/melodic-software/dotfiles/blob/main/GLOSSARY.md#side) of a machine to the account you pick, with no browser step. Every Claude
 Code session open on that side follows the switch on its next request. The [glossary](GLOSSARY.md) explains easily misread words.
 
 ## Posture
@@ -333,7 +333,7 @@ that is on its own version alone. It starts a side that is not running. A side o
 version is stopped and started again. It moves no account. If a side cannot be brought up, the
 leader logs why and keeps running, and the side reads offline, incompatible, or `Version drift`.
 `POST /api/sides/wsl/start` on the leader tries again, as does the page's Start WSL button, which
-appears while the side is not online. [Upgrading a release](docs/upgrading.md) says how this lets
+appears while the side is not online. [Upgrade](#upgrade) says how this lets
 either side be installed first.
 
 Scripts use routes. `POST /api/shutdown` stops only the process it is sent to, on either side,
@@ -572,7 +572,7 @@ returns one entry per configured side (an empty list when none is). Supported fi
 
 ## Assigning accounts to CI roles
 
-GitHub Actions lanes run Claude Code on a funding role's secrets. A role is a prefix plus its
+GitHub Actions lanes run Claude Code on a [CI role](GLOSSARY.md#ci-role)'s secrets. A role is a prefix plus its
 organization: its token secret is `<PREFIX>_CLAUDE_CODE_OAUTH_TOKEN` and its key secret
 `<PREFIX>_CLAUDE_API_KEY`. The bare `CLAUDE_CODE_OAUTH_TOKEN` is the `legacy (review lanes)` role,
 with a token secret only, and any other name the roster kept from an earlier release is a role
@@ -965,15 +965,39 @@ old directory. Stop the old executable, then move the directory once, contents u
 
 Parked profiles under `~/.claude-profiles` and Claude Code's own `~/.claude` are not affected.
 
-## Upgrading a release
+## Upgrade
 
-See [docs/upgrading.md](docs/upgrading.md) for how to move from one tagged release to the next, in
-either order of the two sides.
+Releases from v1.0.0 on read the files the previous release wrote: there is no migrator and no schema bump. To upgrade, do not edit `config.json`, `roster.json`, or `state/live-owner.json`, and do not copy a template over an existing config. The app never looks for releases; compare `claude-code-account-rotation --version` with [releases/latest](https://github.com/melodic-software/claude-code-account-rotation/releases/latest).
+
+If a tool such as chezmoi installs a pinned release, raise the pin and let that tool download and replace the files. A binary replaced by hand looks to it like a local change, which can stop its next run. On Windows, still stop the leader before the tool runs and start it afterwards, as in step 2, unless the tool does that too.
+
+Install the two sides in either order. Neither install has to wait for the other, and neither has to stop the other side:
+
+1. Download the files for both sides ([Install](#install) names them). Check each binary and `claude-code-account-rotation-follower-log` against `SHA256SUMS`, and replace nothing until they match. The wrapper goes in the same directory as the Linux binary.
+2. **Windows:** if a scheduled task starts the leader at logon, disable it first. Stop the leader with `POST /api/shutdown` (see [Install](#install)), replace the `.exe`, start the leader, then enable the task again. A 409 means a switch or import is in flight, or an Assign roles job is still sending, so the leader was left running: try again once it finishes.
+3. **WSL:** run `chmod +x` on the downloaded Linux binary and wrapper; neither starts without it. Then, while the follower runs, rename each new file over the old one. Do not copy over the running binary: Linux refuses that with "Text file busy". Leave the follower running.
+
+**Windows first:** the new leader stops the follower through that side's own `/api/shutdown` and starts it again, still on the old build. After the WSL install, the follower exits by itself within about 15 seconds, once no import is in flight, and the leader starts the new build. **WSL first:** the follower stays on the old build until the new leader starts; that leader stops it and starts the new build. Hand-offs keep working between the two installs unless the release changes the wire protocol, which the leader refuses as incompatible. A follower that refuses the stop keeps running its old version.
+
+After any other follower exit (a crash, `wsl --shutdown`, or a stop you sent to its own `/api/shutdown`), the leader starts it again once its distribution runs. It checks every 30 seconds and never boots WSL, so WSL kept off for maintenance stays off. To keep the follower down, stop the leader with the Stop button.
+
+Upgrading Windows first from a release before v2.1.0: the old follower does not stop for a new build by itself, so send `POST /api/sides/wsl/start` to the leader once after both installs. WSL first does not need it. When both sides are done, `--version` prints the same version on each, and the page shows the WSL side online.
 
 ## Uninstall
 
-There is no `--uninstall` switch, no uninstall script, and no uninstall route. See
-[docs/uninstall.md](docs/uninstall.md) for the step-by-step manual removal procedure.
+There is no `--uninstall` switch, no uninstall script, and no uninstall route. Remove the tool by hand, in this order:
+
+1. If a scheduled task starts the leader at logon, disable it.
+2. Start the leader and the follower if either is not running, even when you already stopped them. Startup finishes or unwinds an open switch or import journal, and restores recovery files. Do not delete a journal first: that leaves a parked pair with nothing to put it back. While both run, the page must show no blocking banner, and no switch or import may be in flight.
+3. On each side, look in `recovery/`. A `*.credentials.json` outside `stale/` can hold the account's only working token family, because the token endpoint has already invalidated the refresh token in the profile folder. Restart that side, or refresh the card, so the file is restored. Do not continue while such a file remains, even when no card says `credentials stranded in recovery`.
+4. In the inspector, use Delete CI token, Delete API key, and Delete admin key on every account that shows them. They delete the key from this machine's OS store, which outlives the app data directory, so do it on every machine you uninstall from. To do it by hand, run the command for each account and kind (`ci-token`, `console-api-key`, `admin-key`): `cmdkey /delete:claude-code-account-rotation:<kind>:<email>` on Windows or, with the keyring unlocked, `secret-tool clear kind <kind> email <email>` on Linux. Deleting a stored key does not revoke it, and GitHub secrets it was sent to keep it.
+5. Stop the leader first, then the follower: a leader that still runs starts a stopped follower again. Send each `POST /api/shutdown` with the token on line 2 of its own `instance.url` and the headers in [Install](#install). A 409 means a switch or import is in flight, or an Assign roles job on the leader is still sending, so that process was left running.
+6. Read `appDataDirectory`, `profilesRoot`, `liveConfigDirectory`, and `stateFilePath` from the leader's `config.json`, and from the follower's when `peers[].launch.configPath` names one. Take each side's `appDataDirectory` from its own file. A path set there is the authority, not the default in [Install](#install).
+7. Delete each side's app data directory, and its `config.json` when `--config` or `peers[].launch.configPath` put that file elsewhere. Then delete the executables you installed. Leave `profilesRoot` (default `~/.claude-profiles`), which holds the parked pairs, `holder.json`, `superseded.json`, and `.transit`. Leave `liveConfigDirectory` (default `~/.claude`) and `stateFilePath`, Claude Code's state file.
+
+The app data directory takes with it the roster alias, notes, pause, and browser mapping, the quota cache, the computed queue, and quarantined families. The live Claude Code login, the parked pairs, and any key you left in the OS store in step 4 survive.
+
+Uninstall never calls Remove account, and never runs `claude auth logout` against the live directory. Remove account, in the inspector, is the explicit per-account logout: it runs `claude auth logout` against that account's profile folder and deletes the folder. Whether that revokes a claude.ai refresh token server-side is not documented, so the token may stay valid until its login expires. After a later install, parked folders show as not on the roster, and Adopt is offered only for the live account.
 
 ## License
 

@@ -195,7 +195,7 @@ public sealed class SessionFamilyEndpointTests
     }
 
     [Fact]
-    public async Task DeleteAccountRefusesWhileSecondarySessionLoginIsRunningAndLogsOutSecondaryFamiliesOnceIdle()
+    public async Task DeleteAccountRefusesWhileSecondaryTokenFamilyLoginIsRunningAndLogsOutSecondaryFamiliesOnceIdle()
     {
         await using AppFactory factory = new(sharedStore: true);
         string aliceFolder = await factory.ParkedProfileAsync(Alice, "refresh-alice-default", Token);

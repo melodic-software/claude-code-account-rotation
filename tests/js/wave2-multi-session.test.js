@@ -83,7 +83,7 @@ test("multiActiveBadge and canOfferTokenFamilyLoginForSide compute shared-burn c
   );
 });
 
-test("ledger-grid lights up both Win and WSL toggles for multi-active accounts and triggers session login when no parked family remains", async () => {
+test("ledger-grid lights up both Win and WSL toggles for multi-active accounts and triggers token family login when no parked family remains", async () => {
   await withFakeDom(async () => {
     const { renderLedgerGrid } = await loadMod("ledger-grid.js");
     const calls = [];

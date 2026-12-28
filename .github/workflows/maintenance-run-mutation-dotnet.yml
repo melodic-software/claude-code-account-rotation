@@ -2,13 +2,13 @@ name: Maintenance Run Mutation .NET
 
 on:
   schedule:
-    - cron: '17 7 * * *'
+    - cron: "17 7 * * *"
   workflow_dispatch:
     inputs:
       since-target:
         description: Optional Git ref for diff-scoped mutation testing (empty mutates full Core project).
         required: false
-        default: ''
+        default: ""
         type: string
 
 permissions:

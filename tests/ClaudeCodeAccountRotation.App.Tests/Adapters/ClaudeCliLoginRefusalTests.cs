@@ -64,7 +64,7 @@ public sealed class ClaudeCliLoginRefusalTests : IDisposable
     }
 
     [Fact]
-    public async Task ASessionLoginNeedsANonDefaultIdAndConfiguredStorage()
+    public async Task ATokenFamilyLoginNeedsANonDefaultIdAndConfiguredStorage()
     {
         using ClaudeCliLoginSessionRunner runner = Runner();
         using ClaudeCliLoginSessionRunner bare = Runner(withFamilies: false);
@@ -76,7 +76,7 @@ public sealed class ClaudeCliLoginRefusalTests : IDisposable
     }
 
     [Fact]
-    public async Task ASecondSessionLoginForTheAccountIsRefusedWhileOneRuns()
+    public async Task ASecondTokenFamilyLoginForTheAccountIsRefusedWhileOneRuns()
     {
         using ClaudeCliLoginSessionRunner runner = Runner();
         runner.IsSessionFamilyLoginRunning(Email).ShouldBeFalse();

@@ -1,0 +1,45 @@
+{
+  "safety": "Run these manual acceptance checks by hand on the desktop with the user present (requires the real CLI, real sessions, and a real browser). They use live credentials. Record each pass, in a comment on the pull request it was run for: date, machine, CLI version, check, outcome and notes, with no real account or host name. Nothing under tests/acceptance/ runs in CI. Only wsl-switch-acceptance.sh may run unattended; see its --help.",
+  "checks": [
+    {
+      "name": "AC 1 (switch without a browser) and AC 9 (refresh lock respected)",
+      "steps": [
+        "Open three sessions on account A; note the statusline acct: badge in each.",
+        "On the page, click Switch to account B; expect the toast 'Switched to B; parked A'.",
+        "Send one message in each of the three sessions; every /status shows B and 'claude auth status --json | jq -r .email' prints B, with no browser opened and no session restarted.",
+        "Run 'bash tests/acceptance/check-single-holder.sh ~/.claude-profiles ~/.claude' and expect duplicates=0.",
+        "Create directory ~/.claude/.oauth_refresh.lock, click Switch, expect the 409 toast 'A session is refreshing its token right now', then remove the directory."
+      ]
+    },
+    {
+      "name": "AC 2 (in-flight work survives)",
+      "steps": [
+        "In one session on account A, start a three-subagent parallel fan-out.",
+        "While it runs, click Switch to B.",
+        "Verify the fan-out completes without error and the parent's next message bills B."
+      ]
+    },
+    {
+      "name": "State-file drift probe",
+      "steps": [
+        "After a switch, run several turns in a session opened before the switch, then start and stop a fresh session.",
+        "Verify 'jq -r .oauthAccount.emailAddress ~/.claude.json' still prints the incoming account."
+      ]
+    },
+    {
+      "name": "Live identity check (once per acceptance pass)",
+      "steps": [
+        "Run 'bash tests/acceptance/check-live-identity.sh' and verify it prints only 'billed_email=<incoming account>'."
+      ]
+    },
+    {
+      "name": "Usage readings and Refresh (after installing a build, with every account logged in)",
+      "steps": [
+        "Open the dashboard and click Refresh in the navigation; the line under the page's name there reads 'Refreshing all accounts...' during the pass and then 'Last pass: ...' with the counts.",
+        "Select a row to open its inspector: every account allowed by the rate window shows 5-hour, 7-day, and scoped windows with percentage and reset time plus a 'Usage read' line ('as of <time>, <age> via refresh') naming when the figures were taken and where they came from. A rate-limited account reads 'rate limited, retry in N s' and is first in line for the next pass; an unread account shows 'unknown' rather than zero. Wait out the lockout and click Refresh again for the accounts the first pass did not reach.",
+        "Compare one account against Settings > Usage on claude.ai signed in as that account; record the account, both readings, and capture time (a difference is only a finding once it exceeds what capture time explains).",
+        "Run 'bash tests/acceptance/check-single-holder.sh ~/.claude-profiles ~/.claude' and expect duplicates=0 and recovery=0. For a non-zero recovery, do what its --help says under Output."
+      ]
+    }
+  ]
+}
