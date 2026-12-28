@@ -72,6 +72,15 @@ public sealed class GhVariableWriterTests : IDisposable
         read.Error.Message.ShouldNotContain("gh: Not Found");
     }
 
+    [Fact]
+    public void NoHttpAnswerReportsTheExitCode()
+    {
+        Result<Unit, GhApiFailure> read = GhVariableWriter.Read("orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED", new GhExit(4, "", ""));
+
+        read.Error.Status.ShouldBeNull();
+        read.Error.Message.ShouldContain("exited with code 4");
+    }
+
     // Primary and secondary rate limits both answer 403 or 429:
     // https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
     [Theory]

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using ClaudeCodeAccountRotation.App.Cli;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Tests.Fleet;
@@ -121,6 +122,10 @@ public sealed class AutomationWireContractTests
         ((int)response.StatusCode).ShouldBe(status);
         (await response.Content.ReadAsStringAsync(Token)).ShouldBe(body);
     }
+
+    [Fact]
+    public void DiagnosticsPathPutsTheEscapedMachineAfterTheLimit() =>
+        CliCommands.BuildDiagnosticsPath(" box&1 ", 5).ShouldBe("/api/diagnostics?limit=5&machine=box%261");
 
     private static async Task<(string Etag, JsonObject Body)> ReadStatusAsync(HttpClient client)
     {

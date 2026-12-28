@@ -252,7 +252,7 @@ public sealed class FleetCiDelegatorTests
             ? Result<PeerTransportResponse, string>.Success(new PeerTransportResponse(status, Encoding.UTF8.GetBytes(body)))
             : Result<PeerTransportResponse, string>.Failure("sync skipped");
 
-    private static Task<IResult?> AssignTokenAsync(AppFactory factory, ISecretStore? store = null, IGhApiReader? gh = null) =>
+    private static Task<IResult?> AssignTokenAsync(AppFactory factory, ISecretStore? store = null) =>
         factory.Services.GetRequiredService<FleetCiDelegator>().TryDelegateSingleAssignAsync(
             _alpha,
             wantToken: true,
@@ -262,7 +262,7 @@ public sealed class FleetCiDelegatorTests
                 factory.Services.GetRequiredService<RosterFile>(),
                 store ?? new InMemorySecretStore(),
                 factory.Secrets,
-                gh ?? new UnavailableGhApiReader("gh missing")),
+                new UnavailableGhApiReader("gh missing")),
             Token);
 
     private static Task<IResult?> BatchAssignTokenAsync(AppFactory factory) =>

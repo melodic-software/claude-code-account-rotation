@@ -189,6 +189,7 @@ public sealed class StartupReconciliationTests
         File.Exists(recoveryFile).ShouldBeTrue();
         (await File.ReadAllTextAsync(Path.Combine(folder, CredentialFiles.FileName), TestContext.Current.CancellationToken))
             .ShouldContain("refresh-stranded");
+        factory.Logs.Lines.ShouldContain(line => line.Contains("startup reconciliation did not run", StringComparison.Ordinal));
         factory.Logs.Lines.ShouldContain(line => line.Contains("startup recovery did not run", StringComparison.Ordinal));
         factory.Logs.Lines.ShouldContain(line => line.Contains("legacy travel-reserve cleanup did not run", StringComparison.Ordinal));
         factory.Logs.Lines.ShouldContain(line => line.Contains("login staging sweep did not run", StringComparison.Ordinal));

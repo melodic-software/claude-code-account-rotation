@@ -40,6 +40,15 @@ public sealed class GhApiReaderTests : IDisposable
         read.Error.Message.ShouldNotContain("gh: Not Found");
     }
 
+    [Fact]
+    public void NoHttpAnswerReportsTheExitCode()
+    {
+        Result<JsonNode, GhApiFailure> read = GhApiReader.Read(Path404, new GhExit(4, "", ""));
+
+        read.Error.Status.ShouldBeNull();
+        read.Error.Message.ShouldContain("exited with code 4");
+    }
+
     // Status and headers per https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api:
     // 403 or 429, with x-ratelimit-remaining 0 for the primary limit and retry-after for a secondary one.
     [Theory]

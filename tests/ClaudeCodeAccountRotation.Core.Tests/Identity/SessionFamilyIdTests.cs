@@ -28,16 +28,10 @@ public sealed class SessionFamilyIdTests
     [InlineData("-s2")]
     [InlineData("S2")]
     [InlineData("s_2")]
-    [InlineData("s2.json")]
     [InlineData("../s2")]
-    [InlineData("a/b")]
     [InlineData("a\\b")]
-    [InlineData("a b")]
-    [InlineData("a\u0001b")]
-    [InlineData("com\u00b9")]
     [InlineData("con")]
     [InlineData("nul")]
-    [InlineData("com1")]
     [InlineData("a12345678901234567890123456789012")]
     public void ParseRejectsInvalidSlugs(string value)
     {
@@ -45,6 +39,16 @@ public sealed class SessionFamilyIdTests
 
         result.IsFailure.ShouldBeTrue();
     }
+
+    [Theory]
+    [InlineData("a/b", "separator")]
+    [InlineData("s2.json", "dot")]
+    [InlineData("a b", "whitespace")]
+    [InlineData("a\u0001b", "control")]
+    [InlineData("com\u00b9", "hyphens")]
+    [InlineData("com1", "reserved")]
+    public void ParseExplainsWhyTheSegmentIsInvalid(string value, string expectedReasonFragment) =>
+        SessionFamilyId.Parse(value).Error.ShouldContain(expectedReasonFragment);
 
     [Fact]
     public void DefaultIdentifiesPrimaryFamilyOnly()
