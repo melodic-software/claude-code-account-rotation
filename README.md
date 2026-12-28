@@ -4,7 +4,7 @@ Account switching and quota dashboard for Claude Code.
 
 A single local executable that serves a loopback web page showing every one of your Claude Max
 accounts with its 5-hour and 7-day headroom, ranks them by earliest weekly reset, and switches one
-[side](GLOSSARY.md#side) of a machine to the account you pick, with no browser step. Every Claude
+[side](https://github.com/melodic-software/dotfiles/blob/main/GLOSSARY.md#side) of a machine to the account you pick, with no browser step. Every Claude
 Code session open on that side follows the switch on its next request. The [glossary](GLOSSARY.md) explains easily misread words.
 
 ## Posture
@@ -566,7 +566,7 @@ returns one entry per configured side (an empty list when none is). Supported fi
 
 ## Assigning accounts to CI roles
 
-GitHub Actions lanes run Claude Code on a funding role's secrets. A role is a prefix plus its
+GitHub Actions lanes run Claude Code on a [CI role](GLOSSARY.md#ci-role)'s secrets. A role is a prefix plus its
 organization: its token secret is `<PREFIX>_CLAUDE_CODE_OAUTH_TOKEN` and its key secret
 `<PREFIX>_CLAUDE_API_KEY`. The bare `CLAUDE_CODE_OAUTH_TOKEN` is the `legacy (review lanes)` role,
 with a token secret only, and any other name the roster kept from an earlier release is a role
