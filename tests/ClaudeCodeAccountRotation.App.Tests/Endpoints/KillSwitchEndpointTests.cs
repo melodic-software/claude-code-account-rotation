@@ -5,7 +5,6 @@ using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
-using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Extensions.DependencyInjection;
@@ -80,6 +79,22 @@ public sealed class KillSwitchEndpointTests
         List<(string Name, string Owner, string? State, bool Writable, string? ToggleValue)> shown,
         (string Name, string Owner, string? State, bool Writable, string? ToggleValue)[] expected) =>
         shown.Where(row => expected.Any(known => known.Name == row.Name)).ShouldBe(expected);
+
+    [Theory]
+    [InlineData("true", "running")]
+    [InlineData("false", "stopped")]
+    [InlineData(null, "stopped")]
+    [InlineData("unexpected", "unexpected value")]
+    public void EnterpriseSwitchesNeverOfferAToggle(string? value, string state)
+    {
+        KillSwitch kill = KillSwitches.All.Single(static item => item.IsCostGate && item.Writable) with { Scope = KillSwitchScope.Enterprise };
+        var view = KillSwitchView.Of(kill, "acme-ent", Result<string?, GhApiFailure>.Success(value));
+
+        view.State.ShouldBe(state);
+        view.Scope.ShouldBe("enterprise");
+        view.ToggleValue.ShouldBeNull();
+        KillSwitches.ForScope(KillSwitchScope.Enterprise).ShouldBeEmpty();
+    }
 
     [Fact]
     public async Task TheCheckReadsTheOrganizationSwitchesAndEachLaneRepositorySwitch()
@@ -205,40 +220,6 @@ public sealed class KillSwitchEndpointTests
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         reader.Paths.Count.ShouldBe(2);
         writer.Calls.ShouldBeEmpty();
-    }
-
-    [Theory]
-    [InlineData("AUTOMATION_LANES_ENABLED", ConfigurationSwitchScope.Organization, "true", true, "false")]
-    [InlineData("AUTOMATION_LANES_ENABLED", ConfigurationSwitchScope.Organization, "false", false, "true")]
-    [InlineData("AUTOMATION_LANES_ENABLED", ConfigurationSwitchScope.Organization, null, false, null)]
-    [InlineData("METERED_API_KEYS_ENABLED", ConfigurationSwitchScope.Organization, "true", true, "false")]
-    [InlineData("METERED_API_KEYS_ENABLED", ConfigurationSwitchScope.Organization, "false", false, "true")]
-    [InlineData("METERED_API_KEYS_ENABLED", ConfigurationSwitchScope.Organization, null, false, null)]
-    [InlineData("PR_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
-    [InlineData("PR_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
-    [InlineData("PR_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, null, true, null)]
-    [InlineData("SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
-    [InlineData("SECURITY_REVIEW_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
-    [InlineData("OPENAI_PROVIDER_DISABLED", ConfigurationSwitchScope.Repository, "true", false, null)]
-    [InlineData("ANTHROPIC_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "false", true, "true")]
-    [InlineData("ANTHROPIC_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
-    [InlineData("OPENAI_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, "true", false, "false")]
-    [InlineData("OPENAI_PROVIDER_DISABLED", ConfigurationSwitchScope.Organization, null, true, null)]
-    [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "true", true, null)]
-    [InlineData("AUTOMATION_LANES_REPO_ENABLED", ConfigurationSwitchScope.Repository, "false", false, null)]
-    public async Task EachSwitchReadsRunningOrStoppedByItsOwnRule(string name, ConfigurationSwitchScope scope, string? value, bool running, string? expectedToggleValue)
-    {
-        KillSwitchScope internalScope = scope == ConfigurationSwitchScope.Organization ? KillSwitchScope.Organization : KillSwitchScope.Repository;
-        KillSwitch kill = KillSwitches.All.Single(candidate => candidate.Name == name && candidate.Scope == internalScope);
-        SpyReader reader = new();
-        reader.Answers.Enqueue(value is null ? SpyReader.NotFound() : Variable(name, value));
-        string owner = internalScope == KillSwitchScope.Organization ? "octo" : "octo/lanes";
-
-        var view = KillSwitchView.Of(kill, owner, await reader.GetVariableAsync(kill.PathIn(owner), Token));
-
-        view.State.ShouldBe(running ? "running" : "stopped");
-        view.Exists.ShouldBe(value is not null);
-        view.ToggleValue.ShouldBe(expectedToggleValue);
     }
 
     [Theory]

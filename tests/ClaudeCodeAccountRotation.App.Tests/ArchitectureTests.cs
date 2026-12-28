@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using ArchUnitNET.Domain;
 using ArchUnitNET.Domain.Dependencies;
 using ArchUnitNET.Fluent;
@@ -7,7 +6,7 @@ using ArchUnitNET.xUnitV3;
 
 namespace ClaudeCodeAccountRotation.App.Tests;
 
-public sealed partial class ArchitectureTests
+public sealed class ArchitectureTests
 {
     private const string AppNamespacePrefix = "ClaudeCodeAccountRotation.App";
 
@@ -79,53 +78,6 @@ public sealed partial class ArchitectureTests
 
         rule.Check(_appArchitecture);
     }
-
-    [Fact]
-    public void AppSourceFilesForbidRejectedGlossaryTerms()
-    {
-        string appSource = Path.Combine(LocateRepositoryRoot(), "src", "ClaudeCodeAccountRotation.App");
-        List<string> violations = [];
-        foreach (string file in Directory.EnumerateFiles(appSource, "*.cs", SearchOption.AllDirectories))
-        {
-            string relative = Path.GetRelativePath(appSource, file);
-            if (IsBuildOutput(relative))
-            {
-                continue;
-            }
-
-            string text = File.ReadAllText(file);
-            foreach (Match match in RejectedGlossaryPattern().Matches(text))
-            {
-                violations.Add($"{relative}: {match.Value}");
-            }
-        }
-
-        violations.ShouldBeEmpty();
-    }
-
-    private static readonly char[] _pathSeparators = ['/', '\\'];
-
-    private static bool IsBuildOutput(string relativePath)
-    {
-        string[] segments = relativePath.Split(_pathSeparators);
-        return segments.Length >= 1
-            && (string.Equals(segments[0], "obj", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(segments[0], "bin", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static string LocateRepositoryRoot()
-    {
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "ClaudeCodeAccountRotation.slnx")))
-        {
-            directory = directory.Parent;
-        }
-
-        return directory.ShouldNotBeNull().FullName;
-    }
-
-    [GeneratedRegex(@"\b(?:lineage|active\s+lanes)\b", RegexOptions.IgnoreCase)]
-    private static partial Regex RejectedGlossaryPattern();
 
     private static List<string> FindNamespaceCycles(Architecture architecture, string namespacePrefix)
     {

@@ -208,17 +208,18 @@ public sealed class ObservabilityAndAutomationRegressionTests
     [Fact]
     public async Task OtlpJsonExporterFlushesPendingSpansOnShutdown()
     {
-        using var otlp = new OtlpCapture();
+        using var telemetry = new AppTelemetry();
+        using var otlp = new OtlpCapture(telemetry);
 
         await otlp.Exporter.StartAsync(Token);
-        using (var telemetry = new AppTelemetry())
+        const string SpanName = "shutdown.flush.test";
+        using (Activity? span = telemetry.StartActivity(SpanName))
         {
-            using Activity? span = telemetry.StartActivity("shutdown.flush.test");
             span?.SetTag("safe", "yes");
         }
 
         await otlp.Exporter.StopAsync(Token);
-        otlp.Posted.ShouldContain(post => post.Uri.AbsolutePath.EndsWith("/v1/traces", StringComparison.Ordinal));
+        otlp.Body("/v1/traces").ShouldContain(SpanName);
     }
 
     [Fact]

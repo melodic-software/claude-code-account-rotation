@@ -5,7 +5,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-[Collection(StandInScripts.Name)]
 public sealed class GhApiReaderTests : IDisposable
 {
     private const string Path404 = "orgs/zz-no-such-org/actions/secrets?per_page=100&page=1";

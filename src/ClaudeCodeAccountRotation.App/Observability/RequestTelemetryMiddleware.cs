@@ -141,6 +141,7 @@ internal sealed partial class RequestTelemetryMiddleware(
         string spanName = method + " " + routePath;
         if (IsHttpServerActivity(priorActivity))
         {
+            telemetry.OwnRequest(priorActivity!);
             priorActivity!.DisplayName = spanName;
             EnrichRequestActivity(priorActivity, method, routePath: ResolveMatchedRouteTemplate(context), sanitizedUrlPath: null, actionKey);
             return (priorActivity, false);

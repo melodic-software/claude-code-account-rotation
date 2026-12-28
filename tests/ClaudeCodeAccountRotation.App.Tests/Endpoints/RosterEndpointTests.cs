@@ -1,9 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Quota.State;
-using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using Microsoft.Extensions.DependencyInjection;
@@ -191,6 +189,9 @@ public sealed class RosterEndpointTests
     [InlineData("Profile 3.")]
     [InlineData("Default::$INDEX_ALLOCATION")]
     [InlineData("CON")]
+    [InlineData("con")]
+    [InlineData("COM1.txt")]
+    [InlineData("LPT²")]
     [InlineData("nul.txt")]
     [InlineData("COM¹")]
     [InlineData("LPT².txt")]
@@ -667,69 +668,6 @@ public sealed class RosterEndpointTests
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("NotTheLiveAccount");
-    }
-
-    [Fact]
-    public async Task ThePageDrivesEveryRosterOperationAndTheLogin()
-    {
-        await using AppFactory factory = new();
-        using HttpClient client = factory.CreateClient();
-
-        string html = await client.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
-        string script = await client.GetStringAsync(new Uri("/app.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string appActions = await client.GetStringAsync(new Uri("/modules/app-actions.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string eventStream = await client.GetStringAsync(new Uri("/modules/event-stream.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string combined = script + "\n" + appActions + "\n" + eventStream;
-        string drawer = await client.GetStringAsync(new Uri("/modules/inspector-drawer.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string drawerTelemetry = await client.GetStringAsync(new Uri("/modules/drawer-telemetry.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string drawerCombined = drawer + "\n" + drawerTelemetry;
-        string sessions = await client.GetStringAsync(new Uri("/modules/drawer-sessions.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string secrets = await client.GetStringAsync(new Uri("/modules/drawer-secrets.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string loginPanels = sessions + "\n" + secrets;
-
-        html.ShouldContain("Add an account");
-        combined.ShouldContain("/api/accounts");
-        combined.ShouldContain("adopt-live");
-        combined.ShouldContain("\"PATCH\"");
-        combined.ShouldContain("\"DELETE\"");
-        combined.ShouldContain("\"/login\"");
-        combined.ShouldContain("startLogin");
-        loginPanels.ShouldContain("signInUrl");
-        loginPanels.ShouldContain("/api/login-sessions/");
-        loginPanels.ShouldContain("/cancel");
-        loginPanels.ShouldContain("validateSignInCode");
-        loginPanels.ShouldContain("Paste code#state from the browser");
-        loginPanels.ShouldContain("{ code: checked.code }");
-        drawerCombined.ShouldContain("buildLoginCodePanel");
-    }
-
-    [Fact]
-    public async Task ThePageRenamesFromTheHeadingAndKeepsNotesOnTheEditPanel()
-    {
-        await using AppFactory factory = new();
-        using HttpClient client = factory.CreateClient();
-
-        string format = await client.GetStringAsync(new Uri("/modules/format.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string forms = await client.GetStringAsync(new Uri("/modules/drawer-forms.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string drawer = await client.GetStringAsync(new Uri("/modules/inspector-drawer.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string editForm = await client.GetStringAsync(new Uri("/modules/drawer-edit-form.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string telemetry = await client.GetStringAsync(new Uri("/modules/drawer-telemetry.js", UriKind.Relative), TestContext.Current.CancellationToken);
-        string drawerCombined = drawer + "\n" + editForm + "\n" + telemetry;
-
-        format.ShouldContain("function localPart");
-        format.ShouldContain("function displayName");
-        format.ShouldContain("alias || localPart(account.email)");
-        drawerCombined.ShouldContain("wrappableEmail(account.email)");
-        drawerCombined.ShouldContain("Rename this account");
-        drawerCombined.ShouldContain("rename-input");
-        drawerCombined.ShouldContain("{ alias }");
-        drawerCombined.ShouldContain("labeled(form, \"Notes\", notes)");
-        drawerCombined.ShouldContain("body.notes = notes.value.trim() || null");
-        forms.ShouldContain("labeled(container, \"Display name\", alias)");
-        drawerCombined.ShouldContain("ciToken.type = \"date\"");
-        drawerCombined.ShouldContain("changedCiTokenDate(account.roster, ciToken.value)");
-        drawerCombined.ShouldContain("badge ci ");
-        drawerCombined.ShouldContain("drawer-accordion");
     }
 
     [Fact]

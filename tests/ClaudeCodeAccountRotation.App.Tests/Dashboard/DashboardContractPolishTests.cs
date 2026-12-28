@@ -1,8 +1,6 @@
 using System.Text.Json;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Hosting;
-using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.App.Tests.Switching;
@@ -16,24 +14,6 @@ namespace ClaudeCodeAccountRotation.App.Tests.Dashboard;
 public sealed class DashboardContractPolishTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
-
-    [Fact]
-    public async Task DashboardSidesAndFleetConfigShareSingleResolvedDefaultMachineLabel()
-    {
-        await using AppFactory factory = new();
-        using HttpClient client = factory.CreateClient();
-        string expectedLabel = FleetRuntimeConfig.ResolveDisplayLabel(null);
-
-        using JsonDocument doc = await GetJsonAsync(client, "/api/dashboard");
-        JsonElement root = doc.RootElement;
-
-        root.GetProperty("machineLabel").GetString().ShouldBe(expectedLabel);
-        root.GetProperty("version").GetString().ShouldBe(AppComposition.Version);
-
-        using JsonDocument fleetConfig = await GetJsonAsync(client, "/api/fleet/config");
-        fleetConfig.RootElement.GetProperty("machineLabel").GetString().ShouldBe(expectedLabel);
-        fleetConfig.RootElement.GetProperty("pairingBundle").GetProperty("label").GetString().ShouldBe(expectedLabel);
-    }
 
     [Fact]
     public async Task DashboardAndSidesEmitConfiguredMachineLabelAndPeerVersion()

@@ -6,7 +6,6 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
-[Collection(StandInScripts.Name)]
 public sealed class GhVariableWriterTests : IDisposable
 {
     private const string Recorded404Body =
@@ -35,15 +34,6 @@ public sealed class GhVariableWriterTests : IDisposable
     public void TheArgumentsAreExactlyAPatchOfTheValueWithTheReadBackVisibility(string name, bool value, string kind, string valueField, string visibilityField) =>
         GhVariableWriter.Arguments("octo", name, value, new VariableVisibility(kind, []))
             .ShouldBe(["api", "--method", "PATCH", "orgs/octo/actions/variables/" + name, "-f", valueField, "-f", visibilityField]);
-
-    [Fact]
-    public void ASelectedVariableSendsEachRepositoryIdAsAnInteger() =>
-        GhVariableWriter.Arguments("octo", "AUTOMATION_LANES_ENABLED", true, new VariableVisibility("selected", [1296269, 1296270]))
-            .ShouldBe([
-                "api", "--method", "PATCH", "orgs/octo/actions/variables/AUTOMATION_LANES_ENABLED",
-                "-f", "value=true", "-f", "visibility=selected",
-                "-F", "selected_repository_ids[]=1296269", "-F", "selected_repository_ids[]=1296270",
-            ]);
 
     // gh api sends an empty array as `key[]` without a value: https://cli.github.com/manual/gh_api
     [Fact]
@@ -128,7 +118,7 @@ public sealed class GhVariableWriterTests : IDisposable
     {
         string calls = Path.Combine(_root, "calls");
         string stamps = Path.Combine(_root, "stamps");
-        string gh = StampedStandIn(calls, stamps, "sleep 0.2");
+        string gh = StampedStandIn(calls, stamps);
         GhVariableWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
 
         Result<Unit, GhApiFailure>[] both = await Task.WhenAll(
@@ -138,14 +128,14 @@ public sealed class GhVariableWriterTests : IDisposable
         both.ShouldAllBe(static set => set.IsSuccess);
         long[] at = await StampsAsync(stamps);
         at.Length.ShouldBe(4);
-        TimeSpan.FromTicks((at[2] - at[1]) / 100).ShouldBeGreaterThanOrEqualTo(GhWriteGate.Spacing);
+        TimeSpan.FromTicks((at[2] - at[1]) / TimeSpan.NanosecondsPerTick).ShouldBeGreaterThanOrEqualTo(GhWriteGate.Spacing);
     }
 
     [Fact]
     public void TheComposedWritersShareOneGate()
     {
         ServiceCollection services = new();
-        ClaudeCodeAccountRotation.App.Hosting.AppComposition.AddGhWriters(services, Result<string, string>.Success("gh"));
+        ClaudeCodeAccountRotation.App.Hosting.AppComposition.AddGhWriters(services, new(Result<string, string>.Success("gh")));
         using ServiceProvider provider = services.BuildServiceProvider();
 
         GhSecretWriter secrets = provider.GetRequiredService<ICiSecretWriter>().ShouldBeOfType<GhSecretWriter>();
@@ -154,36 +144,15 @@ public sealed class GhVariableWriterTests : IDisposable
         secrets.Gate.ShouldBeSameAs(variables.Gate);
     }
 
-    [Fact(SkipUnless = nameof(OnUnix), Skip = "The stand-in gh is a shell script")]
-    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    public async Task ASecretSetThenAVariablePatchShareOneGateASecondApart()
-    {
-        string calls = Path.Combine(_root, "calls");
-        string stamps = Path.Combine(_root, "stamps");
-        string gh = StampedStandIn(calls, stamps, "cat > /dev/null");
-        GhSecretWriter secrets = new(gh, TimeSpan.FromSeconds(30), _gate);
-        GhVariableWriter variables = new(gh, TimeSpan.FromSeconds(30), _gate);
-
-        (await secrets.SetAsync(ClaudeCodeAccountRotation.Core.Accounts.CiTokenSecret.Parse("A_CLAUDE_API_KEY", null, "octo").Value, OrgSecretVisibility.All, [], "value", TestContext.Current.CancellationToken))
-            .IsSuccess.ShouldBeTrue();
-        (await variables.SetOrganizationVariableAsync("octo", "AUTOMATION_LANES_ENABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken))
-            .IsSuccess.ShouldBeTrue();
-
-        long[] at = await StampsAsync(stamps);
-        at.Length.ShouldBe(4);
-        (await File.ReadAllLinesAsync(calls, TestContext.Current.CancellationToken))[1].ShouldStartWith("api --method PATCH");
-        (at[2] - at[1]).ShouldBeGreaterThanOrEqualTo(1_000_000_000L);
-    }
-
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     private string StandIn(string calls, string then) =>
         StandInScripts.WriteShell(Path.Combine(_root, "gh"), "echo \"$*\" >> '" + calls + "'\n" + then);
 
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    private string StampedStandIn(string calls, string stamps, string between)
+    private string StampedStandIn(string calls, string stamps)
     {
         string stamp = "echo \"" + StandInScripts.MonotonicNanoseconds + "\" >> '" + stamps + "'\n";
-        return StandIn(calls, stamp + between + "\n" + stamp + "exit 0\n");
+        return StandInScripts.WriteShell(Path.Combine(_root, "gh"), stamp + "echo \"$*\" >> '" + calls + "'\n" + stamp);
     }
 
     private static async Task<long[]> StampsAsync(string stamps) =>

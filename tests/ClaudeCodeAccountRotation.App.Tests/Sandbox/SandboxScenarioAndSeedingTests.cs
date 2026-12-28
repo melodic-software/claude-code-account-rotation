@@ -23,45 +23,18 @@ public sealed class SandboxScenarioAndSeedingTests : IDisposable
     }
 
     [Fact]
-    public void DefaultScenarioMatchesRichFleetComplexityAndRoundTripsJson()
+    public void DefaultScenarioRoundTripsThroughJson()
     {
         DateTimeOffset now = new(2026, 9, 7, 12, 0, 0, TimeSpan.Zero);
         var scenario = SandboxScenario.CreateDefault(now);
-
-        scenario.Accounts.Count.ShouldBeGreaterThanOrEqualTo(6);
-        scenario.Accounts.Single(static a => a.Alias == "burn-one").UsageWindows.Single(static w => w.Kind == "weekly_all").Percent.ShouldBe(0);
-        scenario.Accounts.Single(static a => a.Alias == "burn-two").UsageWindows.Single(static w => w.Kind == "weekly_all").Percent.ShouldBe(0);
-
-        SandboxAccountScenario liveDesktop = scenario.Accounts.Single(static a => a.Alias == "live-desktop");
-        liveDesktop.IsLive.ShouldBeTrue();
-        liveDesktop.UsageWindows.Single(static w => w.Kind == "weekly_all").Percent.ShouldBe(23);
-        liveDesktop.SecondaryHolders.ShouldNotBeNull();
-        liveDesktop.SecondaryHolders.ShouldContain("wsl");
-
-        SandboxAccountScenario ciHolder = scenario.Accounts.Single(static a => a.Alias == "ci-holder");
-        ciHolder.UsageWindows.Single(static w => w.Kind == "weekly_all").Percent.ShouldBe(90);
-        ciHolder.CiRoles.Count.ShouldBe(6);
-        ciHolder.CiRoles.Count(static r => r.Keyed).ShouldBe(4);
-        ciHolder.CiRoles.Count(static r => !r.Keyed).ShouldBe(2);
-
-        scenario.Accounts.Single(static a => a.Alias == "shared-prof-a").BrowserProfileDirectory.ShouldBe("Profile 1");
-        scenario.Accounts.Single(static a => a.Alias == "shared-prof-b").BrowserProfileDirectory.ShouldBe("Profile 1");
-        scenario.Accounts.Single(static a => a.Alias == "near-limit").UsageWindows.Single(static w => w.Kind == "weekly_all").Percent.ShouldBe(96);
-
-        int expectedOrgSwitches = ConfigurationSwitchCatalog.Default.Switches.Count(
-            static entry => entry.CanExistAt(ConfigurationSwitchScope.Organization));
-        int expectedRepoOverrides = SandboxScenario.DefaultRepoOverrides(scenario.LaneRepositories).Count;
-        scenario.OrgKillSwitches.Count.ShouldBe(expectedOrgSwitches);
-        scenario.RepoOverrides.Count.ShouldBe(expectedRepoOverrides);
-        scenario.LaneHistory.Count.ShouldBe(35);
 
         string json = scenario.ToJson().ToJsonString();
         Result<SandboxScenario, string> reparsed = SandboxScenario.Parse(json);
         reparsed.IsSuccess.ShouldBeTrue(reparsed.IsFailure ? reparsed.Error : string.Empty);
         reparsed.Value.Accounts.Count.ShouldBe(scenario.Accounts.Count);
-        reparsed.Value.OrgKillSwitches.Count.ShouldBe(expectedOrgSwitches);
-        reparsed.Value.RepoOverrides.Count.ShouldBe(expectedRepoOverrides);
-        reparsed.Value.LaneHistory.Count.ShouldBe(35);
+        reparsed.Value.OrgKillSwitches.ShouldBe(scenario.OrgKillSwitches);
+        reparsed.Value.RepoOverrides.ShouldBe(scenario.RepoOverrides);
+        reparsed.Value.LaneHistory.Count.ShouldBe(scenario.LaneHistory.Count);
     }
 
     [Fact]

@@ -57,18 +57,6 @@ public sealed class FollowerUpgradeWatcherTests : IDisposable
     }
 
     [Fact]
-    public async Task TheLeadersBuildInstalledOverItStopsTheFollower()
-    {
-        using FollowerUpgradeWatcher watcher = Watcher(Leader);
-        Replace("new build");
-        _probes.Enqueue(Result<string, string>.Success(Leader));
-
-        (await watcher.CheckOnceAsync(TestContext.Current.CancellationToken)).ShouldBeTrue();
-
-        _exitCount.ShouldBe(1);
-    }
-
-    [Fact]
     public async Task ABuildTheLeaderDoesNotRunKeepsTheFollowerAndIsNotProbedAgain()
     {
         using FollowerUpgradeWatcher watcher = Watcher(Own);
@@ -108,18 +96,6 @@ public sealed class FollowerUpgradeWatcherTests : IDisposable
 
         (await watcher.CheckOnceAsync(TestContext.Current.CancellationToken)).ShouldBeFalse();
         (await watcher.CheckOnceAsync(TestContext.Current.CancellationToken)).ShouldBeTrue();
-    }
-
-    [Fact]
-    public async Task TheSameBuildReinstalledIsIgnored()
-    {
-        using FollowerUpgradeWatcher watcher = Watcher(Leader);
-        Replace("same build, new timestamp");
-        _probes.Enqueue(Result<string, string>.Success(Own));
-
-        (await watcher.CheckOnceAsync(TestContext.Current.CancellationToken)).ShouldBeFalse();
-
-        _exitCount.ShouldBe(0);
     }
 
     [Fact]

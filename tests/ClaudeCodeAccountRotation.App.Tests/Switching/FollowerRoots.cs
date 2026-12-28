@@ -79,12 +79,13 @@ internal sealed class FollowerRoots : IDisposable
         TimeSpan? idleTimeout = null,
         TimeSpan? heartbeatInterval = null,
         CredentialMutationGate? gate = null,
-        ClaudeStateFile? stateFile = null)
+        ClaudeStateFile? stateFile = null,
+        ImportJournal? journal = null)
     {
         SwitchOptions resolved = options ?? Options();
         return new FollowerImport(
             resolved,
-            new FollowerFiles(Pairs(), Journal(), stateFile ?? StateFile()),
+            new FollowerFiles(Pairs(), journal ?? Journal(), stateFile ?? StateFile()),
             Reconciler(resolved),
             gate ?? Gate,
             Clock,
@@ -94,6 +95,24 @@ internal sealed class FollowerRoots : IDisposable
             IdleTimeout = idleTimeout ?? TimeSpan.FromSeconds(120),
             HeartbeatInterval = heartbeatInterval ?? TimeSpan.FromMilliseconds(50),
         };
+    }
+
+    public string WriteConfig()
+    {
+        string path = Path.Combine(AppData, "config.json");
+        JsonObject configuration = new()
+        {
+            ["role"] = "follower",
+            ["liveConfigDirectory"] = LiveDirectory,
+            ["stateFilePath"] = StateFilePath,
+            ["appDataDirectory"] = AppData,
+            ["profilesRoot"] = Store,
+            ["mailbox"] = Mailbox,
+            ["refreshLockWaitSeconds"] = 2,
+            ["claudeExecutable"] = Path.Combine(Root, "unavailable-claude"),
+        };
+        File.WriteAllText(path, configuration.ToJsonString());
+        return path;
     }
 
     public static JsonObject AccountJson(string email) => new() { ["accountUuid"] = "uuid-" + email, ["emailAddress"] = email };

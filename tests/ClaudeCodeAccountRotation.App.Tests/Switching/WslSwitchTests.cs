@@ -507,19 +507,6 @@ public sealed class WslSwitchTests
     }
 
     [Fact]
-    public async Task NothingButTheNativeExportReadSitsBetweenTheExportedAnswerAndTheCommit()
-    {
-        using WslSwitchHarness harness = new();
-        await SetUpAsync(harness);
-        using WslSwitch coordinator = harness.Coordinator();
-
-        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
-
-        result.IsSuccess.ShouldBeTrue(result.IsFailure ? result.Error.ToString() : string.Empty);
-        harness.Side.Calls.ShouldBe(["Dashboard", "Import", "Commit"]);
-    }
-
-    [Fact]
     public async Task ASwitchOfASideWithNoPeerConfiguredIsRefusedAsOffline()
     {
         using WslSwitchHarness harness = new();

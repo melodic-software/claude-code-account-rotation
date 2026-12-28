@@ -36,7 +36,7 @@ internal sealed record LastImportEntry(
     public AccountEmail Subject => (Incoming ?? Outgoing)!.Value;
 }
 
-internal sealed class ImportJournal
+internal class ImportJournal
 {
     private readonly JournalFile _journal;
     private readonly JournalFile _lastImport;
@@ -47,7 +47,7 @@ internal sealed class ImportJournal
         _lastImport = new JournalFile(appDataDirectory, "last-import.json");
     }
 
-    public Task WriteAsync(ImportJournalEntry entry, CancellationToken cancellationToken)
+    public virtual Task WriteAsync(ImportJournalEntry entry, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(entry);
         return _journal.WriteAsync(JournalDocument.From(entry), cancellationToken);

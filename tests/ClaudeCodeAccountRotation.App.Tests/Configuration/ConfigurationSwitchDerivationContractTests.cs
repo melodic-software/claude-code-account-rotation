@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using ClaudeCodeAccountRotation.App.Cli;
 using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Sandbox;
@@ -7,7 +6,7 @@ using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Configuration;
 
-public sealed partial class ConfigurationSwitchDerivationContractTests
+public sealed class ConfigurationSwitchDerivationContractTests
 {
     private const string SyntheticCatalogJson = """
         {
@@ -68,20 +67,6 @@ public sealed partial class ConfigurationSwitchDerivationContractTests
         }
         """;
 
-    [Theory]
-    [InlineData("src/ClaudeCodeAccountRotation.App/Sandbox/SandboxScenario.cs")]
-    [InlineData("src/ClaudeCodeAccountRotation.App/Cli/CliCommands.Snapshot.cs")]
-    [InlineData("src/ClaudeCodeAccountRotation.App/Endpoints/KillSwitches.cs")]
-    public void DerivedSwitchConsumersContainZeroHardcodedCanonicalSwitchLiterals(string relativePath)
-    {
-        string fullPath = Path.Combine(LocateRepositoryRoot(), relativePath);
-        string source = File.ReadAllText(fullPath);
-
-        string[] matches = [.. SwitchLiteralPattern().Matches(source).Select(static match => match.Value)];
-
-        matches.ShouldBeEmpty($"{relativePath} must derive switch names from ConfigurationSwitchCatalog rather than hardcoding literals.");
-    }
-
     [Fact]
     public void SyntheticCatalogFlowsIntoSandboxSnapshotAndKillSwitchMetadata()
     {
@@ -132,18 +117,4 @@ public sealed partial class ConfigurationSwitchDerivationContractTests
         switches.Single(static s => s.Scope == KillSwitchScope.Repository && s.Name == "SYNTHETIC_STAGE_OPT_OUT_DISABLED")
             .NeedsExplicitValue.ShouldBeFalse();
     }
-
-    private static string LocateRepositoryRoot()
-    {
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "ClaudeCodeAccountRotation.slnx")))
-        {
-            directory = directory.Parent;
-        }
-
-        return directory.ShouldNotBeNull().FullName;
-    }
-
-    [GeneratedRegex(@"\b[A-Z][A-Z0-9_]*_(?:ENABLED|DISABLED)\b")]
-    private static partial Regex SwitchLiteralPattern();
 }

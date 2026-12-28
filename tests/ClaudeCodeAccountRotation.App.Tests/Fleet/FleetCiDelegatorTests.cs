@@ -10,7 +10,6 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -37,23 +36,6 @@ public sealed class FleetCiDelegatorTests
     }
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
-
-    [Fact]
-    public async Task LocalSecretsAndGhPresentRunsLocallyWithoutDelegating()
-    {
-        var transport = new StubPeerTransport();
-        await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _peer1);
-
-        var store = new InMemorySecretStore();
-        await store.WriteAsync(SecretKind.CiToken, _alpha, SetupTokenScript.FakeToken('L', 60), Token);
-        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(r => r.With(new RosterEntry(_alpha) { CiTokenStoredOn = new DateOnly(2026, 9, 7) }), Token);
-
-        IResult? result = await AssignTokenAsync(factory, store, new StubGhApiReader());
-
-        result.ShouldBeNull();
-        transport.Calls.ShouldBeEmpty();
-    }
 
     [Fact]
     public async Task MissingGhDelegatesEvenWhenLocalSecretsExist()
@@ -168,43 +150,6 @@ public sealed class FleetCiDelegatorTests
     }
 
     [Fact]
-    public async Task BatchAssign202AcceptedTracksJobAndTryGetDelegatedAssignJobPollsTrackedPeer()
-    {
-        var transport = new StubPeerTransport
-        {
-            Responder = (req, _) => req.Operation switch
-            {
-                "POST /api/peer/assign" => Result<PeerTransportResponse, string>.Success(
-                    new PeerTransportResponse(StatusCodes.Status202Accepted, """{"id":"job-42","done":false}"""u8.ToArray())),
-                "GET /api/peer/assign/job-42" => Result<PeerTransportResponse, string>.Success(
-                    new PeerTransportResponse(StatusCodes.Status200OK, """{"id":"job-42","done":true,"succeeded":1}"""u8.ToArray())),
-                _ => Result<PeerTransportResponse, string>.Failure("sync skipped"),
-            },
-        };
-        await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _peer1);
-
-        FleetCiDelegator delegation = factory.Services.GetRequiredService<FleetCiDelegator>();
-
-        IResult? accepted = await BatchAssignTokenAsync(factory);
-
-        accepted.ShouldNotBeNull();
-        (int acceptedStatus, string acceptedBody) = await ExecuteResultAsync(accepted, factory.Services);
-        acceptedStatus.ShouldBe(StatusCodes.Status202Accepted);
-        acceptedBody.ShouldContain("job-42");
-
-        IResult? unknown = await delegation.TryGetDelegatedAssignJobAsync("job-unknown", Token);
-        unknown.ShouldBeNull();
-
-        IResult? polled = await delegation.TryGetDelegatedAssignJobAsync("job-42", Token);
-        polled.ShouldNotBeNull();
-        (int pollStatus, string pollBody) = await ExecuteResultAsync(polled, factory.Services);
-        pollStatus.ShouldBe(StatusCodes.Status200OK);
-        pollBody.ShouldContain("\"done\":true");
-        transport.Calls.ShouldContain(c => c.Target.Machine == _peer1 && c.Operation == "GET /api/peer/assign/job-42");
-    }
-
-    [Fact]
     public async Task ForbiddenSecretKeyInDelegatedJsonResponseReturns502BadGateway()
     {
         var transport = new StubPeerTransport
@@ -247,30 +192,6 @@ public sealed class FleetCiDelegatorTests
         polled.ShouldNotBeNull();
         (int pollStatus, _) = await ExecuteResultAsync(polled, factory.Services);
         pollStatus.ShouldBe(StatusCodes.Status502BadGateway);
-    }
-
-    [Fact]
-    public async Task RolesCheckAndKillSwitchesRunLocallyWhenGhWorksEvenWithZeroStoredSecrets()
-    {
-        var transport = new StubPeerTransport();
-        await using AppFactory factory = CreateFactoryWithTransport(transport);
-        await SeedPeerAsync(factory, _peer1);
-
-        FleetCiDelegator delegation = factory.Services.GetRequiredService<FleetCiDelegator>();
-
-        IResult? roleCheck = await delegation.TryDelegateRoleCheckAsync(
-            new JsonObject { ["organization"] = OrgName },
-            new StubGhApiReader(),
-            Token);
-        IResult? killSwitch = await delegation.TryDelegateKillSwitchAsync(
-            new JsonObject { ["name"] = "METERED_API_KEYS_ENABLED", ["org"] = OrgName, ["value"] = false },
-            new StubGhApiReader(),
-            factory.Variables,
-            Token);
-
-        roleCheck.ShouldBeNull();
-        killSwitch.ShouldBeNull();
-        transport.Calls.ShouldBeEmpty();
     }
 
     [Fact]

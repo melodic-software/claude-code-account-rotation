@@ -8,7 +8,7 @@ internal sealed class OtlpCapture : IDisposable
 {
     private readonly PostCaptureHandler _handler;
 
-    public OtlpCapture(ObservabilityOptions? options = null, TimeProvider? clock = null)
+    public OtlpCapture(AppTelemetry owner, ObservabilityOptions? options = null, TimeProvider? clock = null)
     {
         _handler = new PostCaptureHandler((uri, body) => Posted.Add((uri, body)));
         Exporter = new OtlpJsonExporter(
@@ -16,7 +16,8 @@ internal sealed class OtlpCapture : IDisposable
             NullLogger<OtlpJsonExporter>.Instance,
             environment: static _ => null,
             clientFactory: () => new HttpClient(_handler, disposeHandler: false),
-            clock: clock);
+            clock: clock,
+            owner: owner);
     }
 
     public OtlpJsonExporter Exporter { get; }

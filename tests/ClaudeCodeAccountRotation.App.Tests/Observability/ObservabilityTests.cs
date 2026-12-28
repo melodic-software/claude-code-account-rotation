@@ -127,11 +127,11 @@ public sealed class ObservabilityTests
             environment: static _ => null);
         disabled.IsEnabled.ShouldBeFalse();
 
-        using var otlp = new OtlpCapture();
+        using var telemetry = new AppTelemetry();
+        using var otlp = new OtlpCapture(telemetry);
         otlp.Exporter.IsEnabled.ShouldBeTrue();
         otlp.Exporter.StartListeners();
 
-        using var telemetry = new AppTelemetry();
         using (Activity? span = telemetry.StartActivity("ci.test_export"))
         {
             span?.SetTag("safe.key", "ok");
@@ -140,10 +140,14 @@ public sealed class ObservabilityTests
             span?.SetTag("access_token", "tok-123");
         }
 
+        using var otherHost = new AppTelemetry();
+        otherHost.StartActivity("unrelated.host")?.Dispose();
         telemetry.RecordCiRotation("smart_rotate", "REVIEWS");
         await otlp.Exporter.FlushOnceAsync(TestContext.Current.CancellationToken);
 
-        otlp.Posted.ShouldContain(item => item.Uri.AbsolutePath.EndsWith("/v1/traces", StringComparison.Ordinal));
+        string trace = otlp.Body("/v1/traces");
+        trace.ShouldContain("ci.test_export");
+        trace.ShouldNotContain("unrelated.host");
         otlp.Posted.ShouldContain(item => item.Uri.AbsolutePath.EndsWith("/v1/metrics", StringComparison.Ordinal));
         foreach ((_, string body) in otlp.Posted)
         {
@@ -161,7 +165,8 @@ public sealed class ObservabilityTests
         {
             DateTimeOffset firstMeasuredAt = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
             var clock = new TestClock(firstMeasuredAt);
-            using var otlp = new OtlpCapture(clock: clock);
+            using var telemetry = new AppTelemetry();
+            using var otlp = new OtlpCapture(telemetry, clock: clock);
             otlp.Exporter.StartListeners();
 
             var quota = new QuotaState();
@@ -174,13 +179,14 @@ public sealed class ObservabilityTests
                 null));
 
             using var attribution = new CiLaneAttributionStore(tempRoot);
-            using var telemetry = new AppTelemetry();
             telemetry.RegisterGauges(quota, clock, attribution);
 
             telemetry.RecordCiRotation("smart_rotate", "REVIEWS", 1);
             telemetry.RecordSwitch("local", succeeded: true, elapsedMs: 12.5);
             clock.Advance(TimeSpan.FromSeconds(30));
             DateTimeOffset lastMeasuredAt = clock.GetUtcNow();
+            using var otherHost = new AppTelemetry();
+            otherHost.RecordCiRotation("smart_rotate", "REVIEWS");
             telemetry.RecordCiRotation("smart_rotate", "REVIEWS", 2);
             telemetry.RecordSwitch("local", succeeded: true, elapsedMs: 80.0);
 

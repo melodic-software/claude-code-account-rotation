@@ -4,6 +4,12 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Fleet;
 
 public sealed class PeerScopePolicyTests
 {
+    [Fact]
+    public void EveryScopeHasAnExplicitAccessPolicy() =>
+        Enum.GetValues<PeerScope>().ShouldBe(
+            [PeerScope.LocalWsl, PeerScope.SingleSlotLeased, PeerScope.ReadOnlyTelemetry, PeerScope.FullOperator],
+            ignoreOrder: true);
+
     [Theory]
     [InlineData(PeerScope.LocalWsl)]
     [InlineData(PeerScope.SingleSlotLeased)]

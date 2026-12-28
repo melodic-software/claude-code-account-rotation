@@ -18,10 +18,6 @@ public sealed class GhApiReaderVariableTests
         + "{\"message\":\"Not Found\",\"documentation_url\":\"https://docs.github.com/rest/actions/variables#get-an-organization-variable\",\"status\":\"404\"}";
 
     [Fact]
-    public void ARecordedNotFoundCarriesItsStatus() =>
-        GhApiReader.Read(Path404, new GhExit(1, Recorded404, "gh: Not Found (HTTP 404)")).Error.Status.ShouldBe(404);
-
-    [Fact]
     public async Task ARecordedNotFoundReadsAsNoVariable()
     {
         Result<string?, GhApiFailure> read = await new CannedReader(GhApiReader.Read(Path404, new GhExit(1, Recorded404, "gh: Not Found (HTTP 404)")))

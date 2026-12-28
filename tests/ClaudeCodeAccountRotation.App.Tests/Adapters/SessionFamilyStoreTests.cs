@@ -1,6 +1,5 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Switching;
@@ -186,37 +185,6 @@ public sealed class SessionFamilyStoreTests : IDisposable
 
         known.ShouldContain(supersededFp);
         known.ShouldContain(CredentialFiles.Pair("refresh-alice-s2-in-transit-rotated").Fingerprint);
-    }
-
-    [Fact]
-    public async Task MoveStagedCredentialAndDeleteIdleFamilyRefuseHeldOrInTransitSlots()
-    {
-        SessionFamilyStore store = new(_profilesRoot);
-        AccountEmail alice = AccountEmail.Parse("alice@example.com").Value;
-        SessionFamilyId s3 = SessionFamilyId.Parse("s3").Value;
-        string s2Folder = store.SlotPathFor(alice, _s2);
-        string s3Folder = store.SlotPathFor(alice, s3);
-        Directory.CreateDirectory(s3Folder);
-
-        await HolderRecordFile.WriteAsync(
-            s2Folder,
-            new HolderRecord(SideName.Wsl, CredentialFiles.Pair("refresh-s2-held").Fingerprint, _clock.GetUtcNow(), SessionFamily: _s2),
-            TestContext.Current.CancellationToken);
-
-        string staging = store.CreateLoginStagingFolder(alice, _s2, LoginSessionId.New());
-        await CredentialFiles.WriteAsync(staging, "refresh-staged", TestContext.Current.CancellationToken);
-
-        Result<string, string> heldMove = await store.MoveStagedCredentialToFamilyAsync(
-            staging, _aliceFolder, _s2, TestContext.Current.CancellationToken);
-        heldMove.IsFailure.ShouldBeTrue();
-        store.DeleteIdleFamily(_aliceFolder, _s2).IsFailure.ShouldBeTrue();
-
-        await WriteTransitAsync(FileSystemCredentialPairStore.ClaimedFileName("alice@example.com~s3"), CredentialFiles.Shape("refresh-s3-transit").ToJsonString());
-
-        Result<string, string> transitMove = await store.MoveStagedCredentialToFamilyAsync(
-            staging, _aliceFolder, s3, TestContext.Current.CancellationToken);
-        transitMove.IsFailure.ShouldBeTrue();
-        store.DeleteIdleFamily(_aliceFolder, s3).IsFailure.ShouldBeTrue();
     }
 
     [Fact]

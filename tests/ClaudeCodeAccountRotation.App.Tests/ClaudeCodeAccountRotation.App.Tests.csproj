@@ -11,6 +11,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="stand-in.sh" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/ClaudeCodeAccountRotation.App/ClaudeCodeAccountRotation.App.csproj" />
     <ProjectReference Include="../../src/ClaudeCodeAccountRotation.Core/ClaudeCodeAccountRotation.Core.csproj" />
   </ItemGroup>

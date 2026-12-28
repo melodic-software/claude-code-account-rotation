@@ -100,7 +100,7 @@ public sealed class HolderRecordFileTests : IDisposable
         json.ShouldContain("workstation-01");
         HolderRecord? read = await HolderRecordFile.ReadAsync(_folder, TestContext.Current.CancellationToken);
         read.ShouldBe(written);
-        read!.Machine.ShouldBe(machine);
+        read!.Target(MachineId.Local).ShouldBe(new TargetId(machine, SideName.Wsl));
     }
 
     [Fact]
@@ -116,6 +116,8 @@ public sealed class HolderRecordFileTests : IDisposable
         read.Side.ShouldBe(SideName.Wsl);
         read.Fingerprint.Sha256Hex.ShouldBe(fingerprint);
         read.Machine.ShouldBeNull();
+        MachineId local = MachineId.Parse("laptop-1").Value;
+        read.Target(local).ShouldBe(new TargetId(local, SideName.Wsl));
     }
 
     [Theory]

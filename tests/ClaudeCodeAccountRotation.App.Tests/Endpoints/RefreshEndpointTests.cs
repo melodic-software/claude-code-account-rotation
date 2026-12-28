@@ -3,7 +3,6 @@ using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Endpoints;
-using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Tests.Adapters;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -36,42 +35,26 @@ public sealed class RefreshEndpointTests
 
     [Theory]
     [MemberData(nameof(Routes))]
-    public async Task ARefreshWithoutTheCustomHeaderIsForbiddenAndSendsNothing(string route)
-    {
-        await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken);
-        using HttpClient client = factory.CreateClient();
-
-        using HttpResponseMessage response = await client.PostAsync(new Uri(route, UriKind.Relative), content: null, TestContext.Current.CancellationToken);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-        factory.Outbound.Requests.ShouldBeEmpty();
-    }
-
-    [Theory]
-    [MemberData(nameof(Routes))]
-    public async Task ARefreshFromACrossSiteOriginIsForbiddenAndSendsNothing(string route)
-    {
-        await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken);
-        using HttpClient client = factory.CreateMutatingClient();
-        client.DefaultRequestHeaders.Add("Origin", "https://evil.example");
-
-        using HttpResponseMessage response = await client.PostAsync(new Uri(route, UriKind.Relative), content: null, TestContext.Current.CancellationToken);
-
-        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
-        factory.Outbound.Requests.ShouldBeEmpty();
-    }
-
-    [Theory]
-    [MemberData(nameof(Routes))]
-    public async Task TheOriginIsMeasuredAgainstTheConfiguredListenAddress(string route)
+    public async Task RefreshRequiresTheMutationHeaderAndAcceptsOnlyTheConfiguredOrigin(string route)
     {
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, liveExpired: route != HookRoute);
+        Uri endpoint = new(route, UriKind.Relative);
+        using HttpClient missingHeader = factory.CreateClient();
+        using HttpResponseMessage missing = await missingHeader.PostAsync(endpoint, content: null, TestContext.Current.CancellationToken);
+        missing.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        using HttpClient crossSite = factory.CreateMutatingClient();
+        crossSite.DefaultRequestHeaders.Add("Origin", "https://evil.example");
+        using HttpResponseMessage forbidden = await crossSite.PostAsync(endpoint, content: null, TestContext.Current.CancellationToken);
+        forbidden.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        factory.Outbound.Requests.ShouldBeEmpty();
+
         int port = factory.Services.GetRequiredService<ClaudeCodeAccountRotationConfiguration>().ListenPort;
         Script(factory, UsageResponse);
         using HttpClient client = factory.CreateMutatingClient();
         client.DefaultRequestHeaders.Add("Origin", "http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture));
 
-        using HttpResponseMessage response = await client.PostAsync(new Uri(route, UriKind.Relative), content: null, TestContext.Current.CancellationToken);
+        using HttpResponseMessage response = await client.PostAsync(endpoint, content: null, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.Accepted);
         await factory.Services.GetRequiredService<QuotaState>().CurrentRun;
@@ -109,19 +92,19 @@ public sealed class RefreshEndpointTests
         card["usage"]!["credits"]!["disabledReason"]!.GetValue<string>().ShouldBe("not_enabled");
     }
 
-    [Fact]
-    public async Task AnExpiredParkedAccessTokenIsRefreshedOnceBeforeTheOneUsageRead()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnExpiredParkedAccessTokenIsRefreshedOnceBeforeTheOneUsageRead(bool singleCard)
     {
         await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, parkedExpired: true);
         Script(factory, TokenResponse);
         Script(factory, UsageResponse);
         using HttpClient client = factory.CreateMutatingClient();
 
-        using HttpResponseMessage started = await client.PostAsync(AllUri, content: null, TestContext.Current.CancellationToken);
+        await RunPassAsync(factory, client, singleCard ? OneUri(ParkedEmail) : AllUri);
 
-        started.StatusCode.ShouldBe(HttpStatusCode.Accepted);
-        await factory.Services.GetRequiredService<QuotaState>().CurrentRun;
-
+        (await CardAsync(client, ParkedEmail))["refresh"]!["state"]!.GetValue<string>().ShouldBe("read");
         factory.Outbound.Requests.Select(static request => request.Method).ShouldBe([HttpMethod.Post, HttpMethod.Get]);
         (await CredentialFiles.FingerprintAsync(Path.Combine(factory.ProfilesRoot, ParkedEmail), TestContext.Current.CancellationToken))
             .ShouldBe(CredentialFiles.Pair("refresh-rotated").Fingerprint);
@@ -319,35 +302,6 @@ public sealed class RefreshEndpointTests
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await response.Content.ReadFromJsonAsync<JsonNode>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("NoLiveAccount");
         factory.Outbound.Requests.ShouldBeEmpty();
-    }
-
-    [Fact]
-    public async Task AFullPassReadsTheParkedAccount()
-    {
-        await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken);
-        Script(factory, UsageResponse);
-        using HttpClient client = factory.CreateMutatingClient();
-
-        await RunPassAsync(factory, client, AllUri);
-
-        factory.Outbound.Requests.Select(static request => request.Method).ShouldBe([HttpMethod.Get]);
-        JsonNode card = await CardAsync(client, ParkedEmail);
-        card["refresh"]!["state"]!.GetValue<string>().ShouldBe("read");
-        card["usage"]!["source"]!.GetValue<string>().ShouldBe("refresh");
-    }
-
-    [Fact]
-    public async Task ACardRefreshOfAParkedAccountWithAnExpiredTokenRefreshesItThenReadsIt()
-    {
-        await using AppFactory factory = await LiveAndParkedAsync(TestContext.Current.CancellationToken, parkedExpired: true);
-        Script(factory, TokenResponse);
-        Script(factory, UsageResponse);
-        using HttpClient client = factory.CreateMutatingClient();
-
-        await RunPassAsync(factory, client, OneUri(ParkedEmail));
-
-        factory.Outbound.Requests.Select(static request => request.Method).ShouldBe([HttpMethod.Post, HttpMethod.Get]);
-        (await CardAsync(client, ParkedEmail))["refresh"]!["state"]!.GetValue<string>().ShouldBe("read");
     }
 
     [Fact]

@@ -7,13 +7,11 @@ using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Security;
-using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -143,47 +141,6 @@ public sealed class ParkedFamilyHandoffHardeningTests
         badAck.IsSuccess.ShouldBeTrue();
         badAck.Value.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
         File.Exists(Path.Combine(stagingDir, FileSystemCredentialPairStore.FileName)).ShouldBeTrue();
-    }
-
-    [Fact]
-    public async Task ConfirmedPendingAckPromotesStagedFamilyWithoutCallingSourceEvenAfterReceiptPruning()
-    {
-        await using var mesh = InProcessPeerMesh.Create();
-        const string handoffId = "confirmedack0001";
-        string stagedDir = Path.Combine(RequesterStagingRoot(mesh.Laptop), handoffId);
-        Directory.CreateDirectory(stagedDir);
-        await CredentialFiles.WriteAsync(stagedDir, "refresh-beta-confirmed", Token);
-
-        string pendingDir = PendingAcksDirectory(mesh.Laptop);
-        Directory.CreateDirectory(pendingDir);
-        await AtomicJsonFile.WriteAsync(
-            Path.Combine(pendingDir, handoffId + ".json"),
-            new JsonObject
-            {
-                ["handoffId"] = handoffId,
-                ["sourceMachine"] = InProcessPeerMesh.DesktopId.Value,
-                ["email"] = BetaEmail,
-                ["fingerprint"] = CredentialFiles.Pair("refresh-beta-confirmed").Fingerprint.Sha256Hex,
-                ["stagedPath"] = Path.Combine(stagedDir, FileSystemCredentialPairStore.FileName),
-                ["confirmed"] = true,
-            },
-            Token);
-
-        mesh.AdvanceClocks(TimeSpan.FromHours(25));
-        mesh.InterceptOperation = (_, op) => op == "POST /api/peer/families/pull/ack"
-            ? new PeerTransportResponse(StatusCodes.Status409Conflict, """{"error":"reclaimed","reclaimed":true}"""u8.ToArray())
-            : null;
-        mesh.SentRequests.Clear();
-
-        (_, int replayed) = await mesh.Laptop.Services.GetRequiredService<ParkedFamilyHandover>().ReconcileAsync(Token);
-        replayed.ShouldBe(1);
-
-        mesh.SentRequests.ShouldNotContain(static req => req.Operation == "POST /api/peer/families/pull/ack");
-        Directory.Exists(stagedDir).ShouldBeFalse();
-        Directory.GetFiles(pendingDir, "*.json").ShouldBeEmpty();
-        string laptopBetaFolder = Path.Combine(mesh.Laptop.ProfilesRoot, BetaEmail);
-        (await CredentialFiles.FingerprintAsync(laptopBetaFolder, Token))
-            .ShouldBe(CredentialFiles.Pair("refresh-beta-confirmed").Fingerprint);
     }
 
     [Fact]

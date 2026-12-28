@@ -5,10 +5,9 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Adapters.Process;
-using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Hosting;
-using ClaudeCodeAccountRotation.App.Switching;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Tests.Adapters;
 using ClaudeCodeAccountRotation.App.Tests.Hosting;
 using ClaudeCodeAccountRotation.Core;
@@ -19,6 +18,7 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -29,6 +29,8 @@ namespace ClaudeCodeAccountRotation.App.Tests;
 
 internal sealed class AppFactory : WebApplicationFactory<Program>
 {
+    private const string GhUnavailable = "The test host has no GitHub CLI";
+
     private readonly bool _stateFileWatcher;
 
     public AppFactory(bool sharedStore = false, string? profilesRoot = null, string? peerStorePath = null, bool stateFileWatcher = false)
@@ -50,7 +52,7 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
             ["profilesRoot"] = ProfilesRoot,
             ["appDataDirectory"] = AppData,
             ["refreshLockWaitSeconds"] = 0.3,
-            ["claudeExecutable"] = null,
+            ["claudeExecutable"] = Path.Combine(Root, "unavailable-claude"),
             ["tokenOnlyRolePrefixes"] = new JsonArray(),
             ["store"] = new JsonObject { ["shared"] = sharedStore },
         };
@@ -197,13 +199,30 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
     {
         ArgumentNullException.ThrowIfNull(client);
         base.ConfigureClient(client);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
-            "Bearer",
-            Services.GetRequiredService<InstanceLock>().Token);
+        InitializeClient(client, Services);
     }
 
-    internal static void RemoveStateFileWatcher(IServiceCollection services)
+    internal static void PrepareEndpoints(IServiceProvider services) =>
+        _ = services.GetRequiredService<EndpointDataSource>().Endpoints;
+
+    internal static void InitializeClient(HttpClient client, IServiceProvider services)
     {
+        PrepareEndpoints(services);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue(
+            "Bearer",
+            services.GetRequiredService<InstanceLock>().Token);
+    }
+
+    internal static void ConfigureHostServices(IServiceCollection services, LogSink logs, bool stateFileWatcher)
+    {
+        services.RemoveAll<ILoggerProvider>();
+        services.AddSingleton<ILoggerProvider>(logs);
+        services.AddSingleton<ILoggerProvider, DiagnosticsRingLoggerProvider>();
+        if (stateFileWatcher)
+        {
+            return;
+        }
+
         foreach (ServiceDescriptor watcher in services.Where(static descriptor => descriptor.ServiceType == typeof(IHostedService) && descriptor.ImplementationType == typeof(StateFileWatcher)).ToList())
         {
             services.Remove(watcher);
@@ -213,17 +232,11 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("ClaudeCodeAccountRotation:ConfigPath", ConfigPath);
-        builder.ConfigureLogging(logging =>
-        {
-            logging.ClearProviders();
-            logging.AddProvider(Logs);
-        });
         builder.ConfigureTestServices(services =>
         {
-            if (!_stateFileWatcher)
-            {
-                RemoveStateFileWatcher(services);
-            }
+            ConfigureHostServices(services, Logs, _stateFileWatcher);
+            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader(GhUnavailable)));
+            services.Replace(ServiceDescriptor.Singleton<IGhActionsRerunClient>(new UnavailableGhActionsRerunClient(GhUnavailable)));
 
             OutboundHandlerStub.Install(services, Outbound);
             services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock));

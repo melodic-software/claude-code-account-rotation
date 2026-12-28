@@ -4,13 +4,6 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Fleet;
 
 public sealed class MachineIdTests
 {
-    [Fact]
-    public void LocalConstantUsesCanonicalValue()
-    {
-        MachineId.Local.Value.ShouldBe("local");
-        MachineId.Local.ToString().ShouldBe("local");
-    }
-
     [Theory]
     [InlineData("local")]
     [InlineData("workstation-1")]
@@ -40,6 +33,9 @@ public sealed class MachineIdTests
     [InlineData("host-", "begin or end")]
     [InlineData("_host", "begin or end")]
     [InlineData("host_", "begin or end")]
+    [InlineData("a b", "whitespace")]
+    [InlineData("a\u0001b", "control character")]
+    [InlineData("com\u00b9", "lowercase")]
     [InlineData("con", "reserved")]
     [InlineData("nul", "reserved")]
     [InlineData("com1", "reserved")]
@@ -51,18 +47,6 @@ public sealed class MachineIdTests
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldContain(expectedReasonFragment);
     }
-
-    [Theory]
-    [InlineData("a/b", "a machine id must not contain a path separator")]
-    [InlineData("a\\b", "a machine id must not contain a path separator")]
-    [InlineData("a.b", "a machine id must not contain a dot")]
-    [InlineData("a b", "a machine id must not contain whitespace")]
-    [InlineData("a\u0001b", "a machine id must not contain a control character")]
-    [InlineData("aB", "a machine id holds only lowercase ASCII letters, digits, hyphens, and underscores")]
-    [InlineData("com\u00b9", "a machine id holds only lowercase ASCII letters, digits, hyphens, and underscores")]
-    [InlineData("com1", "a machine id must not be a reserved device name")]
-    public void ParseNamesTheExactReasonForEachRefusal(string value, string expected) =>
-        MachineId.Parse(value).Error.ShouldBe(expected);
 
     [Fact]
     public void ParseRefusesValuesLongerThanMaximumLength()

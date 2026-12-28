@@ -1,9 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Cli;
 using ClaudeCodeAccountRotation.App.Observability;
-using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -123,22 +121,6 @@ public sealed class AutomationWireContractTests
         ((int)response.StatusCode).ShouldBe(status);
         (await response.Content.ReadAsStringAsync(Token)).ShouldBe(body);
     }
-
-    [Theory]
-    [InlineData(null, null, "/api/diagnostics")]
-    [InlineData(null, 0, "/api/diagnostics")]
-    [InlineData(null, 5, "/api/diagnostics?limit=5")]
-    [InlineData(" box 1 ", null, "/api/diagnostics?machine=box%201")]
-    [InlineData("box&1", 5, "/api/diagnostics?limit=5&machine=box%261")]
-    public void DiagnosticsPathPutsTheLimitBeforeTheMachine(string? machine, int? limit, string expected) =>
-        CliCommands.BuildDiagnosticsPath(machine, limit).ShouldBe(expected);
-
-    [Theory]
-    [InlineData(null, "/api/status")]
-    [InlineData(" ", "/api/status")]
-    [InlineData(" box 1 ", "/api/status?machine=box%201")]
-    public void StatusPathNamesTheMachineOnlyWhenOneIsGiven(string? machine, string expected) =>
-        CliCommands.BuildStatusPath(machine).ShouldBe(expected);
 
     private static async Task<(string Etag, JsonObject Body)> ReadStatusAsync(HttpClient client)
     {

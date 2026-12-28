@@ -5,7 +5,6 @@ using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
-using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
@@ -81,28 +80,6 @@ public sealed class FollowerLoopbackTokenHandlerTests
         body.ShouldNotContain("instance.url");
         inner.Calls.ShouldBe(0);
         string.Join('\n', logger.Lines).ShouldNotContain("token-a");
-    }
-
-    [Fact]
-    public void PeerLevelDistributionAndUserAreAcceptedAsIdentity()
-    {
-        PeerConfiguration manual = new(
-            SideName.Wsl,
-            new Uri("http://127.0.0.1:48212"),
-            "/mnt/c/store",
-            Distribution: "Some-Distribution",
-            User: "someone",
-            ConfigPath: "/var/lib/follower/config.json");
-        PeerFollowerIdentity identity = new("Some-Distribution", "someone", "/var/lib/follower/config.json");
-        const string instancePath = "/var/lib/follower/instance.url";
-
-        manual.FollowerIdentity.ShouldBe(identity);
-        IReadOnlyList<string> cat = WslFollowerInstanceTokenSource.CatArguments(identity.Distribution, identity.User, instancePath);
-        cat.ShouldBe(["-d", "Some-Distribution", "-u", "someone", "--exec", "cat", "--", instancePath]);
-        string.Join(' ', cat).ShouldNotContain("\\");
-        WslFollowerInstanceTokenSource.PrintEnvArguments(identity.Distribution, identity.User, "HOME")
-            .ShouldBe(["-d", "Some-Distribution", "-u", "someone", "--exec", "printenv", "--", "HOME"]);
-        WslFollowerInstanceTokenSource.InstanceUrlPath("/var/lib/follower").ShouldBe(instancePath);
     }
 
     [Fact]

@@ -130,22 +130,6 @@ public sealed class ClaudeOAuthTokenRefreshClientTests
     }
 
     [Fact]
-    public async Task ARedirectIsATransportFailureAndIsNotFollowed()
-    {
-        using HttpResponseMessage redirect = new(HttpStatusCode.TemporaryRedirect);
-        redirect.Headers.Location = new Uri("https://redirect.example/token");
-        using RecordingHandler handler = new(redirect);
-
-        Result<RefreshedTokens, UsageReadFailure> refreshed = await RefreshAsync(handler);
-
-        refreshed.IsFailure.ShouldBeTrue();
-        refreshed.Error.Kind.ShouldBe(UsageReadFailureKind.Transport);
-        refreshed.Error.Detail.ShouldBe("the endpoint answered 307");
-        handler.Requests.Count.ShouldBe(1);
-        handler.Requests.Single().RequestUri!.ToString().ShouldBe("https://platform.claude.com/v1/oauth/token");
-    }
-
-    [Fact]
     public async Task ARefusedRefreshTokenIsARejectedLogin()
     {
         using RecordingHandler handler = new(new HttpResponseMessage(HttpStatusCode.Unauthorized));

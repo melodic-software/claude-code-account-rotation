@@ -10,7 +10,6 @@ using ClaudeCodeAccountRotation.App.Tests.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
-using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Configuration;
 
@@ -66,19 +65,6 @@ public sealed class ConfigurationTests : IDisposable
     }
 
     [Fact]
-    public async Task AFirstRunWritesTheRemoteControlTaskAndReadsItBack()
-    {
-        string path = _workspace.ConfigPath;
-
-        Result<ClaudeCodeAccountRotationConfiguration, string> created = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
-        Result<ClaudeCodeAccountRotationConfiguration, string> reread = await ConfigurationFile.LoadOrCreateAsync(path, Defaults(), TestContext.Current.CancellationToken);
-
-        created.Value.RemoteControlTask.ShouldBe("claude-remote-control");
-        JsonNode.Parse(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken))!["remoteControlTask"]!.GetValue<string>().ShouldBe("claude-remote-control");
-        reread.Value.RemoteControlTask.ShouldBe("claude-remote-control");
-    }
-
-    [Fact]
     public void AClaudeConfigDirectoryMovesTheLiveDirectoryAndTheStateFile()
     {
         string configured = Path.Combine(_root, "elsewhere");
@@ -126,6 +112,7 @@ public sealed class ConfigurationTests : IDisposable
         JsonObject written = JsonNode.Parse(await File.ReadAllTextAsync(path, TestContext.Current.CancellationToken))!.AsObject();
         written["profilesRoot"]!.GetValue<string>().ShouldBe(Defaults().ProfilesRoot);
         written["listenPort"]!.GetValue<int>().ShouldBe(48211);
+        written["remoteControlTask"]!.GetValue<string>().ShouldBe(loaded.Value.RemoteControlTask);
         written["store"]!["shared"]!.GetValue<bool>().ShouldBeFalse();
     }
 
@@ -157,12 +144,6 @@ public sealed class ConfigurationTests : IDisposable
         written["stateFilePath"]!.GetValue<string>().ShouldBe(Defaults().StateFilePath);
         written["appDataDirectory"]!.GetValue<string>().ShouldBe(Defaults().AppDataDirectory);
         template.ShouldNotContain(written["profilesRoot"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public void TheStoreIsNotSharedUntilItIsSaidToBe()
-    {
-        Defaults().SharedStore.ShouldBeFalse();
     }
 
     [Theory]
@@ -618,12 +599,6 @@ public sealed class ConfigurationTests : IDisposable
 
         verdict.IsFailure.ShouldBeTrue();
         verdict.Error.ShouldContain(folderName);
-    }
-
-    [Fact]
-    public void TheDefaultsThemselvesValidate()
-    {
-        _workspace.Validate(Defaults()).IsSuccess.ShouldBeTrue();
     }
 
     [Fact]

@@ -100,7 +100,7 @@ public sealed class SandboxEndpointsAndIntegrationTests
     }
 }
 
-[Collection(StandInScripts.Name)]
+[Collection(typeof(ProcessEnvironment))]
 public sealed class SandboxEgressIsolationTests
 {
     [Fact]

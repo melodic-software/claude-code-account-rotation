@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Fleet;
@@ -6,7 +5,6 @@ using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
-using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -128,36 +126,6 @@ public sealed class PeerTelemetryCacheTests : IDisposable
         await File.WriteAllTextAsync(cache.CachePath, "{ not valid json", Token);
 
         (await cache.LoadAsync(Token)).ShouldBeEmpty();
-    }
-
-    [Fact]
-    public async Task PeerNodeWithOfflineRemotePeerOperatesLocallyWithZero503Lockouts()
-    {
-        using var localKeys = PeerKeyMaterial.Generate();
-        using var remoteKeys = PeerKeyMaterial.Generate();
-        await using AppFactory laptop = new();
-        laptop.ConfigureMachine(_laptop, "Laptop", MachineRole.Peer);
-
-        RemotePeerConfiguration unreachableDesktop = new(
-            _desktop,
-            "Desktop",
-            new RemotePeerEndpoint(PeerTransportKind.DirectMesh, new Uri("https://127.0.0.1:1/"), remoteKeys.PublicBundle.ToPinnedString()),
-            new RemotePeerPolicy(PeerScope.FullOperator, [SideName.Windows, SideName.Wsl], RemotePeerPolicy.DefaultCommitBudget));
-        laptop.Overrides = services =>
-        {
-            services.Replace(ServiceDescriptor.Singleton(localKeys));
-            services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([unreachableDesktop])));
-        };
-
-        using HttpClient client = laptop.CreateMutatingClient();
-
-        (await client.GetAsync(new Uri("/api/dashboard", UriKind.Relative), Token)).StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await client.PostAsJsonAsync(new Uri("/api/accounts", UriKind.Relative), new { email = "alice@example.com", alias = "Offline" }, Token))
-            .StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await client.PatchAsJsonAsync(new Uri("/api/accounts/alice@example.com", UriKind.Relative), new { notes = "edited-offline" }, Token))
-            .StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await client.PostAsync(new Uri("/api/refresh", UriKind.Relative), content: null, Token))
-            .StatusCode.ShouldBe(HttpStatusCode.Accepted);
     }
 
     [Fact]

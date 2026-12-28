@@ -1,9 +1,7 @@
 using System.Diagnostics;
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.Process;
 using ClaudeCodeAccountRotation.App.Cli;
 using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Fleet;
@@ -25,7 +23,6 @@ using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
@@ -68,7 +65,8 @@ public sealed class BackendDxObservabilityRegressionTests
                 new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"),
                 NullLogger<OtlpJsonExporter>.Instance,
                 environment: static _ => null,
-                clientFactory: () => new HttpClient(handler, disposeHandler: false));
+                clientFactory: () => new HttpClient(handler, disposeHandler: false),
+                owner: telemetry);
             exporter.StartListeners();
 
             using var logProvider = new RollingJsonLogProvider(tempRoot, new ObservabilityOptions(), clock);

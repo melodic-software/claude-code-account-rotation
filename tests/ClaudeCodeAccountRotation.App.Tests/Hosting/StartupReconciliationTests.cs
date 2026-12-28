@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -168,31 +167,6 @@ public sealed class StartupReconciliationTests
     }
 
     [Fact]
-    public async Task AHeldMutationGateDoesNotStopStartup()
-    {
-        using CredentialMutationGate gate = new();
-        await using AppFactory factory = new();
-        using IDisposable permit = await gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None);
-        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(gate));
-
-        (await StartsHealthyAsync(factory)).ShouldBeTrue();
-        factory.Logs.Lines.ShouldContain(line => line.Contains("startup reconciliation did not run", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task AHeldMutationGateDefersTheLegacyReserveCleanupAndTheStagingSweep()
-    {
-        using CredentialMutationGate gate = new();
-        await using AppFactory factory = new();
-        using IDisposable permit = await gate.AcquireAsync(TimeSpan.Zero, CancellationToken.None);
-        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton(gate));
-
-        (await StartsHealthyAsync(factory)).ShouldBeTrue();
-        factory.Logs.Lines.ShouldContain(line => line.Contains("legacy travel-reserve cleanup did not run", StringComparison.Ordinal));
-        factory.Logs.Lines.ShouldContain(line => line.Contains("login staging sweep did not run", StringComparison.Ordinal));
-    }
-
-    [Fact]
     public async Task AHeldMutationGateLeavesAStrandedPairWhereItIs()
     {
         using CredentialMutationGate gate = new();
@@ -216,6 +190,8 @@ public sealed class StartupReconciliationTests
         (await File.ReadAllTextAsync(Path.Combine(folder, CredentialFiles.FileName), TestContext.Current.CancellationToken))
             .ShouldContain("refresh-stranded");
         factory.Logs.Lines.ShouldContain(line => line.Contains("startup recovery did not run", StringComparison.Ordinal));
+        factory.Logs.Lines.ShouldContain(line => line.Contains("legacy travel-reserve cleanup did not run", StringComparison.Ordinal));
+        factory.Logs.Lines.ShouldContain(line => line.Contains("login staging sweep did not run", StringComparison.Ordinal));
     }
 
     [Fact]

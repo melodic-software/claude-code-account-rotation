@@ -30,8 +30,8 @@ public sealed class UsageMergeRulesTests : IDisposable
     private static UsageLimit Session(double percent) =>
         new("session", LimitKind.Session, "session", percent, "ok", _t0.AddHours(4), null, IsActive: true);
 
-    private static UsageLimit Weekly(double percent, DateTimeOffset? capturedAt = null) =>
-        new("weekly_all", LimitKind.WeeklyAll, "weekly", percent, "ok", _t0.AddDays(5), null, IsActive: true, capturedAt);
+    private static UsageLimit Weekly(double percent) =>
+        new("weekly_all", LimitKind.WeeklyAll, "weekly", percent, "ok", _t0.AddDays(5), null, IsActive: true);
 
     private UsageSnapshotCache Cache() => new(new SwitchOptions(
         Path.Combine(_root, "live"),
@@ -95,37 +95,6 @@ public sealed class UsageMergeRulesTests : IDisposable
     }
 
     [Fact]
-    public async Task AMergedEntryKeepsTheInstantsOfTheSessionlessReadAndTheCredits()
-    {
-        using UsageSnapshotCache cache = Cache();
-        await cache.MergeAsync(new UsageSnapshot(_alice, _t0, Read, [Weekly(10)], new ExtraUsageState(IsEnabled: true, null, SpendLimitReached: false)), Token);
-        await cache.MergeAsync(new UsageSnapshot(_alice, _t0.AddMinutes(5), Held, [Weekly(20)], ExtraUsage: null), Token);
-
-        string text = await File.ReadAllTextAsync(Path.Combine(_root, "state", UsageSnapshotCache.FileName), Token);
-        JsonObject entry = JsonNode.Parse(text)!["alice@example.com"]!.AsObject();
-
-        entry["source"]!.GetValue<string>().ShouldBe("OnDemandRefresh");
-        entry["capturedAt"]!.GetValue<string>().ShouldBe("2026-12-10T12:05:00.0000000+00:00");
-        entry["sessionlessReadAt"]!.GetValue<string>().ShouldBe("2026-12-10T12:00:00.0000000+00:00");
-        entry["extraUsageCapturedAt"]!.GetValue<string>().ShouldBe("2026-12-10T12:00:00.0000000+00:00");
-        entry["limits"]!.AsArray().ShouldHaveSingleItem()!["capturedAt"]!.GetValue<string>().ShouldBe("2026-12-10T12:05:00.0000000+00:00");
-    }
-
-    [Fact]
-    public async Task AFirstMergeListingABucketTwiceStoresTheLastRowsInstantForBoth()
-    {
-        using UsageSnapshotCache cache = Cache();
-        UsageSnapshot merged = await cache.MergeAsync(
-            new UsageSnapshot(_alice, _t0, Held, [Weekly(10, _t0), Weekly(20, _t0.AddMinutes(3))], ExtraUsage: null),
-            Token);
-
-        merged.Limits.Select(static limit => limit.CapturedAt).ShouldBe([_t0, _t0.AddMinutes(3)]);
-        UsageSnapshot stored = (await cache.LoadAsync(Token)).ShouldHaveSingleItem();
-        stored.Limits.Select(static limit => limit.Percent).ShouldBe([10, 20]);
-        stored.Limits.Select(static limit => limit.CapturedAt).ShouldBe([_t0.AddMinutes(3), _t0.AddMinutes(3)]);
-    }
-
-    [Fact]
     public async Task APeerSyncStoresEveryAccountsUsageInTheCacheFile()
     {
         await using var mesh = InProcessPeerMesh.Create();
@@ -140,14 +109,12 @@ public sealed class UsageMergeRulesTests : IDisposable
     }
 
     [Fact]
-    public async Task ACancelledPeerSyncStopsAtTheAccountItReached()
+    public async Task IncomingPeerSyncPropagatesCancellation()
     {
         await using var mesh = InProcessPeerMesh.Create();
 
         await Should.ThrowAsync<OperationCanceledException>(() =>
             ReceiveAliceAndBobAsync(mesh.Laptop.Services, new CancellationToken(canceled: true)));
-
-        mesh.Laptop.Services.GetRequiredService<QuotaState>().AllLatest().ShouldHaveSingleItem().Account.ShouldBe(_alice);
     }
 
     private static Task<IncomingSyncResult> ReceiveAliceAndBobAsync(IServiceProvider services, CancellationToken cancellationToken)

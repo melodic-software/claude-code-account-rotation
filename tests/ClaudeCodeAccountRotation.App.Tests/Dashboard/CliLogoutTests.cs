@@ -13,6 +13,8 @@ public sealed class CliLogoutTests
     private const string DatedSentence = "The CLI logged out at 12:00 on 2026-09-07.";
     private const string AgainSentence = "The CLI logged out at 16:00.";
 
+    private static readonly TimeSpan _sideSwitchTimeout = TimeSpan.FromSeconds(20);
+
     [Fact]
     public async Task ALivePairThatLosesItsTokensIsLoggedOnceAndBlocksSwitchUntilAPairReturns()
     {
@@ -209,12 +211,13 @@ public sealed class CliLogoutTests
     [Fact]
     public async Task ASideSwitchIsRefusedWhileALogoutStands()
     {
-        using var bound = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        bound.CancelAfter(TimeSpan.FromSeconds(20));
-        CancellationToken cancellationToken = bound.Token;
         await using AppFactory factory = new(sharedStore: true);
-        await SeedLiveAndParkedAsync(factory, cancellationToken);
+        await SeedLiveAndParkedAsync(factory, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
+
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        bound.CancelAfter(_sideSwitchTimeout);
+        CancellationToken cancellationToken = bound.Token;
         _ = await DashboardAsync(client, cancellationToken);
 
         await StripTokensAsync(factory, cancellationToken);

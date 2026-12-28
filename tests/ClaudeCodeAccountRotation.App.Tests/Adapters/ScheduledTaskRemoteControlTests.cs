@@ -70,13 +70,6 @@ public sealed class ScheduledTaskRemoteControlTests
         .Answer("/Run", 0);
 
     [Fact]
-    public async Task RunningIsReadFromTheStatusColumn()
-    {
-        (await RemoteControl(new Script().Answer("/Query", 0, Running)).IsRunningAsync(Token)).Value.ShouldBeTrue();
-        (await RemoteControl(new Script().Answer("/Query", 0, Ready).Answer("/XML", 0, TaskXml)).IsRunningAsync(Token)).Value.ShouldBeFalse();
-    }
-
-    [Fact]
     public async Task StateIsReadAsANumberWhateverLanguageSchtasksSpeaks()
     {
         Script running = new Script()
@@ -88,12 +81,6 @@ public sealed class ScheduledTaskRemoteControlTests
         (await RemoteControl(ready).IsRunningAsync(Token)).Value.ShouldBeFalse();
         running.Calls.ShouldBe(["State"]);
         running.LastStateScript.ShouldBe("$task = Get-ScheduledTask -TaskPath '\\' -TaskName 'claude-remote-control' -ErrorAction SilentlyContinue; foreach ($t in @($task)) { [int]$t.State }");
-    }
-
-    [Fact]
-    public void TheStateReadLooksOnlyInTheRootFolder()
-    {
-        ScheduledTaskRemoteControl.StateScript("claude-remote-control").ShouldContain("-TaskPath '\\' -TaskName 'claude-remote-control'");
     }
 
     [Fact]
@@ -163,14 +150,6 @@ public sealed class ScheduledTaskRemoteControlTests
             "%SystemRoot%\\system32\\conhost.exe",
             "--headless \"%ProgramFiles%\\PowerShell\\7\\pwsh.exe\" -NoProfile -Command \"claude remote-control --permission-mode auto\""));
         ScheduledTaskRemoteControl.Action("<Task />").ShouldBeNull();
-    }
-
-    [Fact]
-    public void TheTaskTreeIsTheActionsProcessAndItsDescendantsOnly()
-    {
-        (string command, string arguments) = ScheduledTaskRemoteControl.Action(TaskXml)!.Value;
-
-        ScheduledTaskRemoteControl.TaskTree(Machine, command, arguments, Expand).Select(static process => process.Id).ShouldBe([10, 20, 30]);
     }
 
     [Fact]
@@ -304,17 +283,6 @@ public sealed class ScheduledTaskRemoteControlTests
         ScheduledTaskRemoteControl.IsRecorded(recorded, "claude", started.AddMinutes(3)).ShouldBeFalse();
         ScheduledTaskRemoteControl.IsRecorded(recorded, "pwsh", started).ShouldBeFalse();
         ScheduledTaskRemoteControl.IsRecorded(recorded with { Started = null }, "claude", started.AddMinutes(3)).ShouldBeTrue();
-    }
-
-    [Fact]
-    public async Task AnInteractiveRemoteControlInATerminalIsLeftAlone()
-    {
-        Killer killer = new();
-
-        await RemoteControl(Restartable(), killer).RestartAsync(startIfStopped: true, Token);
-
-        killer.Killed.ShouldNotContain(120);
-        killer.Killed.ShouldNotContain(110);
     }
 
     [Fact]

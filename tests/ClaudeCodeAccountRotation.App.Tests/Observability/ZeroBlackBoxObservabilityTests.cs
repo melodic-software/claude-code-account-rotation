@@ -294,18 +294,19 @@ public sealed class ZeroBlackBoxObservabilityTests
 
             List<(Uri Uri, string Body)> posted = [];
             using var handler = new PostCaptureHandler((uri, body) => posted.Add((uri, body)));
+            using var telemetry = new AppTelemetry();
             using var exporter = new OtlpJsonExporter(
                 new ObservabilityOptions(OtlpEndpoint: null),
                 NullLogger<OtlpJsonExporter>.Instance,
                 environment: static name => name == OtlpJsonExporter.EnvironmentVariableName ? "http://127.0.0.1:4318" : null,
-                clientFactory: () => new HttpClient(handler, disposeHandler: false));
+                clientFactory: () => new HttpClient(handler, disposeHandler: false),
+                owner: telemetry);
             exporter.StartListeners();
 
             var clock = new TestClock(new DateTimeOffset(2026, 12, 24, 7, 0, 0, TimeSpan.Zero));
             using var logProvider = new RollingJsonLogProvider(tempRoot, new ObservabilityOptions(), clock);
             logProvider.AttachOtlpExporter(exporter);
             var uiStore = new UiTelemetryStore(clock, otlpExporter: exporter);
-            using var telemetry = new AppTelemetry();
 
             string traceId;
             using (Activity? span = telemetry.StartActivity("otlp.span.with.events"))
@@ -542,7 +543,7 @@ public sealed class ZeroBlackBoxObservabilityTests
             var spanRing = new LocalSpanRingBuffer();
             using var telemetry = new AppTelemetry(new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"), spanRing);
             var actionRing = new OperatorActionRing();
-            using var otlp = new OtlpCapture(new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318", HashAccountEmailsInMetrics: true));
+            using var otlp = new OtlpCapture(telemetry, new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318", HashAccountEmailsInMetrics: true));
             otlp.Exporter.StartListeners();
 
             using var logProvider = new RollingJsonLogProvider(tempRoot, new ObservabilityOptions(), clock);
@@ -652,7 +653,7 @@ public sealed class ZeroBlackBoxObservabilityTests
             var spanRing = new LocalSpanRingBuffer();
             using var telemetry = new AppTelemetry(new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318"), spanRing);
             var actionRing = new OperatorActionRing();
-            using var otlp = new OtlpCapture(new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318", HashAccountEmailsInMetrics: true));
+            using var otlp = new OtlpCapture(telemetry, new ObservabilityOptions(OtlpEndpoint: "http://127.0.0.1:4318", HashAccountEmailsInMetrics: true));
             otlp.Exporter.StartListeners();
 
             using var logProvider = new RollingJsonLogProvider(tempRoot, new ObservabilityOptions(), clock);
@@ -869,11 +870,10 @@ public sealed class ZeroBlackBoxObservabilityTests
     [Fact]
     public void DevOtelDashboardScriptExistsWithLoopbackAspireDefaults()
     {
-        string repoRoot = LocateRepositoryRoot();
+        string repoRoot = RepositoryFiles.Root;
         string scriptPath = Path.Combine(repoRoot, "eng", "dev-otel-dashboard.sh");
-        File.Exists(scriptPath).ShouldBeTrue();
         string content = File.ReadAllText(scriptPath);
-        content.ShouldContain("mcr.microsoft.com/dotnet/aspire-dashboard:9.1@sha256:");
+        content.ShouldMatch(@"mcr\.microsoft\.com/dotnet/aspire-dashboard:[^@\s]+@sha256:[a-f0-9]{64}");
         content.ShouldNotContain(":latest");
         content.ShouldNotContain("DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS");
         content.ShouldContain("127.0.0.1:${ui_port}:18888");
@@ -885,22 +885,6 @@ public sealed class ZeroBlackBoxObservabilityTests
             UnixFileMode mode = File.GetUnixFileMode(scriptPath);
             mode.HasFlag(UnixFileMode.UserExecute).ShouldBeTrue();
         }
-    }
-
-    private static string LocateRepositoryRoot()
-    {
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-        while (directory is not null)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "ClaudeCodeAccountRotation.slnx")))
-            {
-                return directory.FullName;
-            }
-
-            directory = directory.Parent;
-        }
-
-        throw new InvalidOperationException("Could not locate repository root.");
     }
 
     private sealed class StatusStubHttpHandler(HttpStatusCode statusCode) : HttpMessageHandler
