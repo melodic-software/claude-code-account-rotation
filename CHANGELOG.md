@@ -6,8 +6,24 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-28
+
 ### Added
 
+- **Opt-in proactive fleet rotation, active-only usage sensing, and white-box CLI/MCP parity:**
+  - Added pure-core `ProactiveRotationPolicy`, `LocalAutomationOptions`, and extended
+    `CiAutomationOptions` (all default-off) with split live-tunable 5-hour/7-day thresholds,
+    threshold-filtered burn-order selection, tiered fallback (disjoint spare -> opt-in CI/local
+    overlap with headroom gain + per-role cooldown -> fail-closed exhaustion), and ADR 0001.
+  - Added hybrid usage sensing: `RateLimitsTeeWatcher` (`statusline/rate-limits.json`) and opt-in
+    bounded `ActiveUsageRefreshLoop` respecting `RefreshBudget` and 429 backoff without full-roster
+    polling.
+  - Added `LocalAutoRotator`, upgraded `CiFailoverRunner` with latched failure/exhaustion events
+    and opt-in `statuslineFailoverEnabled`, added `POST /api/local/smart-switch`, CLI `switch` and
+    `automation`, MCP `switch_side` / `get_automation_policy` / `update_automation_policy` (numeric
+    tuning allowlist only), `leaderInstanceFile` / `CCAR_INSTANCE_FILE` resolution, Studio controls,
+    and 5 webhook-allowed escalation events (`local_threshold_hit`, `local_rotation_failed`,
+    `ci_rotation_failed`, `overlap_fallback_used`, `fleet_exhausted`).
 - **Linux ARM64 release binary (`linux-arm64`):** `eng/publish-release-binaries.sh` now publishes
   `claude-code-account-rotation-linux-arm64` alongside `linux-x64` and `win-x64`, and
   `follower-log` selects the architecture-matching sibling binary (falling back to the neutral
