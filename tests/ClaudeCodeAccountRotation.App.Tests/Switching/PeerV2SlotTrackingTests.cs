@@ -166,7 +166,7 @@ public sealed class PeerV2SlotTrackingTests
     }
 
     [Fact]
-    public async Task PeerV2ImportSkipsSecondarySlotReservedByPendingSessionLogin()
+    public async Task PeerV2ImportSkipsSecondarySlotReservedByPendingTokenFamilyLogin()
     {
         using WslSwitchHarness harness = new();
         await harness.WriteLeaderLiveAsync(Previous, "refresh-prev", Token);
