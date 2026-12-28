@@ -26,11 +26,6 @@ public sealed partial class GlossaryTokenFamilyLoginContractTests
             foreach (string line in File.ReadLines(file))
             {
                 lineNumber++;
-                if (IsHistoricalAcceptanceRun(relative, line))
-                {
-                    continue;
-                }
-
                 foreach (Match match in RejectedGlossaryPattern().Matches(line))
                 {
                     violations.Add($"{relative}:{lineNumber}: {match.Value}");
@@ -42,9 +37,6 @@ public sealed partial class GlossaryTokenFamilyLoginContractTests
             "Rejected glossary terms found (see 'Token family' in GLOSSARY.md). "
             + "Fix: rename lineage to tokenFamily and session login to tokenFamilyLogin.");
     }
-
-    private static bool IsHistoricalAcceptanceRun(string relative, string line) =>
-        relative == "tests/acceptance/README.md" && line.StartsWith("| 2026-09-21 |", StringComparison.Ordinal);
 
     private static IEnumerable<string> EnumerateTextFiles(string directory)
     {
