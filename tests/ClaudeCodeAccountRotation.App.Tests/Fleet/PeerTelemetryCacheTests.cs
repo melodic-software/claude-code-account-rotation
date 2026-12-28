@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.Peers;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Security;
+using ClaudeCodeAccountRotation.App.Tests.Accounts;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -144,6 +145,7 @@ public sealed class PeerTelemetryCacheTests : IDisposable
         {
             services.Replace(ServiceDescriptor.Singleton(serverKeys));
             services.Replace(ServiceDescriptor.Singleton(new RemotePeerRegistry([callerPeer])));
+            services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new ScriptedGhApiReader()));
         };
 
         using HttpClient http = peerServer.CreateAnonymousClient();

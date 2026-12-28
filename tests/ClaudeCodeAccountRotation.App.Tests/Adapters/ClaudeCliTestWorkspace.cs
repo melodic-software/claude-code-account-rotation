@@ -12,9 +12,9 @@ public abstract class ClaudeCliTestWorkspace : IDisposable
 
     protected virtual void Dispose(bool disposing)
     {
-        if (disposing && Directory.Exists(Root))
+        if (disposing)
         {
-            Directory.Delete(Root, recursive: true);
+            TestDirectory.DeleteAfterChildExit(Root);
         }
     }
 }
