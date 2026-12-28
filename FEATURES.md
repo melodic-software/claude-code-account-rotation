@@ -21,7 +21,7 @@ Source: [Program.cs](src/ClaudeCodeAccountRotation.App/Program.cs), [StartupArgu
 
 ## HTTP Endpoints
 
-Source: `Endpoints/*.cs` and `Hosting/AppComposition*.cs`; [FeaturesDocParityTests.cs](tests/ClaudeCodeAccountRotation.App.Tests/FeaturesDocParityTests.cs) fails when this table and the default leader/follower mapped routes differ (sandbox-only `/api/__sandbox/*` routes are outside this table and parity check). Query and body contracts: [automation-and-observability.md](docs/automation-and-observability.md).
+Source: `Endpoints/*.cs` and `Hosting/AppComposition*.cs`; [FeaturesDocParityTests.cs](tests/ClaudeCodeAccountRotation.App.Tests/FeaturesDocParityTests.cs) fails when this table and the default leader/follower mapped routes differ (sandbox-only `/api/__sandbox/*` routes are outside this table and parity check). Query and body contracts for automation and telemetry routes live in [automation-and-observability.md](docs/automation-and-observability.md); other routes follow their handlers in `Endpoints/*.cs`.
 
 Auth by path: `GET /healthz`, the leader's `GET /`, the static assets listed below, and `GET /fonts/*` are open to a loopback `Host`; `/api/peer/*` takes a signed peer request limited by the peer's scope; `/modules/**/*.js` and every other `/api/*` route take the bearer token or cookie, and `/api/*` mutations also pass [SameOriginMutationFilter](src/ClaudeCodeAccountRotation.App/Security/SameOriginMutationFilter.cs).
 
