@@ -1,17 +1,43 @@
 using System.Globalization;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.SecretStore;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
+using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Accounts;
 
-internal sealed partial class ClaudeCliSetupTokenRunner
+internal sealed partial class ClaudeCliSetupTokenDelivery
 {
-    private async Task DeliverAsync(Session session, string token)
+    private readonly ICiSecretWriter _secrets;
+    private readonly ISecretStore _keys;
+    private readonly CredentialMutationGate? _gate;
+    private readonly KeyCreditMarks? _marks;
+    private readonly TimeSpan _gateTimeout;
+    private readonly RosterFile _roster;
+    private readonly TimeProvider _clock;
+    private readonly ILogger _logger;
+
+    public ClaudeCliSetupTokenDelivery(CiTokenDelivery delivery, TimeProvider clock, ILogger logger)
     {
-        CiTokenRequest request = session.Request;
+        ArgumentNullException.ThrowIfNull(delivery);
+        ArgumentNullException.ThrowIfNull(clock);
+        ArgumentNullException.ThrowIfNull(logger);
+        _secrets = delivery.Secrets;
+        _roster = delivery.Roster;
+        _clock = clock;
+        _logger = logger;
+        StoredKeyAccess? storedKeys = delivery.StoredKeys;
+        _keys = storedKeys?.Keys ?? new UnavailableSecretStore("no OS store was given to read the key from");
+        _gate = storedKeys?.Gate;
+        _gateTimeout = storedKeys?.GateTimeout ?? TimeSpan.FromSeconds(10);
+        _marks = storedKeys?.Marks;
+    }
+
+    public async Task DeliverAsync(CiTokenRequest request, string token, Action<LoginSessionState, string> settle)
+    {
         string? previous = await _keys.ReadAsync(SecretKind.CiToken, request.Email, CancellationToken.None) is { IsSuccess: true, Value: string stored } ? stored : null;
         Result<Unit, string> kept = await _keys.WriteAsync(SecretKind.CiToken, request.Email, token, CancellationToken.None);
         if (kept.IsFailure)
@@ -27,11 +53,11 @@ internal sealed partial class ClaudeCliSetupTokenRunner
         var today = DateOnly.FromDateTime(_clock.GetLocalNow().DateTime);
         if (writes.Set.Count == 0)
         {
-            await SettleNothingSetAsync(session, writes, keptToken, today);
+            await SettleNothingSetAsync(request.Email, writes, keptToken, today, settle);
             return;
         }
 
-        await RecordDeliveryAsync(session, writes, keptToken, today);
+        await RecordDeliveryAsync(request.Email, writes, keptToken, today, settle);
     }
 
     private async Task<HalfWrites> WriteHalvesAsync(CiTokenRequest request, string token)
@@ -84,12 +110,16 @@ internal sealed partial class ClaudeCliSetupTokenRunner
         return new KeptToken(stillStored, previous, stillStored ? string.Empty : " The stored CI token was replaced or deleted while this ran, so this one is not kept.");
     }
 
-    private async Task SettleNothingSetAsync(Session session, HalfWrites writes, KeptToken kept, DateOnly today)
+    private async Task SettleNothingSetAsync(
+        AccountEmail email,
+        HalfWrites writes,
+        KeptToken kept,
+        DateOnly today,
+        Action<LoginSessionState, string> settle)
     {
-        bool recorded = kept.StillStored && await RecordKeptAsync(session.Request.Email, today, kept.Previous);
+        bool recorded = kept.StillStored && await RecordKeptAsync(email, today, kept.Previous);
         string reason = writes.Failed.Count == 1 ? writes.Failed[0].Error : NotSet(writes.Failed, holders: null);
-        Settle(
-            session,
+        settle(
             LoginSessionState.Failed,
             "The token was made but could not be stored: " + reason.TrimEnd('.')
             + (recorded
@@ -97,9 +127,13 @@ internal sealed partial class ClaudeCliSetupTokenRunner
                 : ". The token was not kept anywhere, so it can never be used; start again once that is fixed."));
     }
 
-    private async Task RecordDeliveryAsync(Session session, HalfWrites writes, KeptToken kept, DateOnly today)
+    private async Task RecordDeliveryAsync(
+        AccountEmail email,
+        HalfWrites writes,
+        KeptToken kept,
+        DateOnly today,
+        Action<LoginSessionState, string> settle)
     {
-        AccountEmail email = session.Request.Email;
         Dictionary<(RoleTarget, bool), string> holders = [];
         bool removed = false;
         try
@@ -126,7 +160,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner
 #pragma warning restore CA1031
         {
             LogRosterNotUpdated(email.Value, exception.GetType().Name, exception);
-            await SettleRosterNotUpdatedAsync(session, writes, kept, today);
+            await SettleRosterNotUpdatedAsync(email, writes, kept, today, settle);
             return;
         }
 
@@ -137,20 +171,25 @@ internal sealed partial class ClaudeCliSetupTokenRunner
             keptNote = string.Empty;
         }
 
-        string expires = " The token expires around " + today.AddDays((int)TokenLifetime.TotalDays).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".";
+        string expires = " The token expires around " + today.AddDays((int)ClaudeCliSetupTokenRunner.TokenLifetime.TotalDays).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".";
         string outcome = removed
             ? "Set " + writes.SetNames + " from " + email.Value + ", but the roster was not updated because that account was removed while this ran; no account on the roster backs those halves now."
             : "Set " + writes.SetNames + " from " + email.Value + ".";
         string notSet = writes.Failed.Count == 0 ? string.Empty : " " + NotSet(writes.Failed, holders, email.Value);
-        Settle(session, writes.Outcome, outcome + notSet + expires + keptNote);
+        settle(writes.Outcome, outcome + notSet + expires + keptNote);
     }
 
-    private async Task SettleRosterNotUpdatedAsync(Session session, HalfWrites writes, KeptToken kept, DateOnly today)
+    private async Task SettleRosterNotUpdatedAsync(
+        AccountEmail email,
+        HalfWrites writes,
+        KeptToken kept,
+        DateOnly today,
+        Action<LoginSessionState, string> settle)
     {
         string keptNote = kept.Note;
         if (kept.StillStored)
         {
-            await RestoreAsync(session.Request.Email, kept.Previous);
+            await RestoreAsync(email, kept.Previous);
             keptNote = kept.Previous is null ? " The token was not kept in the OS store." : " The token was not kept in the OS store; the one stored before it still is.";
         }
 
@@ -160,8 +199,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner
             : " On this card open Edit, set \"CI token generated on\" to " + today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
                 + " and the CI secret name and where to each of these in turn, saving each: " + tokenNames + ".";
         string notSet = writes.Failed.Count == 0 ? string.Empty : " " + NotSet(writes.Failed, holders: null);
-        Settle(
-            session,
+        settle(
             writes.Outcome,
             "Set " + writes.SetNames + ", but the roster could not be updated, so the card does not show it yet." + byHand + notSet + keptNote);
     }
@@ -262,6 +300,18 @@ internal sealed partial class ClaudeCliSetupTokenRunner
             return line + ". The role is split: " + (half.IsKey ? "token from " + email + ", key " + other : "token " + other + ", key from " + email)
                 + "; " + (half.IsKey ? "re-send the key with Push API key" : "re-send the token with Generate CI token");
         })) + ".";
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "CI token for {Account} set as secret {Secret}")]
+    private partial void LogSecretSet(string account, string secret);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "CI token for {Account} could not be stored as secret {Secret}")]
+    private partial void LogSecretFailed(string account, string secret);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "CI token for {Account} could not be kept in the OS store")]
+    private partial void LogTokenNotKept(string account);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "CI token for {Account} was set but the roster could not be updated ({Failure})")]
+    private partial void LogRosterNotUpdated(string account, string failure, Exception exception);
 
     private sealed record KeptToken(bool StillStored, string? Previous, string Note);
 

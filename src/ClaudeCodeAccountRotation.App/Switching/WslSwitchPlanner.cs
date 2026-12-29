@@ -1,21 +1,71 @@
+using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Adapters.Platform;
+using ClaudeCodeAccountRotation.App.Observability;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
+using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-internal sealed partial class WslSwitch
+internal sealed record WslSwitchContext(
+    WslHandOffServices HandOff,
+    AccountFiles Files,
+    SwitchGuards Guards,
+    ILogger Logger,
+    AppTelemetry? Telemetry = null)
 {
-    private readonly record struct WslSwitchRequest(AccountEmail? Target, bool QuarantineForeignFamily, AccountEmail? Expected);
+    public required SessionFamilyStore SessionFamilies { get; init; }
 
-    private readonly record struct ArrivingFamily(string? SlotPath, RefreshTokenFingerprint? Fingerprint);
+    public required LiveOwnerRecord WindowsOwner { get; init; }
+}
 
-    private readonly record struct DepartingFamily(AccountEmail Account, SideName Side, RefreshTokenFingerprint? Fingerprint);
+internal readonly record struct WslSwitchRequest(AccountEmail? Target, bool QuarantineForeignFamily, AccountEmail? Expected);
 
-    private async Task<Result<WslSwitchJournalEntry, SwitchRefusal>> PlanAsync(
+internal sealed partial class WslSwitchPlanner
+{
+    private readonly FileSystemCredentialPairStore _pairs;
+    private readonly ProfileFolderStore _profiles;
+    private readonly ClaudeStateFile _stateFile;
+    private readonly SharedStoreSlots _slots;
+    private readonly WslSwitchJournal _journal;
+    private readonly SwitchJournal _windowsJournal;
+    private readonly ILoginSessionRunner _logins;
+    private readonly ManagedLoginPolicyReader _policyReader;
+    private readonly RecoveryFiles _recovery;
+    private readonly QuotaState _quota;
+    private readonly SwitchOptions _options;
+    private readonly TimeProvider _timeProvider;
+    private readonly CliLogoutMonitor? _cliLogout;
+    private readonly LiveOwnerRecord _windowsOwner;
+    private readonly ILogger _logger;
+
+    public WslSwitchPlanner(WslSwitchContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _pairs = context.HandOff.Pairs;
+        _profiles = context.Files.Profiles;
+        _stateFile = context.Files.StateFile;
+        _slots = context.Files.Slots;
+        _recovery = context.Files.Recovery;
+        _journal = context.HandOff.Journals.HandOff;
+        _windowsJournal = context.HandOff.Journals.Windows;
+        _logins = context.Guards.Logins;
+        _policyReader = context.Guards.PolicyReader;
+        _quota = context.Guards.Quota;
+        _options = context.Guards.Options;
+        _timeProvider = context.Guards.Clock;
+        _cliLogout = context.Guards.CliLogout;
+        _windowsOwner = context.WindowsOwner;
+        _logger = context.Logger;
+    }
+
+    public async Task<Result<WslSwitchJournalEntry, SwitchRefusal>> PlanAsync(
         Peer peer,
         PeerDashboard remote,
         WslSwitchRequest request,
@@ -76,6 +126,76 @@ internal sealed partial class WslSwitch
             loggedOut is null ? remote.LiveAccountBlock : null,
             loggedOut));
     }
+
+    public async Task<PeerDashboard> TrustFingerprintAsync(SideName side, PeerDashboard remote, CancellationToken cancellationToken)
+    {
+        if (!_slots.Enabled || remote.LiveFingerprint is not RefreshTokenFingerprint fingerprint)
+        {
+            return remote;
+        }
+
+        foreach (ParkedProfile profile in await _profiles.ListAsync(cancellationToken))
+        {
+            foreach (string slotPath in SessionFamilyStore.AllSlotPaths(profile.FolderPath))
+            {
+                if (File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName))
+                    || await HolderRecordFile.ReadAsync(slotPath, cancellationToken) is not HolderRecord record
+                    || !_slots.IsLocalSideHolder(record, side)
+                    || record.Fingerprint != fingerprint)
+                {
+                    continue;
+                }
+
+                if (profile.Email == remote.LiveAccount)
+                {
+                    return remote;
+                }
+
+                LogSideNameStale(side.Value, remote.LiveAccount?.Value ?? "(none)", profile.Email.Value, fingerprint.Sha256Hex[..12]);
+                return remote with { LiveAccount = profile.Email, LiveAccountBlock = profile.Account?.Raw.DeepClone() as JsonObject };
+            }
+        }
+
+        return remote;
+    }
+
+    public async Task<bool> CliLogoutStandsAsync(CancellationToken cancellationToken)
+    {
+        if (_cliLogout is null)
+        {
+            return false;
+        }
+
+        _ = await ReadLiveUnlessLoggedOutAsync(cancellationToken);
+        return _cliLogout.LoggedOutAt is not null;
+    }
+
+    public async Task<WindowsHold> WindowsHoldAsync(CancellationToken cancellationToken)
+    {
+        CredentialPair? live = await ReadLiveUnlessLoggedOutAsync(cancellationToken);
+        OAuthAccountBlock? account = await _stateFile.ReadAccountBlockAsync(cancellationToken);
+        return await new WindowsHoldResolver(_profiles, _windowsOwner, _slots.LocalMachine).ResolveAsync(account, live?.Fingerprint, cancellationToken);
+    }
+
+    public async Task<string> HeldSlotOrAccountFolderAsync(AccountEmail account, SideName side, CancellationToken cancellationToken)
+    {
+        string accountFolder = _profiles.FolderPathFor(account);
+        return await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, side, fingerprint: null, _slots.LocalMachine, cancellationToken)
+            ?? accountFolder;
+    }
+
+    public async Task<bool> ForeignFamilyAsync(
+        AccountEmail account,
+        string folderPath,
+        WindowsHold hold,
+        SideName side,
+        CancellationToken cancellationToken) =>
+        await _slots.ReadSupersededAsync(account, folderPath, ProfileFolderStore.HasCredentials(folderPath), hold, cancellationToken)
+            is { Stale: false } superseded && _slots.IsLocalSideHolder(superseded.Record, side);
+
+    private readonly record struct ArrivingFamily(string? SlotPath, RefreshTokenFingerprint? Fingerprint);
+
+    private readonly record struct DepartingFamily(AccountEmail Account, SideName Side, RefreshTokenFingerprint? Fingerprint);
 
     private async Task<SwitchRefusal?> PlanBlockedByAsync(PeerDashboard remote, AccountEmail? target, CancellationToken cancellationToken)
     {
@@ -229,7 +349,7 @@ internal sealed partial class WslSwitch
         RefreshTokenFingerprint fingerprint)
     {
         string familyFingerprint = fingerprint.Sha256Hex[..12];
-        string destination = _options.SupersededDirectoryFor(folder, fingerprint) + DeadLoginSuffix;
+        string destination = _options.SupersededDirectoryFor(folder, fingerprint) + WslSwitch.DeadLoginSuffix;
         try
         {
             await _pairs.MoveParkedToQuarantineAsync(folder, destination, CancellationToken.None);
@@ -244,5 +364,30 @@ internal sealed partial class WslSwitch
         return true;
     }
 
-    internal const string DeadLoginSuffix = "-login-rejected";
+    private async Task<CredentialPair?> ReadLiveUnlessLoggedOutAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _pairs.ReadLiveAsync(cancellationToken);
+        }
+        catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception) && _cliLogout?.LoggedOutAt is not null)
+        {
+            return null;
+        }
+    }
+
+    private static Result<WslSwitchJournalEntry, SwitchRefusal> Refuse(SwitchRefusal refusal) =>
+        Result<WslSwitchJournalEntry, SwitchRefusal>.Failure(refusal);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the {Side} side names {Named} as live, but its pair {Fingerprint} is the one this store handed it for {Holder}, which is taken as live there")]
+    private partial void LogSideNameStale(string side, string named, string holder, string fingerprint);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the {Side} side names {Named} as live, but that account's slot here still holds a parked pair and the side's pair {Fingerprint} matches no holder record; nothing can say which account would leave")]
+    private partial void LogSideLiveAccountAmbiguous(string side, string named, string fingerprint);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Side} is live on {Outgoing} with a pair this store never handed out, and the pair parked here ({FamilyFingerprint}) is a login the token endpoint refused; it was quarantined at {Destination} and the pair on {Side} is parked in its place")]
+    private partial void LogDeadLoginSetAside(string side, string outgoing, string familyFingerprint, string destination);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Side} is live on {Outgoing} and the dead login parked here ({FamilyFingerprint}) could not be quarantined: {Reason}")]
+    private partial void LogDeadLoginNotSetAside(string side, string outgoing, string familyFingerprint, string reason);
 }

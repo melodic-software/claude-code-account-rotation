@@ -1,16 +1,12 @@
 using System.Diagnostics;
-using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.Platform;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
-using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Logging;
@@ -39,27 +35,23 @@ internal sealed partial class WslSwitch : IDisposable
 
     public static readonly TimeSpan StuckAfter = TimeSpan.FromHours(24);
 
+    internal const string DeadLoginSuffix = "-login-rejected";
+
     private readonly SemaphoreSlim _handOff = new(1, 1);
 
     private readonly PeerRegistry _peers;
     private readonly FileSystemCredentialPairStore _pairs;
     private readonly ProfileFolderStore _profiles;
-    private readonly ClaudeStateFile _stateFile;
     private readonly SharedStoreSlots _slots;
     private readonly WslSwitchJournal _journal;
-    private readonly SwitchJournal _windowsJournal;
-    private readonly ILoginSessionRunner _logins;
-    private readonly ManagedLoginPolicyReader _policyReader;
-    private readonly RecoveryFiles _recovery;
     private readonly QuotaState _quota;
     private readonly CredentialMutationGate _gate;
     private readonly SwitchOptions _options;
-    private readonly TimeProvider _timeProvider;
     private readonly ILogger<WslSwitch> _logger;
-    private readonly CliLogoutMonitor? _cliLogout;
     private readonly SessionFamilyStore _sessionFamilies;
-    private readonly LiveOwnerRecord _windowsOwner;
     private readonly AppTelemetry? _telemetry;
+    private readonly WslSwitchPlanner _planner;
+    private readonly WslSwitchParkReconciler _reconciler;
 
     public WslSwitch(
         WslHandOffServices handOff,
@@ -75,22 +67,21 @@ internal sealed partial class WslSwitch : IDisposable
         _peers = handOff.Peers;
         _pairs = handOff.Pairs;
         _profiles = files.Profiles;
-        _stateFile = files.StateFile;
         _slots = files.Slots;
-        _recovery = files.Recovery;
         _journal = handOff.Journals.HandOff;
-        _windowsJournal = handOff.Journals.Windows;
-        _logins = guards.Logins;
-        _policyReader = guards.PolicyReader;
         _quota = guards.Quota;
         _gate = guards.Gate;
         _options = guards.Options;
-        _timeProvider = guards.Clock;
-        _cliLogout = guards.CliLogout;
         _logger = logger;
         _sessionFamilies = new SessionFamilyStore(_options.ProfilesRoot);
-        _windowsOwner = new LiveOwnerRecord(_options.AppDataDirectory, _timeProvider, logger);
         _telemetry = telemetry;
+        WslSwitchContext context = new(handOff, files, guards, logger, telemetry)
+        {
+            SessionFamilies = _sessionFamilies,
+            WindowsOwner = new LiveOwnerRecord(_options.AppDataDirectory, guards.Clock, logger),
+        };
+        _planner = new WslSwitchPlanner(context);
+        _reconciler = new WslSwitchParkReconciler(context, _planner);
     }
 
     public void Dispose() => _handOff.Dispose();
@@ -154,50 +145,6 @@ internal sealed partial class WslSwitch : IDisposable
         }
     }
 
-    private async Task<Result<WslSwitchOutcome, SwitchRefusal>> SwitchUnderHandOffAsync(
-        SideName side,
-        AccountEmail? target,
-        bool quarantineForeignFamily,
-        AccountEmail? expected,
-        CancellationToken cancellationToken)
-    {
-        string named = target?.Value ?? "nothing";
-        if (target is not null && await CliLogoutStandsAsync(cancellationToken))
-        {
-            LogRefused(side.Value, named, SwitchRefusal.CliLoggedOut);
-            return RefuseSwitch(SwitchRefusal.CliLoggedOut);
-        }
-
-        if (_peers.For(side) is not Peer peer)
-        {
-            LogRefused(side.Value, named, SwitchRefusal.SideOffline);
-            return RefuseSwitch(SwitchRefusal.SideOffline);
-        }
-
-        Result<PeerDashboard, string> dashboard = await peer.Instance.ReadDashboardAsync(cancellationToken);
-        if (dashboard.IsFailure)
-        {
-            LogSideUnreachable(side.Value, dashboard.Error);
-            return RefuseSwitch(SwitchRefusal.SideOffline);
-        }
-
-        if (Incompatible(dashboard.Value) is string mismatch)
-        {
-            LogIncompatible(side.Value, mismatch);
-            return RefuseSwitch(SwitchRefusal.SideOffline);
-        }
-
-        Result<WslSwitchJournalEntry, SwitchRefusal> claimed = await ClaimAsync(
-            peer, dashboard.Value, new WslSwitchRequest(target, quarantineForeignFamily, expected), cancellationToken);
-        if (claimed.IsFailure)
-        {
-            LogRefused(side.Value, named, claimed.Error);
-            return RefuseSwitch(claimed.Error);
-        }
-
-        return await HandOffAsync(peer, claimed.Value, cancellationToken);
-    }
-
     public async Task<WslReconciliation> ReconcileAsync(CancellationToken cancellationToken)
     {
         if (!await _handOff.WaitAsync(TimeSpan.Zero, cancellationToken))
@@ -217,154 +164,6 @@ internal sealed partial class WslSwitch : IDisposable
         {
             _handOff.Release();
         }
-    }
-
-    private async Task<WslReconciliation> ReconcileUnderHandOffAsync(CancellationToken cancellationToken)
-    {
-        WslSwitchJournalEntry? entry = await _journal.ReadOpenAsync(cancellationToken);
-        if (entry is null)
-        {
-            return await ReconcileOrphansAsync(cancellationToken);
-        }
-
-        if (_peers.For(entry.Side) is not Peer peer)
-        {
-            return InTransitBanner(entry, "no peer is configured for " + entry.Side.Value);
-        }
-
-        if (entry.StepReached is WslSwitchStep.Claimed or WslSwitchStep.ExportVerified)
-        {
-            Result<PeerDashboard, string> reachable = await peer.Instance.ReadDashboardAsync(cancellationToken);
-            if (reachable.IsFailure)
-            {
-                return InTransitBanner(entry, "the side is not answering");
-            }
-
-            if (Incompatible(reachable.Value) is string mismatch)
-            {
-                LogIncompatible(entry.Side.Value, mismatch);
-                return InTransitBanner(entry, "the side is incompatible (" + mismatch + ")");
-            }
-        }
-
-        Result<WslSwitchOutcome, SwitchRefusal> resumed = await HandOffAsync(peer, entry, cancellationToken);
-        if (resumed.IsSuccess)
-        {
-            return new WslReconciliation(
-                "the hand-off of " + (resumed.Value.Now?.Value ?? resumed.Value.ParkedAs?.Value ?? resumed.Value.LoggedOut?.Value ?? "nothing")
-                    + (entry.IsRelease ? " from " : " to ") + resumed.Value.Side.Value + " was finished from " + entry.StepReached
-                    + (resumed.Value.QuarantinedAt is string file ? "; a superseded family was quarantined at " + file : string.Empty),
-                null);
-        }
-
-        WslSwitchJournalEntry? standing = await _journal.ReadOpenAsync(cancellationToken);
-        return standing is null
-            ? new WslReconciliation("the hand-off of " + entry.Subject.Value + " was unwound from " + entry.StepReached + ": " + resumed.Error, null)
-            : InTransitBanner(standing, Stalled(resumed.Error, standing));
-    }
-
-    private static string Stalled(SwitchRefusal refusal, WslSwitchJournalEntry entry) => refusal switch
-    {
-        SwitchRefusal.SideOffline => "the side stopped answering mid-hand-off",
-        SwitchRefusal.ExportNotVerified =>
-            "that side has already imported it and exported a pair for an account other than " + (entry.Outgoing?.Value ?? "none")
-                + ", so nothing here can name a slot for it; the exported pair is in the mailbox and no code path will park it",
-        SwitchRefusal.LiveIdentityUnverified => "the pair that came back could not be put anywhere; it is in the mailbox",
-        _ => "the hand-off was refused with " + refusal,
-    };
-
-    private async Task<WslReconciliation> ReconcileOrphansAsync(CancellationToken cancellationToken)
-    {
-        List<string> acted = [];
-        List<string> standing = [];
-        foreach (Peer peer in _peers.All)
-        {
-            string mailbox = FileSystemCredentialPairStore.MailboxPath(_options.ProfilesRoot, peer.Side);
-            if (!Directory.Exists(mailbox))
-            {
-                continue;
-            }
-
-            await foreach ((string said, string? unresolvedSlot) in SettleOrphansAsync(peer, mailbox, cancellationToken))
-            {
-                acted.Add(said);
-                if (unresolvedSlot is not null)
-                {
-                    standing.Add(unresolvedSlot);
-                }
-            }
-        }
-
-        if (acted.Count == 0)
-        {
-            return new WslReconciliation("no hand-off in flight", null);
-        }
-
-        return new WslReconciliation(
-            string.Join("; ", acted),
-            standing.Count == 0
-                ? null
-                : "A pair for " + string.Join(", ", standing) + " is in a mailbox under " + _options.ProfilesRoot
-                    + " with no hand-off recorded for it; nothing clears that by itself.");
-    }
-
-    private async IAsyncEnumerable<(string Said, string? UnresolvedSlot)> SettleOrphansAsync(
-        Peer peer,
-        string mailbox,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        foreach (string path in Directory.EnumerateFiles(mailbox))
-        {
-            string name = Path.GetFileName(path);
-            if (!SessionFamilyStore.TryResolveMailboxSlot(_options.ProfilesRoot, name, out string folder, out AccountEmail email, out bool isExport))
-            {
-                continue;
-            }
-
-            string slotLabel = SessionFamilyStore.SlotKey(_options.ProfilesRoot, folder);
-            (string said, bool resolved) = isExport
-                ? await ParkOrphanExportAsync(peer, folder, slotLabel, cancellationToken)
-                : await UnclaimOrphanAsync(peer, folder, email, slotLabel, cancellationToken);
-            yield return (said, resolved ? null : slotLabel);
-        }
-    }
-
-    private async Task<(string Said, bool Resolved)> ParkOrphanExportAsync(Peer peer, string folder, string folderName, CancellationToken cancellationToken)
-    {
-        Result<RefreshTokenFingerprint, string> exported = await _pairs.ReadExportedFingerprintAsync(folder, peer.Side, cancellationToken);
-        if (exported.IsFailure)
-        {
-            LogParkRefused(folderName, exported.Error);
-            return ("an export for " + folderName + " is in the mailbox and could not be read: " + exported.Error, false);
-        }
-
-        using IDisposable permit = await _gate.AcquireAsync(_options.MutationGateTimeout, cancellationToken);
-        Result<Unit, string> promoted = await _pairs.PromoteFromMailboxAsync(folder, peer.Side, exported.Value, cancellationToken);
-        if (promoted.IsFailure)
-        {
-            LogParkRefused(folderName, promoted.Error);
-            return ("an export for " + folderName + " could not be parked: " + promoted.Error, false);
-        }
-
-        await _slots.ReleaseAsync(folder, cancellationToken);
-        LogOrphanParked(folderName);
-        return ("an export for " + folderName + " with no journal was parked back into its slot", true);
-    }
-
-    private async Task<(string Said, bool Resolved)> UnclaimOrphanAsync(Peer peer, string folder, AccountEmail email, string slotLabel, CancellationToken cancellationToken)
-    {
-        Result<ImportStatus, string> asked = await peer.Instance.ImportStatusAsync(email, cancellationToken);
-        if (asked.IsFailure || asked.Value.Imported)
-        {
-            return ("a claim of " + slotLabel + " with no journal was left alone: "
-                + (asked.IsFailure ? asked.Error : "that side says it is imported, so its export is what settles this"), false);
-        }
-
-        using IDisposable permit = await _gate.AcquireAsync(_options.MutationGateTimeout, cancellationToken);
-        await _pairs.UnclaimFromMailboxAsync(folder, peer.Side, cancellationToken);
-        await _slots.ReleaseAsync(folder, cancellationToken);
-        LogOrphanUnclaimed(slotLabel);
-        return ("a claim of " + slotLabel + " with no journal was put back: " + asked.Value.Detail, true);
     }
 
     public async Task<Result<string, string>> CancelAsync(CancellationToken cancellationToken)
@@ -452,6 +251,94 @@ internal sealed partial class WslSwitch : IDisposable
         return sides;
     }
 
+    private async Task<Result<WslSwitchOutcome, SwitchRefusal>> SwitchUnderHandOffAsync(
+        SideName side,
+        AccountEmail? target,
+        bool quarantineForeignFamily,
+        AccountEmail? expected,
+        CancellationToken cancellationToken)
+    {
+        string named = target?.Value ?? "nothing";
+        if (target is not null && await _planner.CliLogoutStandsAsync(cancellationToken))
+        {
+            LogRefused(side.Value, named, SwitchRefusal.CliLoggedOut);
+            return RefuseSwitch(SwitchRefusal.CliLoggedOut);
+        }
+
+        if (_peers.For(side) is not Peer peer)
+        {
+            LogRefused(side.Value, named, SwitchRefusal.SideOffline);
+            return RefuseSwitch(SwitchRefusal.SideOffline);
+        }
+
+        Result<PeerDashboard, string> dashboard = await peer.Instance.ReadDashboardAsync(cancellationToken);
+        if (dashboard.IsFailure)
+        {
+            LogSideUnreachable(side.Value, dashboard.Error);
+            return RefuseSwitch(SwitchRefusal.SideOffline);
+        }
+
+        if (Incompatible(dashboard.Value) is string mismatch)
+        {
+            LogIncompatible(side.Value, mismatch);
+            return RefuseSwitch(SwitchRefusal.SideOffline);
+        }
+
+        Result<WslSwitchJournalEntry, SwitchRefusal> claimed = await ClaimAsync(
+            peer, dashboard.Value, new WslSwitchRequest(target, quarantineForeignFamily, expected), cancellationToken);
+        if (claimed.IsFailure)
+        {
+            LogRefused(side.Value, named, claimed.Error);
+            return RefuseSwitch(claimed.Error);
+        }
+
+        return await HandOffAsync(peer, claimed.Value, cancellationToken);
+    }
+
+    private async Task<WslReconciliation> ReconcileUnderHandOffAsync(CancellationToken cancellationToken)
+    {
+        WslSwitchJournalEntry? entry = await _journal.ReadOpenAsync(cancellationToken);
+        if (entry is null)
+        {
+            return await _reconciler.ReconcileOrphansAsync(cancellationToken);
+        }
+
+        if (_peers.For(entry.Side) is not Peer peer)
+        {
+            return _reconciler.InTransitBanner(entry, "no peer is configured for " + entry.Side.Value);
+        }
+
+        if (entry.StepReached is WslSwitchStep.Claimed or WslSwitchStep.ExportVerified)
+        {
+            Result<PeerDashboard, string> reachable = await peer.Instance.ReadDashboardAsync(cancellationToken);
+            if (reachable.IsFailure)
+            {
+                return _reconciler.InTransitBanner(entry, "the side is not answering");
+            }
+
+            if (Incompatible(reachable.Value) is string mismatch)
+            {
+                LogIncompatible(entry.Side.Value, mismatch);
+                return _reconciler.InTransitBanner(entry, "the side is incompatible (" + mismatch + ")");
+            }
+        }
+
+        Result<WslSwitchOutcome, SwitchRefusal> resumed = await HandOffAsync(peer, entry, cancellationToken);
+        if (resumed.IsSuccess)
+        {
+            return new WslReconciliation(
+                "the hand-off of " + (resumed.Value.Now?.Value ?? resumed.Value.ParkedAs?.Value ?? resumed.Value.LoggedOut?.Value ?? "nothing")
+                    + (entry.IsRelease ? " from " : " to ") + resumed.Value.Side.Value + " was finished from " + entry.StepReached
+                    + (resumed.Value.QuarantinedAt is string file ? "; a superseded family was quarantined at " + file : string.Empty),
+                null);
+        }
+
+        WslSwitchJournalEntry? standing = await _journal.ReadOpenAsync(cancellationToken);
+        return standing is null
+            ? new WslReconciliation("the hand-off of " + entry.Subject.Value + " was unwound from " + entry.StepReached + ": " + resumed.Error, null)
+            : _reconciler.InTransitBanner(standing, WslSwitchParkReconciler.Stalled(resumed.Error, standing));
+    }
+
     private async Task<WslSideState> ReadSideAsync(Peer peer, CancellationToken cancellationToken)
     {
         bool canStart = peer.Host is not null;
@@ -461,7 +348,7 @@ internal sealed partial class WslSwitch : IDisposable
             return new WslSideState(peer.Side, Online: false, null, "offline: " + dashboard.Error, canStart);
         }
 
-        PeerDashboard live = await TrustFingerprintAsync(peer.Side, dashboard.Value, cancellationToken);
+        PeerDashboard live = await _planner.TrustFingerprintAsync(peer.Side, dashboard.Value, cancellationToken);
         if (Incompatible(live) is string mismatch)
         {
             return new WslSideState(peer.Side, Online: false, live.LiveAccount, "incompatible: " + mismatch, canStart, Version: live.Version);
@@ -485,38 +372,6 @@ internal sealed partial class WslSwitch : IDisposable
             live.LiveLoginDead,
             drift,
             live.Version);
-    }
-
-    private async Task<PeerDashboard> TrustFingerprintAsync(SideName side, PeerDashboard remote, CancellationToken cancellationToken)
-    {
-        if (!_slots.Enabled || remote.LiveFingerprint is not RefreshTokenFingerprint fingerprint)
-        {
-            return remote;
-        }
-
-        foreach (ParkedProfile profile in await _profiles.ListAsync(cancellationToken))
-        {
-            foreach (string slotPath in SessionFamilyStore.AllSlotPaths(profile.FolderPath))
-            {
-                if (File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName))
-                    || await HolderRecordFile.ReadAsync(slotPath, cancellationToken) is not HolderRecord record
-                    || !_slots.IsLocalSideHolder(record, side)
-                    || record.Fingerprint != fingerprint)
-                {
-                    continue;
-                }
-
-                if (profile.Email == remote.LiveAccount)
-                {
-                    return remote;
-                }
-
-                LogSideNameStale(side.Value, remote.LiveAccount?.Value ?? "(none)", profile.Email.Value, fingerprint.Sha256Hex[..12]);
-                return remote with { LiveAccount = profile.Email, LiveAccountBlock = profile.Account?.Raw.DeepClone() as JsonObject };
-            }
-        }
-
-        return remote;
     }
 
     private static string? Incompatible(PeerDashboard remote)
@@ -557,7 +412,7 @@ internal sealed partial class WslSwitch : IDisposable
                 return Refuse(SwitchRefusal.RefreshInProgress);
             }
 
-            Result<WslSwitchJournalEntry, SwitchRefusal> planned = await PlanAsync(peer, remote, request, cancellationToken);
+            Result<WslSwitchJournalEntry, SwitchRefusal> planned = await _planner.PlanAsync(peer, remote, request, cancellationToken);
             if (planned.IsFailure)
             {
                 return planned;
@@ -573,7 +428,7 @@ internal sealed partial class WslSwitch : IDisposable
                 await _pairs.ClaimToMailboxAsync(incomingFolder, peer.Side, CancellationToken.None);
             }
 
-            await JournalAsync(entry, CancellationToken.None);
+            await _reconciler.JournalAsync(entry, CancellationToken.None);
             LogClaimed(peer.Side.Value, entry.Incoming?.Value ?? "nothing", entry.Outgoing?.Value ?? "none");
             return Result<WslSwitchJournalEntry, SwitchRefusal>.Success(entry);
         }
@@ -581,13 +436,6 @@ internal sealed partial class WslSwitch : IDisposable
         {
             permit?.Dispose();
         }
-    }
-
-    private async Task<string> HeldSlotOrAccountFolderAsync(AccountEmail account, SideName side, CancellationToken cancellationToken)
-    {
-        string accountFolder = _profiles.FolderPathFor(account);
-        return await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, side, fingerprint: null, _slots.LocalMachine, cancellationToken)
-            ?? accountFolder;
     }
 
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> HandOffAsync(Peer peer, WslSwitchJournalEntry entry, CancellationToken cancellationToken)
@@ -599,10 +447,10 @@ internal sealed partial class WslSwitch : IDisposable
             case WslSwitchStep.ExportVerified:
                 return await ResumeAfterVerificationAsync(peer, entry, mayCommit: true, cancellationToken);
             case WslSwitchStep.Imported:
-                return await ParkAsync(peer, entry, cancellationToken);
+                return await _reconciler.ParkAsync(peer, entry, cancellationToken);
             default:
                 await _journal.ClearAsync(CancellationToken.None);
-                return Result<WslSwitchOutcome, SwitchRefusal>.Success(Outcome(entry));
+                return Result<WslSwitchOutcome, SwitchRefusal>.Success(_reconciler.Outcome(entry));
         }
     }
 
@@ -642,7 +490,7 @@ internal sealed partial class WslSwitch : IDisposable
 
         if (answer.AlreadyImported && answer.Result is ImportResult done)
         {
-            return await ParkAsync(peer, await ImportedAsync(entry, done, CancellationToken.None), CancellationToken.None);
+            return await _reconciler.ParkAsync(peer, await ImportedAsync(entry, done, CancellationToken.None), CancellationToken.None);
         }
 
         if (answer.ExportedFingerprint is RefreshTokenFingerprint exported)
@@ -661,7 +509,7 @@ internal sealed partial class WslSwitch : IDisposable
             StepReached = WslSwitchStep.ExportVerified,
             OutgoingFingerprint = answer.ExportedFingerprint ?? entry.OutgoingFingerprint,
         };
-        await JournalAsync(verified, CancellationToken.None);
+        await _reconciler.JournalAsync(verified, CancellationToken.None);
         return await CommitAsync(peer, verified, CancellationToken.None);
     }
 
@@ -733,8 +581,8 @@ internal sealed partial class WslSwitch : IDisposable
         }
 
         WslSwitchJournalEntry imported = entry with { StepReached = WslSwitchStep.Imported };
-        await JournalAsync(imported, CancellationToken.None);
-        return await ParkAsync(peer, imported, CancellationToken.None);
+        await _reconciler.JournalAsync(imported, CancellationToken.None);
+        return await _reconciler.ParkAsync(peer, imported, CancellationToken.None);
     }
 
     private async Task<Result<WslSwitchOutcome, SwitchRefusal>> CommitAsync(Peer peer, WslSwitchJournalEntry entry, CancellationToken cancellationToken)
@@ -746,7 +594,7 @@ internal sealed partial class WslSwitch : IDisposable
             return await ResumeAfterVerificationAsync(peer, entry, mayCommit: false, cancellationToken);
         }
 
-        return await ParkAsync(peer, await ImportedAsync(entry, committed.Value, CancellationToken.None), CancellationToken.None);
+        return await _reconciler.ParkAsync(peer, await ImportedAsync(entry, committed.Value, CancellationToken.None), CancellationToken.None);
     }
 
     private async Task<WslSwitchJournalEntry> ImportedAsync(WslSwitchJournalEntry entry, ImportResult result, CancellationToken cancellationToken)
@@ -761,7 +609,7 @@ internal sealed partial class WslSwitch : IDisposable
             OutgoingFingerprint = result.OutgoingFingerprint ?? entry.OutgoingFingerprint,
             OutgoingAccount = handedBack ?? entry.OutgoingAccount,
         };
-        await JournalAsync(imported, cancellationToken);
+        await _reconciler.JournalAsync(imported, cancellationToken);
         return imported;
     }
 
@@ -778,8 +626,8 @@ internal sealed partial class WslSwitch : IDisposable
         if (status.Imported)
         {
             WslSwitchJournalEntry imported = entry with { StepReached = WslSwitchStep.Imported };
-            await JournalAsync(imported, CancellationToken.None);
-            return await ParkAsync(peer, imported, CancellationToken.None);
+            await _reconciler.JournalAsync(imported, CancellationToken.None);
+            return await _reconciler.ParkAsync(peer, imported, CancellationToken.None);
         }
 
         if (status.JournalStep == ImportStep.Exported)
@@ -805,7 +653,7 @@ internal sealed partial class WslSwitch : IDisposable
         {
             LogAbortRefused(peer.Side.Value, entry.Subject.Value, aborted.Error);
             WslSwitchJournalEntry verified = entry with { StepReached = WslSwitchStep.ExportVerified };
-            await JournalAsync(verified, cancellationToken);
+            await _reconciler.JournalAsync(verified, cancellationToken);
             return await ResumeAfterVerificationAsync(peer, verified, mayCommit: true, cancellationToken);
         }
 
@@ -830,74 +678,60 @@ internal sealed partial class WslSwitch : IDisposable
         return RefuseSwitch(refusal);
     }
 
-    private async Task<bool> CliLogoutStandsAsync(CancellationToken cancellationToken)
-    {
-        if (_cliLogout is null)
-        {
-            return false;
-        }
-
-        _ = await ReadLiveUnlessLoggedOutAsync(cancellationToken);
-        return _cliLogout.LoggedOutAt is not null;
-    }
-
-    private async Task<CredentialPair?> ReadLiveUnlessLoggedOutAsync(CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _pairs.ReadLiveAsync(cancellationToken);
-        }
-        catch (InvalidDataException exception) when (CliLogoutMonitor.IsTokenAbsence(exception) && _cliLogout?.LoggedOutAt is not null)
-        {
-            return null;
-        }
-    }
-
-    private async Task<WindowsHold> WindowsHoldAsync(CancellationToken cancellationToken)
-    {
-        CredentialPair? live = await ReadLiveUnlessLoggedOutAsync(cancellationToken);
-        OAuthAccountBlock? account = await _stateFile.ReadAccountBlockAsync(cancellationToken);
-        return await new WindowsHoldResolver(_profiles, _windowsOwner, _slots.LocalMachine).ResolveAsync(account, live?.Fingerprint, cancellationToken);
-    }
-
     private string ExportPathFor(WslSwitchJournalEntry entry, SideName side) =>
         _pairs.ExportPathFor(entry.OutgoingFolderPath ?? entry.IncomingFolderPath!, side);
-
-    private async Task JournalAsync(WslSwitchJournalEntry entry, CancellationToken cancellationToken)
-    {
-        CrashInjection.KillIfConfigured(_options.FailAfterStep, entry.StepReached, beforeJournal: true);
-        await _journal.WriteAsync(entry, cancellationToken);
-        CrashInjection.KillIfConfigured(_options.FailAfterStep, entry.StepReached, beforeJournal: false);
-    }
-
-    private async Task FinishJournalAsync(WslSwitchJournalEntry entry, CancellationToken cancellationToken)
-    {
-        await JournalAsync(entry with { StepReached = WslSwitchStep.Parked }, cancellationToken);
-        await _journal.ClearAsync(cancellationToken);
-    }
-
-    private WslReconciliation InTransitBanner(WslSwitchJournalEntry entry, string why)
-    {
-        TimeSpan age = _timeProvider.GetUtcNow() - entry.StartedAt;
-        string stuck = age < StuckAfter
-            ? string.Empty
-            : " It has been in transit for " + ((int)age.TotalHours).ToString(CultureInfo.InvariantCulture)
-                + " hours: nothing clears an in-transit state by itself, so it stands until that side answers or you cancel it.";
-        string direction = entry.IsRelease ? " from " : " to ";
-        string holds = entry.IsRelease
-            ? " it stays with that side until it answers."
-            : " it stays claimed until that side answers.";
-        return new WslReconciliation(
-            "the hand-off of " + entry.Subject.Value + direction + entry.Side.Value + " is at " + entry.StepReached + " and " + why,
-            entry.Subject.Value + " is in transit" + direction + entry.Side.Value + " (" + why + ");" + holds + stuck);
-    }
-
-    private WslSwitchOutcome Outcome(WslSwitchJournalEntry entry) =>
-        new(entry.Side, entry.Incoming, entry.Outgoing, _timeProvider.GetUtcNow(), LoggedOut: entry.LoggedOut);
 
     private static Result<WslSwitchJournalEntry, SwitchRefusal> Refuse(SwitchRefusal refusal) =>
         Result<WslSwitchJournalEntry, SwitchRefusal>.Failure(refusal);
 
     private static Result<WslSwitchOutcome, SwitchRefusal> RefuseSwitch(SwitchRefusal refusal) =>
         Result<WslSwitchOutcome, SwitchRefusal>.Failure(refusal);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "claimed {Incoming} for {Side}; {Outgoing} is expected back")]
+    private partial void LogClaimed(string side, string incoming, string outgoing);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "the export gate passed: the exported pair reads {Fingerprint} natively on this volume ({Side})")]
+    private partial void LogGatePassed(string side, string fingerprint);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the export gate refused the switch of {Incoming} to {Side}: {Reason}; nothing was swapped")]
+    private partial void LogGateRefused(string side, string incoming, string reason);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "the claim of {Incoming} for {Side} was taken back; the slot holds its pair again")]
+    private partial void LogUnclaimed(string side, string incoming);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the hand-off of {Incoming} to {Side} is waiting: {Reason}; the claim stands until that side answers")]
+    private partial void LogHandOffStalled(string side, string incoming, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the commit of {Incoming} to {Side} did not answer ({Reason}); asking what happened rather than unclaiming")]
+    private partial void LogCommitFailed(string side, string incoming, string reason);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Side} reports {Incoming} not imported: {Detail}")]
+    private partial void LogNotImported(string side, string incoming, string detail);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Side} did not log out {Account}: {Detail}; its holder record stays")]
+    private partial void LogNotLoggedOut(string side, string account, string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Side} refused the abort of {Incoming} ({Reason}); the swap may have run, so nothing is unclaimed")]
+    private partial void LogAbortRefused(string side, string incoming, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the {Side} side is not answering: {Reason}")]
+    private partial void LogSideUnreachable(string side, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the {Side} side is incompatible and was sent no import: {Reason}")]
+    private partial void LogIncompatible(string side, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the {Side} side exported {Answered} where this hand-off planned to park {Planned}; the switch is refused rather than parking one account's pair in another's slot")]
+    private partial void LogOutgoingChanged(string side, string planned, string answered);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "switch of {Side} to {Target} refused: {Refusal}")]
+    private partial void LogRefused(string side, string target, SwitchRefusal refusal);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "release of the {Side} side refused: {Refusal}")]
+    private partial void LogReleaseRefused(string side, SwitchRefusal refusal);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "the hand-off of {Incoming} to {Side} was cancelled by the operator: {Detail}")]
+    private partial void LogCancelled(string side, string incoming, string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "cancel refused for {Incoming}: the {Side} side did not answer ({Reason}); the claim stands")]
+    private partial void LogCancelRefused(string side, string incoming, string reason);
 }

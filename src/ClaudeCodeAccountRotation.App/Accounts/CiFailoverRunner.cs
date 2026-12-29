@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Switching;
@@ -54,16 +53,19 @@ internal sealed partial class CiFailoverRunner(
     CiFailoverSignals signals,
     ILogger<CiFailoverRunner> logger) : IDisposable
 {
-    private const string AutoFailoverTrigger = "auto_failover";
+    internal const string AutoFailoverTrigger = "auto_failover";
     private const string NoEligibleCiAccount = "NoEligibleCiAccount";
 
     internal static readonly TimeSpan AutoRetryBackoff = TimeSpan.FromSeconds(30);
 
     private readonly SemaphoreSlim _rotationGate = new(1, 1);
-    private readonly Dictionary<CiRole, DateTimeOffset> _overlapCooldowns = [];
-    private readonly LatchState _latches = new(ci.RosterFile, signals.EventBus);
+    private readonly CiFailoverLatchState _latches = new(ci.RosterFile, signals.EventBus);
+    private readonly CiFailoverExecutor _executor = new(runtimeConfig, ci, signals, logger);
 
     public CiAutomationOptions Policy => runtimeConfig.CiAutomation;
+
+    public Task<AccountEmail?> SelectNextCiAccountAsync(CiAccountSearch search, CancellationToken cancellationToken) =>
+        _executor.SelectNextCiAccountAsync(search, cancellationToken);
 
     public async Task HandleAsync(AppEvent evt, CancellationToken cancellationToken)
     {
@@ -160,6 +162,51 @@ internal sealed partial class CiFailoverRunner(
         return result;
     }
 
+    public async Task<SmartRotateResult> SmartRotateAsync(
+        SmartRotateRequest request,
+        string trigger = "smart_rotate",
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        using Activity? activity = signals.Telemetry.StartActivity("ci.smart_rotate");
+        activity?.SetTag("ci.trigger", trigger);
+        activity?.SetTag("ci.dry_run", request.DryRun);
+
+        long startStamp = Stopwatch.GetTimestamp();
+        string requestedTarget = request.ExplicitTargetAccount is AccountEmail explicitTarget
+            ? signals.Telemetry.AccountTag(explicitTarget.Value)
+            : "-";
+        LogSmartRotateStarted(trigger, request.DryRun, request.Force, requestedTarget);
+
+        await _rotationGate.WaitAsync(cancellationToken);
+        try
+        {
+            SmartRotateResult result = await RotateUnderGateAsync(request, trigger, cancellationToken);
+            double elapsedMs = Math.Round(Stopwatch.GetElapsedTime(startStamp).TotalMilliseconds, 2);
+            string resolvedTarget = !string.IsNullOrWhiteSpace(result.TargetAccount)
+                ? signals.Telemetry.AccountTag(result.TargetAccount)
+                : "-";
+            SmartRotateTally tally = new(result.RotatedCount, result.SkippedRoles.Count, result.Failed, result.Refusal ?? "-", elapsedMs);
+            LogSmartRotateCompleted(
+                trigger,
+                request.DryRun,
+                request.Force,
+                resolvedTarget,
+                tally);
+            return result;
+        }
+        finally
+        {
+            _rotationGate.Release();
+        }
+    }
+
+    public void Dispose()
+    {
+        _latches.Dispose();
+        _rotationGate.Dispose();
+    }
+
     private void PublishFailure(AccountEmail account, ThresholdBreach breach, string? refusal, int failed, string? reason = null)
     {
         if (!_latches.TryLatchFailure(account.Value, breach, refusal))
@@ -223,71 +270,6 @@ internal sealed partial class CiFailoverRunner(
         Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
         return roster.Find(account) is RosterEntry entry
             && (await AutoRotatableRolesAsync(entry, policy, cancellationToken)).Exists(rotatedRoles.Contains);
-    }
-
-    public async Task<SmartRotateResult> SmartRotateAsync(
-        SmartRotateRequest request,
-        string trigger = "smart_rotate",
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        using Activity? activity = signals.Telemetry.StartActivity("ci.smart_rotate");
-        activity?.SetTag("ci.trigger", trigger);
-        activity?.SetTag("ci.dry_run", request.DryRun);
-
-        long startStamp = Stopwatch.GetTimestamp();
-        string requestedTarget = request.ExplicitTargetAccount is AccountEmail explicitTarget
-            ? signals.Telemetry.AccountTag(explicitTarget.Value)
-            : "-";
-        LogSmartRotateStarted(trigger, request.DryRun, request.Force, requestedTarget);
-
-        await _rotationGate.WaitAsync(cancellationToken);
-        try
-        {
-            SmartRotateResult result = await RotateUnderGateAsync(request, trigger, cancellationToken);
-            double elapsedMs = Math.Round(Stopwatch.GetElapsedTime(startStamp).TotalMilliseconds, 2);
-            string resolvedTarget = !string.IsNullOrWhiteSpace(result.TargetAccount)
-                ? signals.Telemetry.AccountTag(result.TargetAccount)
-                : "-";
-            SmartRotateTally tally = new(result.RotatedCount, result.SkippedRoles.Count, result.Failed, result.Refusal ?? "-", elapsedMs);
-            LogSmartRotateCompleted(
-                trigger,
-                request.DryRun,
-                request.Force,
-                resolvedTarget,
-                tally);
-            return result;
-        }
-        finally
-        {
-            _rotationGate.Release();
-        }
-    }
-
-    [LoggerMessage(
-        Level = LogLevel.Information,
-        Message = "Smart rotate started trigger={Trigger} dryRun={DryRun} force={Force} targetAccount={TargetAccount}")]
-    private partial void LogSmartRotateStarted(
-        string trigger,
-        bool dryRun,
-        bool force,
-        string targetAccount);
-
-    [LoggerMessage(
-        Level = LogLevel.Information,
-        Message = "Smart rotate completed trigger={Trigger} dryRun={DryRun} force={Force} targetAccount={TargetAccount} {Tally}")]
-    private partial void LogSmartRotateCompleted(
-        string trigger,
-        bool dryRun,
-        bool force,
-        string targetAccount,
-        SmartRotateTally tally);
-
-    private sealed record SmartRotateTally(int Rotated, int Skipped, int Failed, string Refusal, double ElapsedMs)
-    {
-        public override string ToString() => string.Create(
-            CultureInfo.InvariantCulture,
-            $"rotatedCount={Rotated} skippedCount={Skipped} failed={Failed} refusal={Refusal} elapsedMs={ElapsedMs}");
     }
 
     private static bool IsRotatableKey(CiRoleAssignment assignment, Func<CiRole, bool> isKeyed) =>
@@ -360,7 +342,7 @@ internal sealed partial class CiFailoverRunner(
             keying.Value);
 
         LaneCatalog? catalog = ci.LaneCatalog.Snapshot.Catalog;
-        ILookup<bool, ResolvedRoleTarget> byListing = ResolveTargetRoles(roster, request, policy, now)
+        ILookup<bool, ResolvedRoleTarget> byListing = _executor.ResolveTargetRoles(roster, request, policy, now)
             .ToLookup(target => catalog is null || ci.LaneCatalog.IsListed(target.Role, catalog));
         List<string> skipped = [.. byListing[false].Select(static target => target.Role.Prefix)];
         List<ResolvedRoleTarget> targets = [.. byListing[true].Where(target => context.MayWriteToken(target) || context.MayWriteKey(target))];
@@ -369,7 +351,7 @@ internal sealed partial class CiFailoverRunner(
             return await NothingToRotateAsync(context, skipped, cancellationToken);
         }
 
-        ApplyOverlapCooldown(context, targets, skipped);
+        _executor.ApplyOverlapCooldown(context, targets, skipped);
         if (targets.Count == 0)
         {
             return Unrotated(request, "CI roles are still in the overlap cooldown.", skippedRoles: skipped);
@@ -395,22 +377,6 @@ internal sealed partial class CiFailoverRunner(
         return request.DryRun
             ? DryRunResult(planned.Value, chosen.Value, skipped)
             : await RotateAsync(context, planned.Value, chosen.Value, skipped, cancellationToken);
-    }
-
-    private void ApplyOverlapCooldown(RotationContext context, List<ResolvedRoleTarget> targets, List<string> skipped)
-    {
-        if (!context.IsAutoFailover || _overlapCooldowns.Count == 0)
-        {
-            return;
-        }
-
-        foreach (CiRole role in _overlapCooldowns.Where(pair => pair.Value <= context.Search.Now).Select(static pair => pair.Key).ToList())
-        {
-            _overlapCooldowns.Remove(role);
-        }
-
-        skipped.AddRange(targets.Where(target => _overlapCooldowns.ContainsKey(target.Role)).Select(static target => target.Role.Prefix));
-        targets.RemoveAll(target => _overlapCooldowns.ContainsKey(target.Role));
     }
 
     private SmartRotateResult Refuse(
@@ -497,7 +463,7 @@ internal sealed partial class CiFailoverRunner(
         if (keyRoles.Count > 0 && context.IsAutoFailover)
         {
             (HashSet<string> runningOrgs, bool rateLimited, string? error) =
-                await CheckAutoFailoverCostGatesAsync(keyRoles, cancellationToken);
+                await _executor.CheckAutoFailoverCostGatesAsync(keyRoles, cancellationToken);
             if (rateLimited)
             {
                 return Result<RotationPlan, SmartRotateResult>.Failure(
@@ -590,7 +556,7 @@ internal sealed partial class CiFailoverRunner(
                 Refuse(context.Request, "LiveHolderConflict", conflict, requested) with { ActiveHolders = heldOn });
         }
 
-        ProactiveSelectionResult selection = await SelectCiTargetAsync(
+        ProactiveSelectionResult selection = await _executor.SelectCiTargetAsync(
             search with
             {
                 Excluded = plan.Targets.SelectMany(static target => target.Holders).Select(static holder => holder.Email).ToHashSet(),
@@ -660,7 +626,7 @@ internal sealed partial class CiFailoverRunner(
         List<CiRole> targetRoles = [.. plan.Targets.Select(static target => target.Role)];
         Result<RotationWriteOutcome, AssignRefusal> held = await ci.AssignJobs.HoldingAllAsync(
             targetRoles,
-            () => ExecuteWritesAsync(context, plan, destination, cancellationToken));
+            () => _executor.ExecuteWritesAsync(context, plan, destination, cancellationToken));
         if (held.IsFailure)
         {
             return Refuse(context.Request, held.Error.Code, held.Error.Message, account, plan.RolePrefixes);
@@ -716,193 +682,29 @@ internal sealed partial class CiFailoverRunner(
             RequeueErrors: requeueErrors);
     }
 
-    public void Dispose()
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "Smart rotate started trigger={Trigger} dryRun={DryRun} force={Force} targetAccount={TargetAccount}")]
+    private partial void LogSmartRotateStarted(
+        string trigger,
+        bool dryRun,
+        bool force,
+        string targetAccount);
+
+    [LoggerMessage(
+        Level = LogLevel.Information,
+        Message = "Smart rotate completed trigger={Trigger} dryRun={DryRun} force={Force} targetAccount={TargetAccount} {Tally}")]
+    private partial void LogSmartRotateCompleted(
+        string trigger,
+        bool dryRun,
+        bool force,
+        string targetAccount,
+        SmartRotateTally tally);
+
+    private sealed record SmartRotateTally(int Rotated, int Skipped, int Failed, string Refusal, double ElapsedMs)
     {
-        _latches.Dispose();
-        _rotationGate.Dispose();
-    }
-
-    private sealed class LatchState : IDisposable
-    {
-        private readonly Lock _lock = new();
-        private readonly Dictionary<LatchKey, (DateTimeOffset? ResetsAt, string Level)> _emittedLatches = new(LatchKeyComparer.Instance);
-        private readonly Dictionary<LatchKey, (DateTimeOffset? ResetsAt, string? Refusal)> _failures = new(LatchKeyComparer.Instance);
-        private readonly Dictionary<LatchKey, (DateTimeOffset? ResetsAt, bool Succeeded, DateTimeOffset LastAttemptAt)> _rotationAttempts = new(LatchKeyComparer.Instance);
-        private readonly IDisposable _rosterSubscription;
-
-        public LatchState(RosterFile rosterFile, AppEventBus eventBus)
-        {
-            rosterFile.AttachEventBus(eventBus);
-            _rosterSubscription = rosterFile.SubscribeChanges(OnRosterChanged);
-        }
-
-        public bool TryLatchEvent(string account, string window, DateTimeOffset? resetsAt, string level, DateTimeOffset now)
-        {
-            LatchKey key = new(account, window);
-            lock (_lock)
-            {
-                PruneExpiredLocked(now);
-                if (_emittedLatches.TryGetValue(key, out (DateTimeOffset? ResetsAt, string Level) existing)
-                    && existing.ResetsAt == resetsAt
-                    && (string.Equals(existing.Level, level, StringComparison.Ordinal)
-                        || string.Equals(existing.Level, AppEventTypes.CiExhausted, StringComparison.Ordinal)))
-                {
-                    return false;
-                }
-
-                _emittedLatches[key] = (resetsAt, level);
-                return true;
-            }
-        }
-
-        public bool TryLatchFailure(string account, ThresholdBreach breach, string? refusal)
-        {
-            LatchKey key = new(account, breach.WindowLabel);
-            lock (_lock)
-            {
-                if (_failures.TryGetValue(key, out (DateTimeOffset? ResetsAt, string? Refusal) previous) && previous == (breach.ResetsAt, refusal))
-                {
-                    return false;
-                }
-
-                _failures[key] = (breach.ResetsAt, refusal);
-                return true;
-            }
-        }
-
-        public bool TryBeginAutoRotation(string account, string window, DateTimeOffset? resetsAt, DateTimeOffset now)
-        {
-            LatchKey key = new(account, window);
-            lock (_lock)
-            {
-                PruneExpiredLocked(now);
-                if (_rotationAttempts.TryGetValue(key, out (DateTimeOffset? ResetsAt, bool Succeeded, DateTimeOffset LastAttemptAt) existing)
-                    && existing.ResetsAt == resetsAt
-                    && (existing.Succeeded || now - existing.LastAttemptAt < AutoRetryBackoff))
-                {
-                    return false;
-                }
-
-                _rotationAttempts[key] = (resetsAt, Succeeded: false, now);
-                return true;
-            }
-        }
-
-        public void RecordAutoRotationOutcome(string account, string window, DateTimeOffset? resetsAt, bool succeeded, DateTimeOffset now)
-        {
-            LatchKey key = new(account, window);
-            lock (_lock)
-            {
-                _rotationAttempts[key] = (resetsAt, succeeded, now);
-                if (succeeded)
-                {
-                    _failures.Remove(key);
-                }
-            }
-        }
-
-        public void ClearAccount(string account)
-        {
-            lock (_lock)
-            {
-                ClearAccountLocked(account);
-            }
-        }
-
-        public void Dispose() => _rosterSubscription.Dispose();
-
-        private void OnRosterChanged(Roster before, Roster after, bool rolesChanged)
-        {
-            if (!rolesChanged)
-            {
-                return;
-            }
-
-            HashSet<AccountEmail> emails =
-            [
-                .. before.Entries.Select(static entry => entry.Email),
-                .. after.Entries.Select(static entry => entry.Email),
-            ];
-            List<string> affected =
-            [
-                .. emails
-                    .Where(email => RoleHalvesChanged(before.Find(email), after.Find(email)))
-                    .Select(static email => email.Value),
-            ];
-
-            if (affected.Count == 0)
-            {
-                return;
-            }
-
-            lock (_lock)
-            {
-                foreach (string account in affected)
-                {
-                    ClearAccountLocked(account);
-                }
-            }
-        }
-
-        private static bool RoleHalvesChanged(RosterEntry? prior, RosterEntry? current)
-        {
-            IReadOnlyList<CiRoleAssignment> beforeRoles = prior?.CiRoles ?? [];
-            IReadOnlyList<CiRoleAssignment> afterRoles = current?.CiRoles ?? [];
-            if (beforeRoles.Count != afterRoles.Count)
-            {
-                return true;
-            }
-
-            foreach (CiRoleAssignment beforeRole in beforeRoles)
-            {
-                CiRoleAssignment? match = afterRoles.FirstOrDefault(r => r.Role.Equals(beforeRole.Role));
-                if (match is null
-                    || match.HasToken != beforeRole.HasToken
-                    || match.HasKey != beforeRole.HasKey)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private void ClearAccountLocked(string account)
-        {
-            RemoveWhere(_emittedLatches, pair => string.Equals(pair.Key.Account, account, StringComparison.OrdinalIgnoreCase));
-            RemoveWhere(_rotationAttempts, pair => string.Equals(pair.Key.Account, account, StringComparison.OrdinalIgnoreCase));
-            RemoveWhere(_failures, pair => string.Equals(pair.Key.Account, account, StringComparison.OrdinalIgnoreCase));
-        }
-
-        private void PruneExpiredLocked(DateTimeOffset now)
-        {
-            RemoveWhere(_emittedLatches, pair => pair.Value.ResetsAt is DateTimeOffset resetsAt && resetsAt < now);
-            RemoveWhere(_rotationAttempts, pair => pair.Value.ResetsAt is DateTimeOffset resetsAt && resetsAt < now);
-            RemoveWhere(_failures, pair => pair.Value.ResetsAt is DateTimeOffset resetsAt && resetsAt < now);
-        }
-
-        private static void RemoveWhere<TValue>(Dictionary<LatchKey, TValue> latches, Func<KeyValuePair<LatchKey, TValue>, bool> matches)
-        {
-            foreach (LatchKey key in latches.Where(matches).Select(static pair => pair.Key).ToList())
-            {
-                _ = latches.Remove(key);
-            }
-        }
-    }
-
-    private readonly record struct LatchKey(string Account, string Window);
-
-    private sealed class LatchKeyComparer : IEqualityComparer<LatchKey>
-    {
-        public static LatchKeyComparer Instance { get; } = new();
-
-        public bool Equals(LatchKey x, LatchKey y) =>
-            string.Equals(x.Account, y.Account, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(x.Window, y.Window, StringComparison.OrdinalIgnoreCase);
-
-        public int GetHashCode(LatchKey obj) =>
-            HashCode.Combine(
-                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Account),
-                StringComparer.OrdinalIgnoreCase.GetHashCode(obj.Window));
+        public override string ToString() => string.Create(
+            CultureInfo.InvariantCulture,
+            $"rotatedCount={Rotated} skippedCount={Skipped} failed={Failed} refusal={Refusal} elapsedMs={ElapsedMs}");
     }
 }
