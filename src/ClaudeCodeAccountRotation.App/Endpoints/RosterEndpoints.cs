@@ -30,42 +30,7 @@ internal static partial class RosterEndpoints
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
         mutations.MapPost("/accounts", AddAccountAsync);
-
-        routes.MapGet("/api/lane-history", static async (
-            HttpContext http,
-            [AsParameters] LaneHistoryQuery query,
-            RosterFile rosterFile,
-            CancellationToken cancellationToken) =>
-        {
-            DateTimeOffset? from = null;
-            if (query.Since is not null)
-            {
-                if (!DateTimeOffset.TryParse(query.Since, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset parsedSince))
-                {
-                    return Results.BadRequest(new { error = "since must be a date or an ISO 8601 time" });
-                }
-
-                from = parsedSince;
-            }
-
-            if (query is { Limit: null, Cursor: null } && string.IsNullOrWhiteSpace(query.Order))
-            {
-                IReadOnlyList<LaneHistoryEntry> entries = await rosterFile.History.ReadAsync(from, cancellationToken);
-                List<(LaneHistoryEntry Entry, string Key)> ordered = DeduplicateAndOrderLaneHistory(entries, descending: false);
-                bool truncated = ordered.Count > MaxLaneHistoryPageLimit;
-                IEnumerable<LaneHistoryEntry> bounded = truncated
-                    ? ordered.TakeLast(MaxLaneHistoryPageLimit).Select(static item => item.Entry)
-                    : ordered.Select(static item => item.Entry);
-                if (truncated)
-                {
-                    http.Response.Headers["X-Truncated"] = "true";
-                }
-
-                return Results.Ok(new JsonArray([.. bounded.Select(static entry => (JsonNode)entry.ToJson())]));
-            }
-
-            return await ReadPagedLaneHistoryAsync(from, query, rosterFile, cancellationToken);
-        });
+        LaneHistoryEndpoints.Map(routes);
 
         mutations.MapPatch("/accounts/{email}", static (
             string email,

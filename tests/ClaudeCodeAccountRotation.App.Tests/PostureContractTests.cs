@@ -450,7 +450,7 @@ public sealed partial class PostureContractTests
 
     [Theory]
     [InlineData("ClaudeCodeAccountRotation.App/Sandbox/SandboxScenario.cs")]
-    [InlineData("ClaudeCodeAccountRotation.App/Cli/CliCommands.Snapshot.cs")]
+    [InlineData("ClaudeCodeAccountRotation.App/Cli/CliSnapshotCommand.cs")]
     [InlineData("ClaudeCodeAccountRotation.App/Endpoints/KillSwitches.cs")]
     public void SwitchConsumersDeriveNamesFromTheCatalog(string path)
     {

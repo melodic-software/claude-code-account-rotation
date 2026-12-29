@@ -1,45 +1,66 @@
+using ClaudeCodeAccountRotation.App.Accounts;
+using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Routing;
 using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Dashboard;
 
-internal sealed partial class DashboardAssembler
+internal sealed record BuiltCard(
+    AccountCardView Shown,
+    AccountEmail Email,
+    IReadOnlyList<UsageLimit> Limits,
+    RosterEntry? Roster,
+    bool HasUsableParkedFamily);
+
+internal sealed record LiveSeat(
+    AccountEmail Email,
+    OAuthAccountBlock? Account,
+    CredentialPair? Pair,
+    bool Unreadable,
+    (UsageSnapshot? Observed, string? Note) Statusline);
+
+internal sealed class DashboardCardBuilder
 {
-    private sealed record BuiltCard(
-        AccountCardView Shown,
-        AccountEmail Email,
-        IReadOnlyList<UsageLimit> Limits,
-        RosterEntry? Roster,
-        bool HasUsableParkedFamily);
+    private readonly ICredentialPairStore _pairs;
+    private readonly ProfileFolderStore _profiles;
+    private readonly RecoveryFiles _recovery;
+    private readonly SharedStoreSlots _slots;
+    private readonly QuotaState _quota;
+    private readonly LaneCatalogStore _laneCatalog;
+    private readonly SessionFamilyAssembler _sessionFamilyAssembler;
+    private readonly Action<string, string> _warnUnreadableParked;
+    private readonly Action<string> _forgetUnreadable;
 
-    private sealed record LiveSeat(
-        AccountEmail Email,
-        OAuthAccountBlock? Account,
-        CredentialPair? Pair,
-        bool Unreadable,
-        (UsageSnapshot? Observed, string? Note) Statusline);
-
-    private sealed record AccountSeat(AccountEmail Email, bool IsLive, bool HasCredentials, string? Folder, CardSessionSummary Sessions)
+    public DashboardCardBuilder(
+        AccountFiles files,
+        LaneCatalogStore laneCatalog,
+        QuotaState quota,
+        Action<string, string> warnUnreadableParked,
+        Action<string> forgetUnreadable)
     {
-        public UsageSnapshot? Observed { get; init; }
-
-        public string? Note { get; init; }
-
-        public DateTimeOffset? LoginExpiresAt { get; init; }
-
-        public DateTimeOffset? LoggedInAt { get; init; }
-
-        public bool LoginDead { get; init; }
-
-        public bool LoginPaused { get; init; }
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(laneCatalog);
+        ArgumentNullException.ThrowIfNull(quota);
+        ArgumentNullException.ThrowIfNull(warnUnreadableParked);
+        ArgumentNullException.ThrowIfNull(forgetUnreadable);
+        _pairs = files.Pairs;
+        _profiles = files.Profiles;
+        _recovery = files.Recovery;
+        _slots = files.Slots;
+        _quota = quota;
+        _laneCatalog = laneCatalog;
+        _sessionFamilyAssembler = new SessionFamilyAssembler(files.Pairs, files.Slots, files.Recovery, quota);
+        _warnUnreadableParked = warnUnreadableParked;
+        _forgetUnreadable = forgetUnreadable;
     }
 
-    private async Task<BuiltCard> LiveCardAsync(
+    public async Task<BuiltCard> LiveCardAsync(
         LiveSeat live,
         IReadOnlyList<ParkedProfile> parked,
         CardContext context,
@@ -64,7 +85,7 @@ internal sealed partial class DashboardAssembler
         return Card(seat, context, fleet);
     }
 
-    private async Task<BuiltCard> ParkedCardAsync(
+    public async Task<BuiltCard> ParkedCardAsync(
         ParkedProfile profile,
         CardContext context,
         FleetDashboardSnapshot fleet,
@@ -85,7 +106,7 @@ internal sealed partial class DashboardAssembler
         return Card(seat, context, fleet);
     }
 
-    private async Task<BuiltCard> FolderlessCardAsync(
+    public async Task<BuiltCard> FolderlessCardAsync(
         AccountEmail email,
         CardContext context,
         FleetDashboardSnapshot fleet,
@@ -100,7 +121,7 @@ internal sealed partial class DashboardAssembler
         return Card(seat, context, fleet);
     }
 
-    private (List<AccountCardView> Cards, List<FleetHolder> ActiveHolders, CiRecommendationsView CiRecommendations) ArrangeCards(
+    public (List<AccountCardView> Cards, List<FleetHolder> ActiveHolders, CiRecommendationsView CiRecommendations) ArrangeCards(
         List<BuiltCard> built,
         CardContext context,
         FleetDashboardSnapshot fleet,
@@ -110,14 +131,14 @@ internal sealed partial class DashboardAssembler
         [
             .. built.Select(card => (
                 card,
-                EnrichCardWithFleet(
+                DashboardFleetProjection.EnrichCardWithFleet(
                     new RemoteSwitchSource(card.Shown, card.Email, context.CliLoggedOut, card.HasUsableParkedFamily),
                     context.Sides,
                     fleet,
                     _slots.Enabled))),
         ];
 
-        List<FleetHolder> activeHolders = CollectActiveFleetHolders([.. enriched.Select(static item => item.Enriched)], fleet);
+        List<FleetHolder> activeHolders = DashboardFleetProjection.CollectActiveFleetHolders([.. enriched.Select(static item => item.Enriched)], fleet);
         Dictionary<AccountEmail, int> rosterOrder = [];
         for (int index = 0; index < context.Roster.Entries.Count; index++)
         {
@@ -146,7 +167,7 @@ internal sealed partial class DashboardAssembler
             BurnRankedAccount item = ranked[index];
             cards.Add(byCandidate[item.Candidate] with
             {
-                Standing = Wire(item.Standing),
+                Standing = DashboardAssembler.Wire(item.Standing),
                 NextResetAt = item.NextResetAt,
                 LimitedModel = item.LimitedModel,
                 IsBurnNow = item.IsBurnNow,
@@ -164,6 +185,21 @@ internal sealed partial class DashboardAssembler
         return (cards, activeHolders, ciRecommendations);
     }
 
+    private sealed record AccountSeat(AccountEmail Email, bool IsLive, bool HasCredentials, string? Folder, CardSessionSummary Sessions)
+    {
+        public UsageSnapshot? Observed { get; init; }
+
+        public string? Note { get; init; }
+
+        public DateTimeOffset? LoginExpiresAt { get; init; }
+
+        public DateTimeOffset? LoggedInAt { get; init; }
+
+        public bool LoginDead { get; init; }
+
+        public bool LoginPaused { get; init; }
+    }
+
     private static BurnCandidate ToBurnCandidate(
         BuiltCard card,
         AccountCardView shown,
@@ -172,7 +208,7 @@ internal sealed partial class DashboardAssembler
         QuotaState quota)
     {
         bool loginExpired = shown.LoginExpiresAt is DateTimeOffset expiresAt && expiresAt <= capturedAt;
-        bool stranded = string.Equals(shown.Refresh.State, Kebab(RefreshOutcomeKind.Stranded), StringComparison.Ordinal);
+        bool stranded = string.Equals(shown.Refresh.State, DashboardAssembler.Kebab(RefreshOutcomeKind.Stranded), StringComparison.Ordinal);
         bool hasUsableCredentials =
             (shown.HasCredentials || shown.PeerPullAvailableFrom is not null)
             && !shown.LoginDead
@@ -229,7 +265,7 @@ internal sealed partial class DashboardAssembler
     {
         AccountEmail email = seat.Email;
         SlotSnapshot? slot = seat.Sessions.PrimarySlot;
-        WslSideState? holder = Holder(slot, context.Sides, fleet);
+        WslSideState? holder = DashboardFleetProjection.Holder(slot, context.Sides, fleet);
         WslSideState? holderOfAccount = holder is { Online: true } && holder.LiveAccount == email ? holder : null;
         bool heldElsewhere = slot?.State == SlotState.HeldElsewhere;
         bool heldAway = seat.Sessions.AnyFamilyHeldElsewhere;
@@ -238,18 +274,18 @@ internal sealed partial class DashboardAssembler
         DateTimeOffset? loginExpiresAt = seat.LoginExpiresAt;
         if (heldElsewhere && !seat.IsLive)
         {
-            string side = Named(slot, holder, fleet);
+            string side = DashboardFleetProjection.Named(slot, holder, fleet);
             note = "in use by " + side + "; figures come from " + side + " sessions and from Refresh";
             loginExpiresAt = holderOfAccount?.LoginExpiresAt;
         }
 
         string? liveOn = seat.IsLive ? null : context.Sides.FirstOrDefault(side => side.Online && side.LiveAccount == email)?.Side.Value;
         RosterEntry? entry = context.Roster.Find(email);
-        RefreshStateView refresh = ApplyRemoteHolderRefreshNote(
+        RefreshStateView refresh = DashboardFleetProjection.ApplyRemoteHolderRefreshNote(
             Refresh(email, seat.Folder),
             seat.Sessions.HeldElsewhereRecord ?? slot?.Record,
             fleet);
-        bool stranded = refresh.State == Kebab(RefreshOutcomeKind.Stranded);
+        bool stranded = refresh.State == DashboardAssembler.Kebab(RefreshOutcomeKind.Stranded);
         bool hasUsableParkedFamily = !context.CliLoggedOut && seat.Sessions.HasUsableParkedFamily;
         IReadOnlyList<string>? profileSharedWith = SharedProfileWith(context.Roster, email);
         string? loggedOutOn = heldElsewhere && holderOfAccount is { LiveLoginDead: true } ? holderOfAccount.Side.Value : null;
@@ -260,17 +296,17 @@ internal sealed partial class DashboardAssembler
                 seat.IsLive,
                 seat.HasCredentials,
                 seat.Folder,
-                Usage(merged, context.CapturedAt),
+                DashboardAssembler.Usage(merged, context.CapturedAt),
                 note,
                 NoteLoginState(refresh, seat, liveOn, entry),
-                View(entry, _laneCatalog.IsKeyedNow, context.CapturedAt),
+                DashboardAssembler.View(entry, _laneCatalog.IsKeyedNow, context.CapturedAt),
                 LoginExpiresAt: loginExpiresAt,
                 LoggedInAt: seat.LoggedInAt,
                 LoginDead: seat.LoginDead && !stranded,
                 LoginPaused: seat.LoginPaused && !stranded,
                 LiveOn: liveOn,
                 Slot: Word(slot),
-                Chip: Chip(slot, holder, fleet),
+                Chip: DashboardFleetProjection.Chip(slot, holder, fleet),
                 CanSwitchHere: !seat.IsLive && hasUsableParkedFamily,
                 HeldAway: heldAway,
                 OfferedTo: hasUsableParkedFamily ? SidesToOffer(email, context.Sides) : [],
@@ -289,6 +325,22 @@ internal sealed partial class DashboardAssembler
             hasUsableParkedFamily);
     }
 
+    private RefreshStateView Refresh(AccountEmail email, string? folder)
+    {
+        if (folder is string stranded && _recovery.HasRecoveryFor(stranded))
+        {
+            return new RefreshStateView(
+                DashboardAssembler.Kebab(RefreshOutcomeKind.Stranded),
+                RefreshMessages.Stranded,
+                RetryAt: null,
+                FailureReason: RefreshFailureReasons.ToWireCode(RefreshFailureReason.Stranded),
+                RecordedAt: _quota.OutcomeFor(email)?.RecordedAt,
+                RecoveryHint: RefreshMessages.RecoveryHintFor(RefreshFailureReason.Stranded));
+        }
+
+        return DashboardAssembler.Refresh(_quota.OutcomeFor(email));
+    }
+
     private IReadOnlyList<string> SidesToOffer(AccountEmail email, IReadOnlyList<WslSideState> sides) =>
         [.. sides
             .Where(side => _slots.Enabled && side.Online && side.LiveAccount != email)
@@ -296,7 +348,7 @@ internal sealed partial class DashboardAssembler
 
     private static RefreshStateView NoteLoginState(RefreshStateView refresh, AccountSeat seat, string? liveOn, RosterEntry? entry)
     {
-        if (refresh.State == Kebab(RefreshOutcomeKind.Stranded))
+        if (refresh.State == DashboardAssembler.Kebab(RefreshOutcomeKind.Stranded))
         {
             return refresh;
         }
@@ -317,7 +369,7 @@ internal sealed partial class DashboardAssembler
         }
 
         return new RefreshStateView(
-            Kebab(RefreshOutcomeKind.LoginDead),
+            DashboardAssembler.Kebab(RefreshOutcomeKind.LoginDead),
             entry is { Paused: true } ? RefreshMessages.LoginPausedOnRoster : RefreshMessages.LoginPresumedDead,
             RetryAt: null);
     }
@@ -355,12 +407,12 @@ internal sealed partial class DashboardAssembler
         try
         {
             CredentialPair? pair = await _pairs.ReadParkedAsync(profile.FolderPath, cancellationToken);
-            ForgetUnreadable(profile.FolderPath);
+            _forgetUnreadable(profile.FolderPath);
             return pair;
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            WarnUnreadableOnce(profile.FolderPath, exception.Message, live: false);
+            _warnUnreadableParked(profile.FolderPath, exception.Message);
             return null;
         }
     }

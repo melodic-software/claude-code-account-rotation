@@ -38,7 +38,7 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
-internal static partial class AppComposition
+internal static class AppComposition
 {
     private const string ConfigPathSettingKey = "ClaudeCodeAccountRotation:ConfigPath";
     private const string ConfigFileName = "config.json";
@@ -80,7 +80,7 @@ internal static partial class AppComposition
         }
 
         (ClaudeCodeAccountRotationConfiguration configuration, string configPath, SandboxRuntime? sandboxRuntime) = loaded.Value;
-        if (await TryHandleCliSubcommandAsync(arguments, configuration, cancellationToken))
+        if (await ObservabilityComposition.TryHandleCliSubcommandAsync(arguments, configuration, cancellationToken))
         {
             return Result<bool, string>.Success(false);
         }
@@ -127,7 +127,7 @@ internal static partial class AppComposition
         AddSharedServices(builder.Services, configuration, instance.Value);
         if (configuration.Role == RotationRole.Follower)
         {
-            ComposeObservability(builder, configuration, isFollower: true, isSandbox: sandboxRuntime is not null);
+            ObservabilityComposition.ComposeObservability(builder, configuration, isFollower: true, isSandbox: sandboxRuntime is not null);
             ComposeFollower(builder.Services, configuration);
             ListenOn(builder, bindPort, meshEndpoint: null, meshCertificate: null);
             builder.Services.Configure<HostFilteringOptions>(static options => options.AllowedHosts = ["localhost", "127.0.0.1", "[::1]"]);
@@ -319,7 +319,7 @@ internal static partial class AppComposition
         SandboxRuntime? sandboxRuntime)
     {
         IServiceCollection services = builder.Services;
-        ComposeObservability(builder, configuration, isFollower: false, isSandbox: sandboxRuntime is not null);
+        ObservabilityComposition.ComposeObservability(builder, configuration, isFollower: false, isSandbox: sandboxRuntime is not null);
 
         services.AddSingleton(new ClaudeStateFile(configuration.StateFilePath));
         services.AddSingleton<CliLogoutMonitor>();
@@ -450,13 +450,13 @@ internal static partial class AppComposition
             banner => provider.GetRequiredService<DashboardState>().Publish(current => current with { HandOffBanner = banner }),
             provider.GetRequiredService<TimeProvider>(),
             provider.GetRequiredService<ILogger<WslReconciliationScheduler>>()));
-        Result<PeerKeyMaterial?, string> peerKeyCheck = ComposeRemotePeerServices(services, configuration, fullConfigPath);
+        Result<PeerKeyMaterial?, string> peerKeyCheck = FleetComposition.ComposeRemotePeerServices(services, configuration, fullConfigPath);
         if (peerKeyCheck.IsFailure)
         {
             return Result<bool, string>.Failure(peerKeyCheck.Error);
         }
 
-        ComposeLeaderAutomationAndFailover(services, configuration, gh, isSandbox: sandboxRuntime is not null);
+        ObservabilityComposition.ComposeLeaderAutomationAndFailover(services, configuration, gh, _ghTimeout, isSandbox: sandboxRuntime is not null);
         services.AddSingleton<DashboardState>();
         services.AddSingleton<DashboardFigures>();
         services.AddSingleton<DashboardSwitches>();
@@ -599,7 +599,7 @@ internal static partial class AppComposition
         app.UseMiddleware<RequestTelemetryMiddleware>();
 
         bool isFollower = app.Services.GetRequiredService<ClaudeCodeAccountRotationConfiguration>().Role == RotationRole.Follower;
-        MapHealthAndAutomationRoutes(app, isFollower);
+        ObservabilityComposition.MapHealthAndAutomationRoutes(app, isFollower);
 
         if (isFollower)
         {

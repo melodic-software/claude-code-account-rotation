@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-29
+
 ### Added
 
 - **Versioned XDG statusline usage directory (`usageStateDirectory`):** defined
@@ -26,6 +28,13 @@ All notable changes to this project are documented in this file. The format foll
   ceilings, preferred fresh spares over stale spares (falling back to stale + background refresh when no
   fresh spare exists), and allowed key-only CI accounts (`!HasTokenHalf`) to participate in local
   subscription rotation.
+
+### Changed
+
+- **Vertical architecture decomposition:** decomposed all 17 multi-file `partial` classes exceeding
+  1,000 aggregate lines across peer sync/handover, runtime orchestration, dashboard projection,
+  HTTP endpoints, sandbox adapters, CLI commands, and DI composition into single-file, cohesive
+  collaborators with zero public contract or route changes (#915, #917, #918, #919).
 
 ### Fixed
 
