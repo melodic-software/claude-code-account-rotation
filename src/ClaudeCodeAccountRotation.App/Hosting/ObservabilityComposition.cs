@@ -21,9 +21,9 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
-internal static partial class AppComposition
+internal static class ObservabilityComposition
 {
-    private static async Task<bool> TryHandleCliSubcommandAsync(
+    public static async Task<bool> TryHandleCliSubcommandAsync(
         StartupArguments arguments,
         ClaudeCodeAccountRotationConfiguration configuration,
         CancellationToken cancellationToken)
@@ -62,7 +62,7 @@ internal static partial class AppComposition
         return true;
     }
 
-    private static void ComposeObservability(
+    public static void ComposeObservability(
         WebApplicationBuilder builder,
         ClaudeCodeAccountRotationConfiguration configuration,
         bool isFollower,
@@ -92,10 +92,11 @@ internal static partial class AppComposition
         services.AddHealthChecks().AddCheck<DiagnosticsHealthCheck>("diagnostics");
     }
 
-    private static void ComposeLeaderAutomationAndFailover(
+    public static void ComposeLeaderAutomationAndFailover(
         IServiceCollection services,
         ClaudeCodeAccountRotationConfiguration configuration,
         Lazy<Result<string, string>> gh,
+        TimeSpan ghTimeout,
         bool isSandbox = false)
     {
         services.AddSingleton(provider => new AppEventBus(
@@ -141,14 +142,14 @@ internal static partial class AppComposition
         services.AddSingleton<ISideSwitch, SmartSideSwitch>();
         services.AddSingleton<LocalAutoRotator>();
         services.AddSingleton(provider => gh.Value.Match<IGhActionsRerunClient>(
-            path => new GhActionsRerunClient(path, _ghTimeout, provider.GetRequiredService<GhWriteGate>()),
+            path => new GhActionsRerunClient(path, ghTimeout, provider.GetRequiredService<GhWriteGate>()),
             static reason => new UnavailableGhActionsRerunClient(reason)));
         services.AddSingleton<GhActionsRequeuer>();
         services.AddSingleton<CiFailoverSignals>();
         services.AddSingleton<CiFailoverRunner>();
     }
 
-    private static void MapHealthAndAutomationRoutes(WebApplication app, bool isFollower)
+    public static void MapHealthAndAutomationRoutes(WebApplication app, bool isFollower)
     {
         app.MapHealthChecks("/healthz", new HealthCheckOptions
         {

@@ -9,21 +9,26 @@ using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Hosting;
 using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-internal static partial class AutomationEndpoints
+internal static class AutomationEventEndpoints
 {
     private static readonly TimeSpan _sseKeepaliveInterval = TimeSpan.FromSeconds(25);
 
-    internal sealed record EventStreamServices(AppEventBus EventBus, TimeProvider Clock, IHostApplicationLifetime Lifetime);
+    internal sealed record MachineRefreshServices(
+        FleetRuntimeConfig RuntimeConfig,
+        RemotePeerRegistry RemotePeers,
+        IPeerTransport PeerTransport,
+        TimeProvider Clock);
+
+    internal sealed record MachineRefreshQuery(bool? Wait, string? Email);
 
     internal static async Task HandleEventsSseAsync(
         HttpContext http,
         int? replay,
-        [AsParameters] EventStreamServices services,
+        [AsParameters] AutomationEndpoints.EventStreamServices services,
         CancellationToken cancellationToken)
     {
         http.Response.StatusCode = StatusCodes.Status200OK;
@@ -75,22 +80,14 @@ internal static partial class AutomationEndpoints
         }
     }
 
-    internal sealed record MachineRefreshServices(
-        FleetRuntimeConfig RuntimeConfig,
-        RemotePeerRegistry RemotePeers,
-        IPeerTransport PeerTransport,
-        TimeProvider Clock);
-
-    internal sealed record MachineRefreshQuery(bool? Wait, string? Email);
-
-    private static async Task<IResult> HandleMachineRefreshAsync(
+    internal static async Task<IResult> HandleMachineRefreshAsync(
         string machine,
         [AsParameters] MachineRefreshQuery query,
         HttpContext http,
         [AsParameters] MachineRefreshServices services,
         CancellationToken cancellationToken)
     {
-        if (MachineRefusal(machine, services.RuntimeConfig, services.RemotePeers, out RemotePeerConfiguration? peer) is IResult refusal)
+        if (AutomationEndpoints.MachineRefusal(machine, services.RuntimeConfig, services.RemotePeers, out RemotePeerConfiguration? peer) is IResult refusal)
         {
             return refusal;
         }
@@ -117,7 +114,7 @@ internal static partial class AutomationEndpoints
 
         byte[] bytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
         Result<PeerTransportResponse, string> response = await services.PeerTransport.SendAsync(
-            RequestTo(peer, "POST /api/peer/refresh", bytes, services.Clock.GetUtcNow()),
+            AutomationEndpoints.RequestTo(peer, "POST /api/peer/refresh", bytes, services.Clock.GetUtcNow()),
             cancellationToken);
         if (response.IsFailure)
         {
@@ -130,9 +127,9 @@ internal static partial class AutomationEndpoints
             text = "{}";
         }
 
-        return TryValidatePeerJson(text, out _)
+        return AutomationEndpoints.TryValidatePeerJson(text, out _)
             ? Results.Content(text, "application/json; charset=utf-8", Encoding.UTF8, response.Value.StatusCode)
-            : PeerPayloadRejected();
+            : AutomationEndpoints.PeerPayloadRejected();
     }
 
     internal static bool TryParseLastEventId(string? raw, out string? epoch, out long sequence)

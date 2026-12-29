@@ -16,10 +16,11 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
-internal static partial class AppComposition
+internal static class FleetComposition
 {
+    // false-positive: DI container owns and disposes the PeerKeyMaterial singleton registered via AddSingleton
     [SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "Ownership of PeerKeyMaterial is transferred to the DI container via AddSingleton factory registration.")]
-    private static Result<PeerKeyMaterial?, string> ComposeRemotePeerServices(
+    public static Result<PeerKeyMaterial?, string> ComposeRemotePeerServices(
         IServiceCollection services,
         ClaudeCodeAccountRotationConfiguration configuration,
         string fullConfigPath)

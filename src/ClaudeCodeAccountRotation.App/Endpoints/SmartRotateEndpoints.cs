@@ -15,13 +15,11 @@ using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-internal static partial class AssignEndpoints
+internal static class SmartRotateEndpoints
 {
-    internal const string McpClientHeaderName = AppHeaders.McpClientHeaderName;
-    internal const string McpClientHeaderValue = AppHeaders.McpClientHeaderValue;
-
-    private static void MapSmartRotate(RouteGroupBuilder api)
+    public static void Map(RouteGroupBuilder api)
     {
+        ArgumentNullException.ThrowIfNull(api);
         api.MapPost("/ci/smart-rotate", static async (
             HttpContext http,
             CiFailoverRunner coordinator,
@@ -79,30 +77,30 @@ internal static partial class AssignEndpoints
         });
     }
 
-    internal static Result<AssignGuardOptions, string> ReadGuardOptions(HttpRequest request, JsonObject body)
+    internal static Result<AssignEndpoints.AssignGuardOptions, string> ReadGuardOptions(HttpRequest request, JsonObject body)
     {
         if (!TryReadStrictQueryBool(request, "allowLiveOverlap", out bool? queryAllowOverlap)
             || !TryReadStrictQueryBool(request, "dryRun", out bool? queryDryRun))
         {
-            return Result<AssignGuardOptions, string>.Failure("boolean query parameters (allowLiveOverlap, dryRun) must be true or false");
+            return Result<AssignEndpoints.AssignGuardOptions, string>.Failure("boolean query parameters (allowLiveOverlap, dryRun) must be true or false");
         }
 
         if (!TryReadStrictBodyBool(body, "allowLiveOverlap", out bool? bodyAllowOverlap)
             || !TryReadStrictBodyBool(body, "dryRun", out bool? bodyDryRun))
         {
-            return Result<AssignGuardOptions, string>.Failure("boolean fields (allowLiveOverlap, dryRun) must be JSON booleans");
+            return Result<AssignEndpoints.AssignGuardOptions, string>.Failure("boolean fields (allowLiveOverlap, dryRun) must be JSON booleans");
         }
 
         if (!TryReadStrictBodyString(body, "conflictPolicy", out string? bodyConflictPolicy)
             || !TryReadStrictBodyString(body, "expectedCurrentAccount", out string? bodyExpectedCurrent))
         {
-            return Result<AssignGuardOptions, string>.Failure("string fields (conflictPolicy, expectedCurrentAccount) must be JSON strings");
+            return Result<AssignEndpoints.AssignGuardOptions, string>.Failure("string fields (conflictPolicy, expectedCurrentAccount) must be JSON strings");
         }
 
         Result<bool, string> overlapPolicy = PolicyAllowsOverlap(QueryOrBody(request, "conflictPolicy", bodyConflictPolicy));
         if (overlapPolicy.IsFailure)
         {
-            return Result<AssignGuardOptions, string>.Failure(overlapPolicy.Error);
+            return Result<AssignEndpoints.AssignGuardOptions, string>.Failure(overlapPolicy.Error);
         }
 
         bool allowOverlap = queryAllowOverlap == true || bodyAllowOverlap == true || overlapPolicy.Value;
@@ -113,14 +111,14 @@ internal static partial class AssignEndpoints
             || body.ContainsKey("expectedCurrentAccount");
         string? expectedCurrent = QueryOrBody(request, "expectedCurrentAccount", bodyExpectedCurrent);
 
-        return Result<AssignGuardOptions, string>.Success(new AssignGuardOptions(
+        return Result<AssignEndpoints.AssignGuardOptions, string>.Success(new AssignEndpoints.AssignGuardOptions(
             allowOverlap ? ConflictPolicy.AllowOverlap : ConflictPolicy.AvoidLiveHolders,
             dryRun,
             hasExpectedCurrent,
             expectedCurrent));
     }
 
-    internal static JsonObject WithGuardOptions(JsonObject body, AssignGuardOptions guards)
+    internal static JsonObject WithGuardOptions(JsonObject body, AssignEndpoints.AssignGuardOptions guards)
     {
         JsonObject forwarded = body.DeepClone().AsObject();
         bool allowOverlap = guards.ConflictPolicy == ConflictPolicy.AllowOverlap;
@@ -139,17 +137,17 @@ internal static partial class AssignEndpoints
         return forwarded;
     }
 
-    private static async Task<IResult?> CheckGuardsAsync(
-        IReadOnlyList<AssignRow> rows,
+    internal static async Task<IResult?> CheckGuardsAsync(
+        IReadOnlyList<AssignEndpoints.AssignRow> rows,
         Roster roster,
-        AssignGuardOptions guards,
-        Services services,
+        AssignEndpoints.AssignGuardOptions guards,
+        AssignEndpoints.Services services,
         CancellationToken cancellationToken)
     {
         if (guards.ConflictPolicy == ConflictPolicy.AvoidLiveHolders)
         {
             IReadOnlyList<FleetHolder> activeHolders = await services.Holders.ReadActiveHoldersAsync(cancellationToken);
-            AssignRow? conflicting = rows.FirstOrDefault(r => BurnOrderPlanner.IsHeldByOnlineHolder(r.Account, activeHolders));
+            AssignEndpoints.AssignRow? conflicting = rows.FirstOrDefault(r => BurnOrderPlanner.IsHeldByOnlineHolder(r.Account, activeHolders));
             if (conflicting is not null)
             {
                 AccountEmail liveHeld = conflicting.Account;
@@ -163,7 +161,7 @@ internal static partial class AssignEndpoints
             }
         }
 
-        foreach (AssignRow row in rows)
+        foreach (AssignEndpoints.AssignRow row in rows)
         {
             bool checkCas = row.HasExpectedCurrent || guards.HasExpectedCurrent;
             if (!checkCas)
@@ -181,7 +179,28 @@ internal static partial class AssignEndpoints
         return null;
     }
 
-    private static IResult? CheckExpectedCurrentHolder(AssignRow row, Roster roster, string? expected, Services services)
+    internal static IResult DryRunResponse(
+        IReadOnlyList<AssignEndpoints.PreparedRow> prepared,
+        AssignEndpoints.AssignGuardOptions guards) =>
+        Results.Ok(new
+        {
+            dryRun = true,
+            checksPassed = true,
+            conflictPolicy = guards.ConflictPolicy == ConflictPolicy.AllowOverlap ? "allowOverlap" : "avoidLive",
+            rows = prepared.Select(static row => new
+            {
+                account = row.Account.Value,
+                role = row.Role.Prefix,
+                organization = row.Role.Owner,
+                secrets = row.Writes.Select(static w => w.Secret.Secret.Name).ToList(),
+            }).ToList(),
+        });
+
+    private static IResult? CheckExpectedCurrentHolder(
+        AssignEndpoints.AssignRow row,
+        Roster roster,
+        string? expected,
+        AssignEndpoints.Services services)
     {
         string? normalizedExpected = string.IsNullOrWhiteSpace(expected) ? null : expected.Trim();
         return (row.Token ? Check(keyHalf: false) : null) ?? (row.Key ? Check(keyHalf: true) : null);
@@ -201,7 +220,7 @@ internal static partial class AssignEndpoints
             ? actual is null
             : string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase);
 
-    private static IResult CasMismatch(CiRole role, string half, string? actual, string? expected, Services services)
+    private static IResult CasMismatch(CiRole role, string half, string? actual, string? expected, AssignEndpoints.Services services)
     {
         string expectedText = expected ?? "none";
         string actualText = actual ?? "none";
@@ -209,21 +228,6 @@ internal static partial class AssignEndpoints
         services.Diagnostics?.RecordRefusal(nameof(AssignEndpoints), "CurrentAccountMismatch", msg);
         return Refused("CurrentAccountMismatch", msg);
     }
-
-    private static IResult DryRunResponse(IReadOnlyList<PreparedRow> prepared, AssignGuardOptions guards) =>
-        Results.Ok(new
-        {
-            dryRun = true,
-            checksPassed = true,
-            conflictPolicy = guards.ConflictPolicy == ConflictPolicy.AllowOverlap ? "allowOverlap" : "avoidLive",
-            rows = prepared.Select(static row => new
-            {
-                account = row.Account.Value,
-                role = row.Role.Prefix,
-                organization = row.Role.Owner,
-                secrets = row.Writes.Select(static w => w.Secret.Secret.Name).ToList(),
-            }).ToList(),
-        });
 
     private static async Task<Result<JsonObject, string>> ReadOptionalJsonObjectAsync(HttpRequest request, CancellationToken cancellationToken)
     {
@@ -457,13 +461,4 @@ internal static partial class AssignEndpoints
         bool? RequeueFailedRuns,
         bool DryRun,
         bool Force);
-
-    internal sealed record AssignGuardOptions(
-        ConflictPolicy ConflictPolicy = ConflictPolicy.AvoidLiveHolders,
-        bool DryRun = false,
-        bool HasExpectedCurrent = false,
-        string? ExpectedCurrentAccount = null)
-    {
-        public static AssignGuardOptions Default { get; } = new();
-    }
 }

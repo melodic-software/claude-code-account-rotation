@@ -4,17 +4,61 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-internal static partial class RosterEndpoints
+internal static class LaneHistoryEndpoints
 {
     private const int DefaultLaneHistoryPageLimit = 50;
     private const int MinLaneHistoryPageLimit = 1;
     private const int MaxLaneHistoryPageLimit = 200;
 
+    public static void Map(IEndpointRouteBuilder routes)
+    {
+        ArgumentNullException.ThrowIfNull(routes);
+        routes.MapGet("/api/lane-history", HandleLaneHistoryAsync);
+    }
+
     private sealed record LaneHistoryQuery(string? Since, int? Limit, string? Cursor, string? Order);
+
+    private static async Task<IResult> HandleLaneHistoryAsync(
+        HttpContext http,
+        [AsParameters] LaneHistoryQuery query,
+        RosterFile rosterFile,
+        CancellationToken cancellationToken)
+    {
+        DateTimeOffset? from = null;
+        if (query.Since is not null)
+        {
+            if (!DateTimeOffset.TryParse(query.Since, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset parsedSince))
+            {
+                return Results.BadRequest(new { error = "since must be a date or an ISO 8601 time" });
+            }
+
+            from = parsedSince;
+        }
+
+        if (query is { Limit: null, Cursor: null } && string.IsNullOrWhiteSpace(query.Order))
+        {
+            IReadOnlyList<LaneHistoryEntry> entries = await rosterFile.History.ReadAsync(from, cancellationToken);
+            List<(LaneHistoryEntry Entry, string Key)> ordered = DeduplicateAndOrderLaneHistory(entries, descending: false);
+            bool truncated = ordered.Count > MaxLaneHistoryPageLimit;
+            IEnumerable<LaneHistoryEntry> bounded = truncated
+                ? ordered.TakeLast(MaxLaneHistoryPageLimit).Select(static item => item.Entry)
+                : ordered.Select(static item => item.Entry);
+            if (truncated)
+            {
+                http.Response.Headers["X-Truncated"] = "true";
+            }
+
+            return Results.Ok(new JsonArray([.. bounded.Select(static entry => (JsonNode)entry.ToJson())]));
+        }
+
+        return await ReadPagedLaneHistoryAsync(from, query, rosterFile, cancellationToken);
+    }
 
     private static async Task<IResult> ReadPagedLaneHistoryAsync(
         DateTimeOffset? since,

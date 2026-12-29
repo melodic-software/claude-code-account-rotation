@@ -9,9 +9,24 @@ using ClaudeCodeAccountRotation.Core.Switching;
 
 namespace ClaudeCodeAccountRotation.App.Dashboard;
 
-internal sealed partial class DashboardAssembler
+internal sealed record RemoteSwitchSource(
+    AccountCardView Card,
+    AccountEmail Email,
+    bool CliLoggedOut,
+    bool HasUsableParkedFamily);
+
+internal sealed record FleetDashboardSnapshot(
+    string LocalMachineId,
+    string LocalMachineLabel,
+    bool SyncPaused,
+    IReadOnlyList<(RemotePeerConfiguration? Config, PeerTelemetrySnapshot? Telemetry, RemotePeerDashboardView View)> PeerEntries)
 {
-    private static List<FleetHolder> CollectActiveFleetHolders(
+    public IReadOnlyList<RemotePeerDashboardView> RemotePeers { get; } = [.. PeerEntries.Select(static entry => entry.View)];
+}
+
+internal static class DashboardFleetProjection
+{
+    public static List<FleetHolder> CollectActiveFleetHolders(
         IReadOnlyList<AccountCardView> cards,
         FleetDashboardSnapshot fleet)
     {
@@ -47,16 +62,17 @@ internal sealed partial class DashboardAssembler
         return holders;
     }
 
-    private FleetDashboardSnapshot ReadFleetDashboardSnapshot()
+    public static FleetDashboardSnapshot ReadFleetDashboardSnapshot(DashboardFleet fleet)
     {
-        MachineConfiguration? machine = _fleetRuntimeConfig?.Machine ?? _configuration?.Machine;
+        ArgumentNullException.ThrowIfNull(fleet);
+        MachineConfiguration? machine = fleet.RuntimeConfig?.Machine ?? fleet.Configuration?.Machine;
         List<(RemotePeerConfiguration? Config, PeerTelemetrySnapshot? Telemetry, RemotePeerDashboardView View)> peerEntries = [];
 
-        if (_remotePeerRegistry is null)
+        if (fleet.RemotePeers is null)
         {
-            if (_peerTelemetryCache is not null)
+            if (fleet.PeerTelemetry is not null)
             {
-                foreach (PeerTelemetrySnapshot telemetry in _peerTelemetryCache.SnapshotAll())
+                foreach (PeerTelemetrySnapshot telemetry in fleet.PeerTelemetry.SnapshotAll())
                 {
                     RemotePeerDashboardView view = new(
                         telemetry.MachineId.Value,
@@ -75,9 +91,9 @@ internal sealed partial class DashboardAssembler
         }
         else
         {
-            foreach (RemotePeerConfiguration peer in _remotePeerRegistry.All.OrderBy(static p => p.Machine.Value, StringComparer.Ordinal))
+            foreach (RemotePeerConfiguration peer in fleet.RemotePeers.All.OrderBy(static p => p.Machine.Value, StringComparer.Ordinal))
             {
-                PeerTelemetrySnapshot? telemetry = _peerTelemetryCache?.TryGet(peer.Machine);
+                PeerTelemetrySnapshot? telemetry = fleet.PeerTelemetry?.TryGet(peer.Machine);
                 peerEntries.Add((peer, telemetry, BuildRemotePeerView(peer, telemetry)));
             }
         }
@@ -89,7 +105,7 @@ internal sealed partial class DashboardAssembler
             peerEntries);
     }
 
-    private static AccountCardView EnrichCardWithFleet(
+    public static AccountCardView EnrichCardWithFleet(
         RemoteSwitchSource source,
         IReadOnlyList<WslSideState> localSides,
         FleetDashboardSnapshot fleet,
@@ -138,6 +154,65 @@ internal sealed partial class DashboardAssembler
             PeerStoredSecrets = presence.StoredSecrets,
             PeerPullAvailableFrom = canPullForSwitch ? presence.PullAvailableFrom : null,
             RemoteTargets = remoteTargets,
+        };
+    }
+
+    public static string FormatHolderDisplayLabel(HolderRecord record, FleetDashboardSnapshot fleet) =>
+        IsRemoteHolder(record, fleet)
+            ? ResolveRemoteHolder(record, fleet).Label
+            : SessionFamilyStore.HolderDisplayLabel(record.Side);
+
+    public static RefreshStateView ApplyRemoteHolderRefreshNote(
+        RefreshStateView refresh,
+        HolderRecord? holderRecord,
+        FleetDashboardSnapshot fleet)
+    {
+        if (holderRecord is not null
+            && IsRemoteHolder(holderRecord, fleet)
+            && string.Equals(refresh.State, DashboardAssembler.Kebab(RefreshOutcomeKind.HeldElsewhere), StringComparison.Ordinal)
+            && string.Equals(refresh.Message, RefreshMessages.HeldElsewhere, StringComparison.Ordinal))
+        {
+            (string remoteLabel, _) = ResolveRemoteHolder(holderRecord, fleet);
+            return refresh with { Message = "in use by " + remoteLabel };
+        }
+
+        return refresh;
+    }
+
+    public static WslSideState? Holder(SlotSnapshot? slot, IReadOnlyList<WslSideState> sides, FleetDashboardSnapshot fleet)
+    {
+        if (slot?.Record is HolderRecord record)
+        {
+            return IsRemoteHolder(record, fleet)
+                ? null
+                : sides.FirstOrDefault(side => side.Side == record.Side);
+        }
+
+        return sides.Count == 1 ? sides[0] : null;
+    }
+
+    public static string Named(SlotSnapshot? slot, WslSideState? holder, FleetDashboardSnapshot fleet)
+    {
+        if (slot?.Record is HolderRecord record && IsRemoteHolder(record, fleet))
+        {
+            return ResolveRemoteHolder(record, fleet).Label;
+        }
+
+        return slot?.Record?.Side.Value ?? holder?.Side.Value ?? PeerV2ImportHandler.LocalSideName.Value;
+    }
+
+    public static string? Chip(SlotSnapshot? slot, WslSideState? holder, FleetDashboardSnapshot fleet)
+    {
+        (string side, bool online) = slot?.Record is HolderRecord record && IsRemoteHolder(record, fleet)
+            ? ResolveRemoteHolder(record, fleet)
+            : (Named(slot, holder, fleet), holder is { Online: true });
+        return slot?.State switch
+        {
+            SlotState.HeldHere => "live here",
+            SlotState.Parked => "parked",
+            SlotState.InTransit => (slot.Returning ? "in transit from " : "in transit to ") + side,
+            SlotState.HeldElsewhere => "in use by " + side + (online ? string.Empty : " (offline)"),
+            _ => null,
         };
     }
 
@@ -357,65 +432,6 @@ internal sealed partial class DashboardAssembler
     private static string FormatRemoteHolderDisplayLabel(string machineLabel, SideName side) =>
         machineLabel + " \u00B7 " + SessionFamilyStore.HolderDisplayLabel(side);
 
-    private static string FormatHolderDisplayLabel(HolderRecord record, FleetDashboardSnapshot fleet) =>
-        IsRemoteHolder(record, fleet)
-            ? ResolveRemoteHolder(record, fleet).Label
-            : SessionFamilyStore.HolderDisplayLabel(record.Side);
-
-    private static RefreshStateView ApplyRemoteHolderRefreshNote(
-        RefreshStateView refresh,
-        HolderRecord? holderRecord,
-        FleetDashboardSnapshot fleet)
-    {
-        if (holderRecord is not null
-            && IsRemoteHolder(holderRecord, fleet)
-            && string.Equals(refresh.State, Kebab(RefreshOutcomeKind.HeldElsewhere), StringComparison.Ordinal)
-            && string.Equals(refresh.Message, RefreshMessages.HeldElsewhere, StringComparison.Ordinal))
-        {
-            (string remoteLabel, _) = ResolveRemoteHolder(holderRecord, fleet);
-            return refresh with { Message = "in use by " + remoteLabel };
-        }
-
-        return refresh;
-    }
-
-    private static WslSideState? Holder(SlotSnapshot? slot, IReadOnlyList<WslSideState> sides, FleetDashboardSnapshot fleet)
-    {
-        if (slot?.Record is HolderRecord record)
-        {
-            return IsRemoteHolder(record, fleet)
-                ? null
-                : sides.FirstOrDefault(side => side.Side == record.Side);
-        }
-
-        return sides.Count == 1 ? sides[0] : null;
-    }
-
-    private static string Named(SlotSnapshot? slot, WslSideState? holder, FleetDashboardSnapshot fleet)
-    {
-        if (slot?.Record is HolderRecord record && IsRemoteHolder(record, fleet))
-        {
-            return ResolveRemoteHolder(record, fleet).Label;
-        }
-
-        return slot?.Record?.Side.Value ?? holder?.Side.Value ?? PeerV2ImportHandler.LocalSideName.Value;
-    }
-
-    private static string? Chip(SlotSnapshot? slot, WslSideState? holder, FleetDashboardSnapshot fleet)
-    {
-        (string side, bool online) = slot?.Record is HolderRecord record && IsRemoteHolder(record, fleet)
-            ? ResolveRemoteHolder(record, fleet)
-            : (Named(slot, holder, fleet), holder is { Online: true });
-        return slot?.State switch
-        {
-            SlotState.HeldHere => "live here",
-            SlotState.Parked => "parked",
-            SlotState.InTransit => (slot.Returning ? "in transit from " : "in transit to ") + side,
-            SlotState.HeldElsewhere => "in use by " + side + (online ? string.Empty : " (offline)"),
-            _ => null,
-        };
-    }
-
     private static bool HasVersionDrift(string? appVersion) =>
         !string.IsNullOrWhiteSpace(appVersion)
         && !string.Equals(appVersion, AppVersion.Current, StringComparison.Ordinal);
@@ -460,19 +476,4 @@ internal sealed partial class DashboardAssembler
         IReadOnlyList<string> LoggedIn,
         IReadOnlyList<string> StoredSecrets,
         string? PullAvailableFrom);
-
-    private sealed record RemoteSwitchSource(
-        AccountCardView Card,
-        AccountEmail Email,
-        bool CliLoggedOut,
-        bool HasUsableParkedFamily);
-
-    private sealed record FleetDashboardSnapshot(
-        string LocalMachineId,
-        string LocalMachineLabel,
-        bool SyncPaused,
-        IReadOnlyList<(RemotePeerConfiguration? Config, PeerTelemetrySnapshot? Telemetry, RemotePeerDashboardView View)> PeerEntries)
-    {
-        public IReadOnlyList<RemotePeerDashboardView> RemotePeers { get; } = [.. PeerEntries.Select(static entry => entry.View)];
-    }
 }

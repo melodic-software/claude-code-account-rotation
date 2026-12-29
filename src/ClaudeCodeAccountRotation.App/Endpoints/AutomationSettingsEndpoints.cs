@@ -11,10 +11,13 @@ using Microsoft.AspNetCore.Routing;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-internal static partial class AutomationEndpoints
+internal static class AutomationSettingsEndpoints
 {
-    private static void MapSettingsRoutes(IEndpointRouteBuilder routes, RouteGroupBuilder mutations)
+    public static void Map(IEndpointRouteBuilder routes, RouteGroupBuilder mutations)
     {
+        ArgumentNullException.ThrowIfNull(routes);
+        ArgumentNullException.ThrowIfNull(mutations);
+
         routes.MapGet("/api/settings/ui", static (FleetRuntimeConfig runtimeConfig) =>
             Results.Ok(UiView(runtimeConfig.Ui, runtimeConfig.UiConfigured)));
 

@@ -23,12 +23,13 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Net.Http.Headers;
 using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
 
-internal static partial class AutomationEndpoints
+internal static class AutomationEndpoints
 {
     public static void Map(IEndpointRouteBuilder routes)
     {
@@ -38,12 +39,24 @@ internal static partial class AutomationEndpoints
         routes.MapGet("/api/status", HandleStatusAsync);
         routes.MapGet("/api/recommendations", HandleRecommendationsAsync);
         routes.MapGet("/api/diagnostics", HandleDiagnosticsAsync);
-        routes.MapGet("/api/events", HandleEventsSseAsync);
-        mutations.MapPost("/machines/{machine}/refresh", HandleMachineRefreshAsync);
+        routes.MapGet("/api/events", AutomationEventEndpoints.HandleEventsSseAsync);
+        mutations.MapPost("/machines/{machine}/refresh", AutomationEventEndpoints.HandleMachineRefreshAsync);
 
-        MapSettingsRoutes(routes, mutations);
+        AutomationSettingsEndpoints.Map(routes, mutations);
         ObservabilityEndpoints.Map(routes.MapGroup("/api"));
     }
+
+    internal sealed record EventStreamServices(AppEventBus EventBus, TimeProvider Clock, IHostApplicationLifetime Lifetime);
+
+    internal static Task HandleEventsSseAsync(
+        HttpContext http,
+        int? replay,
+        EventStreamServices services,
+        CancellationToken cancellationToken) =>
+        AutomationEventEndpoints.HandleEventsSseAsync(http, replay, services, cancellationToken);
+
+    internal static bool TryParseLastEventId(string? raw, out string? epoch, out long sequence) =>
+        AutomationEventEndpoints.TryParseLastEventId(raw, out epoch, out sequence);
 
     internal sealed record StatusServices(
         DashboardAssembler Assembler,
@@ -518,7 +531,7 @@ internal static partial class AutomationEndpoints
         return MachineRefusal(machine, runtimeConfig, remotePeers, out peer);
     }
 
-    private static IResult? MachineRefusal(
+    internal static IResult? MachineRefusal(
         string machine,
         FleetRuntimeConfig runtimeConfig,
         RemotePeerRegistry remotePeers,
@@ -546,7 +559,7 @@ internal static partial class AutomationEndpoints
             : null;
     }
 
-    private static PeerTransportRequest RequestTo(
+    internal static PeerTransportRequest RequestTo(
         RemotePeerConfiguration peer,
         string operation,
         ReadOnlyMemory<byte> payload,
@@ -585,7 +598,7 @@ internal static partial class AutomationEndpoints
         return (text, null);
     }
 
-    private static IResult PeerPayloadRejected() =>
+    internal static IResult PeerPayloadRejected() =>
         Results.Json(
             new { error = "peer payload failed sanitization check" },
             statusCode: StatusCodes.Status502BadGateway);
@@ -664,7 +677,7 @@ internal static partial class AutomationEndpoints
         return ComputeStrongEtag(parsed.ToJsonString());
     }
 
-    private static bool TryValidatePeerJson(string text, out JsonObject? parsedObj)
+    internal static bool TryValidatePeerJson(string text, out JsonObject? parsedObj)
     {
         parsedObj = null;
         if (string.IsNullOrWhiteSpace(text))

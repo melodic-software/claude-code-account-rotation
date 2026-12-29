@@ -10,6 +10,7 @@ using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
+using ClaudeCodeAccountRotation.Core.Routing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -20,6 +21,9 @@ namespace ClaudeCodeAccountRotation.App.Endpoints;
 
 internal static partial class AssignEndpoints
 {
+    internal const string McpClientHeaderName = AppHeaders.McpClientHeaderName;
+    internal const string McpClientHeaderValue = AppHeaders.McpClientHeaderValue;
+
     private const string RowShape = "{ account, role, halves }";
     private const string UnrecordedStop = "not sent, because the roster could not record an earlier row";
 
@@ -29,9 +33,15 @@ internal static partial class AssignEndpoints
         RouteGroupBuilder api = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
         api.MapPost("/accounts/{email}/assign", AssignOrDelegateAsync);
         api.MapPost("/assign", AssignBatchOrDelegateAsync);
-        MapSmartRotate(api);
+        SmartRotateEndpoints.Map(api);
         routes.MapGet("/api/assign/{id}", ReadJobAsync);
     }
+
+    internal static Result<AssignGuardOptions, string> ReadGuardOptions(HttpRequest request, JsonObject body) =>
+        SmartRotateEndpoints.ReadGuardOptions(request, body);
+
+    internal static JsonObject WithGuardOptions(JsonObject body, AssignGuardOptions guards) =>
+        SmartRotateEndpoints.WithGuardOptions(body, guards);
 
     private static async Task<IResult> AssignOrDelegateAsync(
         string email,
@@ -137,7 +147,7 @@ internal static partial class AssignEndpoints
                 services,
                 effectiveGuards,
                 cancellationToken);
-            return preview.IsFailure ? preview.Error : DryRunResponse(preview.Value, effectiveGuards);
+            return preview.IsFailure ? preview.Error : SmartRotateEndpoints.DryRunResponse(preview.Value, effectiveGuards);
         }
 
         Result<IResult, AssignRefusal> answered = await services.Jobs.HoldingAsync(
@@ -208,7 +218,7 @@ internal static partial class AssignEndpoints
 
         if (effectiveGuards.DryRun)
         {
-            return DryRunResponse(prepared.Value, effectiveGuards);
+            return SmartRotateEndpoints.DryRunResponse(prepared.Value, effectiveGuards);
         }
 
         IReadOnlyList<PreparedRow> toSend = prepared.Value;
@@ -335,7 +345,7 @@ internal static partial class AssignEndpoints
         CancellationToken cancellationToken)
     {
         Roster roster = await services.RosterFile.ReadAsync(cancellationToken);
-        if (await CheckGuardsAsync(rows, roster, guards, services, cancellationToken) is IResult guardRefusal)
+        if (await SmartRotateEndpoints.CheckGuardsAsync(rows, roster, guards, services, cancellationToken) is IResult guardRefusal)
         {
             return Result<IReadOnlyList<PreparedRow>, IResult>.Failure(guardRefusal);
         }
@@ -598,7 +608,7 @@ internal static partial class AssignEndpoints
     [LoggerMessage(Level = LogLevel.Warning, Message = "the roster could not record {Account} on role {Role} after assigning")]
     private static partial void LogUnrecorded(ILogger logger, Exception exception, string account, string role);
 
-    private sealed record AssignRow(
+    internal sealed record AssignRow(
         AccountEmail Account,
         CiRole Role,
         bool Token,
@@ -606,7 +616,16 @@ internal static partial class AssignEndpoints
         bool HasExpectedCurrent = false,
         string? ExpectedCurrentAccount = null);
 
-    private sealed record PreparedRow(AccountEmail Account, CiRole Role, DateOnly? StoredOn, IReadOnlyList<(bool IsKey, SecretTarget Secret, string Value)> Writes);
+    internal sealed record PreparedRow(AccountEmail Account, CiRole Role, DateOnly? StoredOn, IReadOnlyList<(bool IsKey, SecretTarget Secret, string Value)> Writes);
+
+    internal sealed record AssignGuardOptions(
+        ConflictPolicy ConflictPolicy = ConflictPolicy.AvoidLiveHolders,
+        bool DryRun = false,
+        bool HasExpectedCurrent = false,
+        string? ExpectedCurrentAccount = null)
+    {
+        public static AssignGuardOptions Default { get; } = new();
+    }
 
     private sealed record SentRow(string Message, int Failed, RosterEntry? Updated, bool Unrecorded, bool RateLimited, bool KeySet);
 
