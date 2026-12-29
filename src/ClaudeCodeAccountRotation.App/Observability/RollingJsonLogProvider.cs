@@ -48,8 +48,7 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
         ObservabilityOptions? options = null,
         TimeProvider? clock = null,
         string filePrefix = "leader",
-        Func<string, string?>? environment = null,
-        OtlpJsonExporter? otlpExporter = null)
+        Func<string, string?>? environment = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
         ObservabilityOptions effective = options ?? ObservabilityOptions.Default;
@@ -63,7 +62,6 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
         _otlpEndpoint = resolvedEndpoint?.ToString();
         _otlpEndpointSource = resolvedSource;
         _clock = clock ?? TimeProvider.System;
-        _otlpExporter = otlpExporter;
     }
 
     public string LogDirectory => _logDirectory;
@@ -255,7 +253,12 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
             }
         }
 
-        exporter.EnqueueLog(entry.Level, entry.Category, entry.Message, entry.Timestamp, traceId, spanId, attributes);
+        exporter.EnqueueLog(new OtlpLogRecord(entry.Level, entry.Category, entry.Message, entry.Timestamp)
+        {
+            TraceId = traceId,
+            SpanId = spanId,
+            Attributes = attributes ?? [],
+        });
     }
 
     private static bool IsOtlpExporterCategory(string category) =>

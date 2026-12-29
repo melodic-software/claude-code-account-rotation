@@ -385,7 +385,7 @@ internal sealed partial class QuotaRefresh
         GatedRefresh refreshed = await RefreshUnderGateAsync(candidate.Email, candidate.FolderPath!, expired);
         if (refreshed.Outcome is not RefreshOutcome refused)
         {
-            return await ReadAsync(candidate, refreshed.Pair!, sentRead, retried: true, stopping, reserved: true);
+            return await ReadAsync(candidate, refreshed.Pair!, sentRead, retried: true, stopping);
         }
 
         if (refused.Kind == RefreshOutcomeKind.Skipped)
@@ -396,17 +396,17 @@ internal sealed partial class QuotaRefresh
         return new Turn(refused, refreshed.EndsPass);
     }
 
-    private async Task<Turn> ReadAsync(Candidate candidate, CredentialPair pair, bool sentRead, bool retried, CancellationToken stopping, bool reserved = false)
+    private async Task<Turn> ReadAsync(Candidate candidate, CredentialPair pair, bool sentRead, bool retried, CancellationToken stopping)
     {
         stopping.ThrowIfCancellationRequested();
-        if (!reserved && !_budget.TryReserve(candidate.Email))
+        if (!retried && !_budget.TryReserve(candidate.Email))
         {
             return new Turn(BudgetRefused(candidate.Email));
         }
 
         if (sentRead)
         {
-            await PaceReadAsync(candidate.Email, releaseOnCancel: !reserved, stopping);
+            await PaceReadAsync(candidate.Email, releaseOnCancel: !retried, stopping);
         }
 
         LiveRead? live = candidate.IsLive
@@ -493,7 +493,7 @@ internal sealed partial class QuotaRefresh
                     GatedRefresh refreshed = await RefreshUnderGateAsync(candidate.Email, candidate.FolderPath!, current);
                     return refreshed.Outcome is RefreshOutcome refused
                         ? new Turn(refused, refreshed.EndsPass, SentRead: true)
-                        : await ReadAsync(candidate, refreshed.Pair!, sentRead: false, retried: true, stopping, reserved: true);
+                        : await ReadAsync(candidate, refreshed.Pair!, sentRead: false, retried: true, stopping);
                 }
 
             case UsageReadFailureKind.Unauthorized:

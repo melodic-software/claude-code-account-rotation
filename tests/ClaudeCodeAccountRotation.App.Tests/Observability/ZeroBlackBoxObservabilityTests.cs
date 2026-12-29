@@ -596,12 +596,10 @@ public sealed class ZeroBlackBoxObservabilityTests
                     }));
             }
 
-            otlp.Exporter.EnqueueLog(
-                LogLevel.Warning,
-                "EmailHashTest",
-                "Log mentioning alice@example.com and dana%40example.com",
-                clock.GetUtcNow(),
-                attributes: [new("account", "charlie@example.com"), new("encoded", "bob%40example.com")]);
+            otlp.Exporter.EnqueueLog(new OtlpLogRecord(LogLevel.Warning, "EmailHashTest", "Log mentioning alice@example.com and dana%40example.com", clock.GetUtcNow())
+            {
+                Attributes = [new("account", "charlie@example.com"), new("encoded", "bob%40example.com")],
+            });
 
             await app.StopAsync(Token);
             await otlp.Exporter.FlushOnceAsync(Token);
@@ -681,12 +679,10 @@ public sealed class ZeroBlackBoxObservabilityTests
             using HttpResponseMessage response = await client.SendAsync(request, Token);
             response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
-            otlp.Exporter.EnqueueLog(
-                LogLevel.Warning,
-                "DoubleEncodedTest",
-                "Action target a%2540b.com",
-                clock.GetUtcNow(),
-                attributes: [new("ccar.action", "POST%20%2Fapi%2Faccounts%2Fa%2540b.com%2Fswitch")]);
+            otlp.Exporter.EnqueueLog(new OtlpLogRecord(LogLevel.Warning, "DoubleEncodedTest", "Action target a%2540b.com", clock.GetUtcNow())
+            {
+                Attributes = [new("ccar.action", "POST%20%2Fapi%2Faccounts%2Fa%2540b.com%2Fswitch")],
+            });
 
             await app.StopAsync(Token);
             await otlp.Exporter.FlushOnceAsync(Token);
@@ -853,14 +849,14 @@ public sealed class ZeroBlackBoxObservabilityTests
             environment: static _ => null,
             clientFactory: () => new HttpClient(handler, disposeHandler: false));
 
-        exporter.EnqueueLog(LogLevel.Information, "StatusTest", "first batch", TimeProvider.System.GetUtcNow());
+        exporter.EnqueueLog(new OtlpLogRecord(LogLevel.Information, "StatusTest", "first batch", TimeProvider.System.GetUtcNow()));
         await exporter.FlushOnceAsync(Token);
 
         logger.Warnings.Count.ShouldBe(1);
         logger.Warnings.Single().ShouldContain("415");
         logger.Lines.Count.ShouldBe(1);
 
-        exporter.EnqueueLog(LogLevel.Information, "StatusTest", "second batch", TimeProvider.System.GetUtcNow());
+        exporter.EnqueueLog(new OtlpLogRecord(LogLevel.Information, "StatusTest", "second batch", TimeProvider.System.GetUtcNow()));
         await exporter.FlushOnceAsync(Token);
 
         logger.Warnings.Count.ShouldBe(1);

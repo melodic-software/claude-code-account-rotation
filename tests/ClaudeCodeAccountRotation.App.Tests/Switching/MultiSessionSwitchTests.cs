@@ -201,7 +201,7 @@ public sealed class MultiSessionSwitchTests
         ProfileFolderStore profiles = new(harness.Store, NullLogger<ProfileFolderStore>.Instance);
         SwitchJournal journal = new(harness.AppData);
         NoLoginsRunning logins = new();
-        RecoveryFiles recovery = new(options.AppDataDirectory, pairs, profiles, harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock);
+        RecoveryFiles recovery = new(options.AppDataDirectory, new ParkedCredentials(pairs, profiles), harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock);
         SharedStoreSlots slots = new(harness.Store, enabled: true, harness.Gate, logins, NullLogger<SharedStoreSlots>.Instance);
         ManagedLoginPolicyReader policy = new(Path.Combine(harness.Root, "missing-policy.json"), static () => null, static () => null);
         return new LiveDirectorySwitch(

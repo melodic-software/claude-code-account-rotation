@@ -90,7 +90,7 @@ internal sealed class WslSwitchHarness : IDisposable
                 profiles,
                 new ClaudeStateFile(StateFilePath),
                 new SharedStoreSlots(Store, enabled: true, Gate, new NoLoginsRunning(), NullLogger<SharedStoreSlots>.Instance) { LocalMachine = localMachine },
-                new RecoveryFiles(options.AppDataDirectory, pairs, profiles, Quota, NullLogger<RecoveryFiles>.Instance, Clock)),
+                new RecoveryFiles(options.AppDataDirectory, new ParkedCredentials(pairs, profiles), Quota, NullLogger<RecoveryFiles>.Instance, Clock)),
             new SwitchGuards(Gate, new NoLoginsRunning(), policy, Quota, options, Clock),
             new WslSwitchJournals(new WslSwitchJournal(AppData), new SwitchJournal(AppData)),
             NullLogger<WslSwitch>.Instance);

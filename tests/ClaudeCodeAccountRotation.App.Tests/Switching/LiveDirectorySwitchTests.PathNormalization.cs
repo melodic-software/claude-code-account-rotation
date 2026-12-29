@@ -35,7 +35,7 @@ public sealed partial class LiveDirectorySwitchTests
                     folders,
                     new ClaudeStateFile(_stateFilePath),
                     new SharedStoreSlots(profilesRoot, enabled: false, _gate, runner, NullLogger<SharedStoreSlots>.Instance),
-                    new RecoveryFiles(options.AppDataDirectory, store, folders, _quota, NullLogger<RecoveryFiles>.Instance, TimeProvider.System)),
+                    new RecoveryFiles(options.AppDataDirectory, new ParkedCredentials(store, folders), _quota, NullLogger<RecoveryFiles>.Instance, TimeProvider.System)),
                 new SwitchGuards(_gate, runner, policy, _quota, options, TimeProvider.System),
                 new SwitchJournal(_appData),
                 _cli,

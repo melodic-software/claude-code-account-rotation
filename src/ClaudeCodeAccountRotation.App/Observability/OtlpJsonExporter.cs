@@ -11,6 +11,15 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Observability;
 
+internal sealed record OtlpLogRecord(LogLevel Level, string Category, string Message, DateTimeOffset Timestamp)
+{
+    public string? TraceId { get; init; }
+
+    public string? SpanId { get; init; }
+
+    public IReadOnlyList<KeyValuePair<string, object?>> Attributes { get; init; } = [];
+}
+
 internal sealed partial class OtlpJsonExporter : BackgroundService
 {
     public const string EnvironmentVariableName = "CCAR_OTLP_ENDPOINT";
@@ -278,16 +287,10 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         }
     }
 
-    public void EnqueueLog(
-        LogLevel level,
-        string category,
-        string message,
-        DateTimeOffset timestamp,
-        string? traceId = null,
-        string? spanId = null,
-        IEnumerable<KeyValuePair<string, object?>>? attributes = null)
+    public void EnqueueLog(OtlpLogRecord record)
     {
-        if (_baseEndpoint is null || level == LogLevel.None)
+        ArgumentNullException.ThrowIfNull(record);
+        if (_baseEndpoint is null || record.Level == LogLevel.None)
         {
             return;
         }
@@ -298,20 +301,17 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
         }
 
         Activity? current = Activity.Current;
-        string? effectiveTraceId = ActivityIds.ResolveTraceId(traceId, current);
-        string? effectiveSpanId = ResolveActiveSpanId(spanId, effectiveTraceId, current);
+        string? effectiveTraceId = ActivityIds.ResolveTraceId(record.TraceId, current);
+        string? effectiveSpanId = ResolveActiveSpanId(record.SpanId, effectiveTraceId, current);
 
         List<KeyValuePair<string, object?>> combinedAttributes =
         [
-            new("log.category", string.IsNullOrWhiteSpace(category) ? "app" : category),
+            new("log.category", string.IsNullOrWhiteSpace(record.Category) ? "app" : record.Category),
+            .. record.Attributes,
         ];
-        if (attributes is not null)
-        {
-            combinedAttributes.AddRange(attributes);
-        }
 
-        (int severityNumber, string severityText) = MapSeverity(level);
-        long timeUnixNano = ToUnixTimeNanoseconds(timestamp);
+        (int severityNumber, string severityText) = MapSeverity(record.Level);
+        long timeUnixNano = ToUnixTimeNanoseconds(record.Timestamp);
         JsonObject logRecord = new()
         {
             ["timeUnixNano"] = timeUnixNano.ToString(CultureInfo.InvariantCulture),
@@ -320,7 +320,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
             ["severityText"] = severityText,
             ["body"] = new JsonObject
             {
-                ["stringValue"] = ScrubText(message ?? string.Empty),
+                ["stringValue"] = ScrubText(record.Message),
             },
             ["attributes"] = ScrubAttributes(combinedAttributes, _hashAccountEmails),
         };

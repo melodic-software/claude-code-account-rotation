@@ -153,13 +153,7 @@ internal sealed partial class QuotaRefresh
             await PaceReadAsync(candidate.Email, releaseOnCancel: true, stopping);
         }
 
-        LiveRead live = await LiveUsageRead.ReadAsync(
-            _liveUsage,
-            _usage(),
-            LiveSeatOf(candidate.Email, pair),
-            _logger,
-            stopping,
-            allowEndpointFallback: false);
+        LiveRead live = await LiveUsageRead.ReadExpiredAsync(_liveUsage, LiveSeatOf(candidate.Email, pair), _logger, stopping);
 
         if (live.Read.IsSuccess)
         {

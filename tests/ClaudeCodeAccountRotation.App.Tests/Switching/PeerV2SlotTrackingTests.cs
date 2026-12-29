@@ -83,7 +83,7 @@ public sealed class PeerV2SlotTrackingTests
                 profiles,
                 laptop.StateFile,
                 slots,
-                new RecoveryFiles(harness.Options.AppDataDirectory, pairs, profiles, harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock)),
+                new RecoveryFiles(harness.Options.AppDataDirectory, new ParkedCredentials(pairs, profiles), harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock)),
             new SwitchGuards(harness.Gate, logins, policy, harness.Quota, harness.Options, harness.Clock),
             new SwitchJournal(harness.AppData),
             new CannedIdentity { Email = Incoming },

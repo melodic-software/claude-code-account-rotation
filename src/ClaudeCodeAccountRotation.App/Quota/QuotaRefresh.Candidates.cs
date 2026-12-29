@@ -37,7 +37,7 @@ internal sealed partial class QuotaRefresh
 
         foreach (ParkedProfile profile in parked.Where(profile => profile.Email != liveEmail && IsWanted(request, roster, profile.Email)))
         {
-            found.Add(await ClassifyParkedAccountAsync(profile, hold, roster, request, summary, stopping));
+            found.Add(await ClassifyParkedAccountAsync(profile, hold, new RefreshPass(request, roster, summary), stopping));
         }
 
         IEnumerable<RosterEntry> targets = request.ActiveAccounts is { } active
@@ -126,25 +126,25 @@ internal sealed partial class QuotaRefresh
         return null;
     }
 
+    private sealed record RefreshPass(RefreshRequest Request, Roster Roster, Dictionary<RefreshOutcomeKind, int> Summary);
+
     private async Task<Candidate?> ClassifyParkedAccountAsync(
         ParkedProfile profile,
         WindowsHold hold,
-        Roster roster,
-        RefreshRequest request,
-        Dictionary<RefreshOutcomeKind, int> summary,
+        RefreshPass pass,
         CancellationToken stopping)
     {
         IReadOnlyList<SessionFamilySlotDetail> familySlots = await TokenFamilySlotReader.ReadSlotsAsync(
             profile.Email, profile.FolderPath, hold, _slots, stopping);
-        RosterEntry? entry = roster.Find(profile.Email);
+        RosterEntry? entry = pass.Roster.Find(profile.Email);
         bool isPaused = entry is { Paused: true };
-        bool allowParked = request.AllowParked(entry is { BacksCiRole: true });
+        bool allowParked = pass.Request.AllowParked(entry is { BacksCiRole: true });
         if (!isPaused && await RefreshableCandidateAsync(profile, familySlots, allowParked, stopping) is Candidate candidate)
         {
             return candidate;
         }
 
-        Record(profile.Email, NoCandidateOutcome(familySlots, isPaused), summary);
+        Record(profile.Email, NoCandidateOutcome(familySlots, isPaused), pass.Summary);
         return null;
     }
 

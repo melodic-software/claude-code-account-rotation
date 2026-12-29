@@ -765,8 +765,7 @@ internal static partial class AppComposition
         services.AddSingleton<UsageSnapshotCache>();
         services.AddSingleton(provider => new RecoveryFiles(
             provider.GetRequiredService<SwitchOptions>().AppDataDirectory,
-            provider.GetRequiredService<ICredentialPairStore>(),
-            provider.GetRequiredService<ProfileFolderStore>(),
+            new ParkedCredentials(provider.GetRequiredService<ICredentialPairStore>(), provider.GetRequiredService<ProfileFolderStore>()),
             provider.GetRequiredService<QuotaState>(),
             provider.GetRequiredService<ILogger<RecoveryFiles>>(),
             provider.GetRequiredService<TimeProvider>()));

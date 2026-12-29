@@ -168,7 +168,7 @@ public sealed class ReleaseShapeReaderTests : IDisposable
                 folders,
                 new ClaudeStateFile(stateFilePath),
                 new SharedStoreSlots(profilesRoot, enabled: false, _gate, logins, NullLogger<SharedStoreSlots>.Instance),
-                new RecoveryFiles(options.AppDataDirectory, pairs, folders, new QuotaState(), NullLogger<RecoveryFiles>.Instance, TimeProvider.System)),
+                new RecoveryFiles(options.AppDataDirectory, new ParkedCredentials(pairs, folders), new QuotaState(), NullLogger<RecoveryFiles>.Instance, TimeProvider.System)),
             new SwitchGuards(_gate, logins, policy, new QuotaState(), options, TimeProvider.System),
             new SwitchJournal(appData),
             new CannedAuthStatus(),
