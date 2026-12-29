@@ -54,6 +54,17 @@
       "description": "Organization fail-closed pay-per-token API key opt-in ($0 default spend); unset blocks metered API keys across all providers and keeps subscription/OAuth-only execution."
     },
     {
+      "name": "WORKFLOWS_DISABLED",
+      "scope": "organization",
+      "overrideScopes": ["repository"],
+      "kind": "circuit-breaker",
+      "polarity": "disabled",
+      "failClosed": false,
+      "unsetState": "enabled",
+      "activationValue": "true",
+      "description": "Master switch for GitHub Actions: jobs that start by themselves are skipped, also in shared workflows. A skipped required check counts as passed, so a pull request can merge without its checks; after switching it off again, run the required checks on main. A run that a person starts by hand still works, except for the ad hoc agent. PR Check Contract keeps running, so hold labels still block a merge. Unset leaves every workflow on."
+    },
+    {
       "name": "PR_REVIEW_DISABLED",
       "scope": "repository",
       "overrideScopes": ["organization"],
