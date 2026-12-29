@@ -4,12 +4,7 @@
   "title": "Claude Code Account Rotation Usage State",
   "description": "Versioned rate-limit usage observation written by a Claude Code status line for a specific Claude configuration directory.",
   "type": "object",
-  "required": [
-    "schema_version",
-    "config_directory",
-    "captured_at",
-    "rate_limits"
-  ],
+  "required": ["schema_version", "config_directory", "captured_at", "rate_limits"],
   "properties": {
     "schema_version": {
       "type": "integer",
@@ -22,38 +17,22 @@
       "description": "Absolute path to the Claude Code live configuration directory (for example ~/.claude or $CLAUDE_CONFIG_DIR) that produced this observation."
     },
     "captured_at": {
-      "oneOf": [
-        {
-          "type": "string",
-          "format": "date-time"
-        },
-        {
-          "type": "number"
-        }
-      ],
+      "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "number" }],
       "description": "UTC instant when the observation was captured (ISO 8601 string or Unix epoch seconds)."
     },
     "session_id": {
-      "type": [
-        "string",
-        "null"
-      ],
+      "type": ["string", "null"],
       "description": "Optional Claude Code session identifier."
     },
     "account": {
-      "type": [
-        "object",
-        "null"
-      ],
+      "type": ["object", "null"],
       "properties": {
         "email": {
           "type": "string",
           "format": "email"
         }
       },
-      "required": [
-        "email"
-      ],
+      "required": ["email"],
       "additionalProperties": true
     },
     "rate_limits": {
@@ -72,10 +51,7 @@
   "additionalProperties": true,
   "$defs": {
     "window": {
-      "type": [
-        "object",
-        "null"
-      ],
+      "type": ["object", "null"],
       "properties": {
         "used_percentage": {
           "type": "number",
@@ -84,16 +60,9 @@
         },
         "resets_at": {
           "oneOf": [
-            {
-              "type": "string",
-              "format": "date-time"
-            },
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
+            { "type": "string", "format": "date-time" },
+            { "type": "number" },
+            { "type": "null" }
           ]
         }
       },

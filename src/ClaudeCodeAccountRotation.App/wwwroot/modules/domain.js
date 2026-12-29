@@ -338,6 +338,11 @@ export function nearestLimit(limits) {
     }, null);
 }
 
+const PAUSED_STATUS_LABELS = {
+  canceled: "Canceled",
+  on_hold: "On hold",
+};
+
 function standingSentence(account, chip, at) {
   if (account.standing === "exhausted") {
     const suffix = account.nextResetAt ? `, usable ${resetIn(account.nextResetAt, at)}` : "";
@@ -355,14 +360,8 @@ function standingSentence(account, chip, at) {
     };
   }
   if (chip === "paused" || account.standing === "paused") {
-    const subStatus = account.roster?.subscriptionStatus;
-    if (subStatus === "canceled") {
-      return { kind: "paused", text: "Canceled" };
-    }
-    if (subStatus === "on_hold") {
-      return { kind: "paused", text: "On hold" };
-    }
-    return { kind: "paused", text: "Paused" };
+    const label = PAUSED_STATUS_LABELS[account.roster?.subscriptionStatus] || "Paused";
+    return { kind: "paused", text: label };
   }
   if (account.standing === "unread") {
     return { kind: "", text: "No usage read yet" };

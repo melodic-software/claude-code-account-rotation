@@ -910,32 +910,18 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
 
 ### Proactive rotation
 
-Configure one leader for the fleet in **Theme & policy studio**. A changed usage window written by a
-status line can start an evaluation without an API call, provided the file names its account in
-`account.email`.
+Configure one leader for the fleet in **Theme & policy studio**. Statusline snapshots (see
+[docs/statusline-usage-state.md](docs/statusline-usage-state.md) for the versioned `usageStateDirectory`
+format, defaults, legacy transition, and real-time follower push) can start an evaluation without an API
+call when `account.email` is present.
 
-- **Statusline usage state (`usageStateDirectory`):** the app reads versioned usage files conforming to
-  [docs/schemas/usage-state.schema.json](docs/schemas/usage-state.schema.json) (`schema_version: 1`
-  and `config_directory` matching `liveConfigDirectory`) from
-  `<usageStateDirectory>/instances/<key>/rate-limits.json`, treating `<key>` as opaque. The directory
-  resolves by first match:
-  1. `usageStateDirectory` in `config.json`
-  2. `$XDG_STATE_HOME/claude-statusline` when `XDG_STATE_HOME` is an absolute path
-  3. Windows: `%LOCALAPPDATA%\claude-statusline\state`
-  4. Linux, WSL and macOS: `~/.local/state/claude-statusline`
-  During the transition, existing `rate-limits/rate-limits.json` and `statusline/rate-limits.json` files
-  under `liveConfigDirectory` are still read (newest `captured_at` wins), and no folders are created
-  inside `liveConfigDirectory`. Files with an unknown `schema_version` are ignored and logged. Followers
-  also push statusline observations in real time to the leader's `POST /api/sides/{side}/usage-observation`.
 - **Local sides** (`localAutomation.enabled`): either open window at or above its exit threshold (by
   default 88% of the 5-hour and 94% of the 7-day window) can start a switch. Optional admission ceilings
-  (`admitFiveHourMaxPercent` and `admitSevenDayMaxPercent`) separate exit from spare admission for
-  hysteresis. The leader takes a usable parked login in burn order, preferring fresh spares over stale
-  ones (falling back to a stale spare plus a background refresh only if no fresh spare exists), outside
-  online sides and active CI OAuth token holders, excluding paused/on-hold/canceled subscriptions and
-  accounts with failed quota reads. `cooldownMinutes` applies to each side; escalation alerts latch per
-  breach window and refusal while switches keep retrying after each cooldown. A paired side also needs
-  `includeRemotePeers` and an online, unpaused `FullOperator` peer that permits it.
+  (`admitFiveHourMaxPercent` / `admitSevenDayMaxPercent`) separate exit from spare admission. The leader
+  picks a usable parked login in burn order (preferring fresh spares over stale ones, excluding online
+  sides, active CI OAuth token holders, paused/on-hold/canceled subscriptions, and failed quota reads).
+  Escalation alerts latch per window and refusal while switches keep retrying after `cooldownMinutes`. A
+  paired side also needs `includeRemotePeers` and an online, unpaused `FullOperator` peer.
 - **Scheduled reads:** local rotation reads online sides without a fresh figure. Only
   `ciAutomation.activeRefreshEnabled` reads CI role holders, which can refresh parked logins. With both on,
   the shorter `activeRefreshIntervalMinutes` applies. Reads share the manual budget and stop at a 429.

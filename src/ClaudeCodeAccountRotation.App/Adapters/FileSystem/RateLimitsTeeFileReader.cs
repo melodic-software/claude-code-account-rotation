@@ -215,7 +215,7 @@ internal sealed partial class RateLimitsTeeFileReader
             }
             catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
             {
-                // Fall back to lexical normalization below.
+                _ = exception;
             }
         }
 

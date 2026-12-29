@@ -4,6 +4,11 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Configuration;
 
 public sealed class UsageStateDirectoryResolverTests
 {
+    private const string UnixHome = "/srv/profile";
+    private const string UnixLocalAppData = "/srv/profile/.local/share";
+    private const string WindowsHome = @"D:\profile\home";
+    private const string WindowsLocalAppData = @"D:\profile\local";
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -11,9 +16,9 @@ public sealed class UsageStateDirectoryResolverTests
     {
         string resolved = UsageStateDirectoryResolver.Resolve(
             configuredDirectory: isWindows ? @"D:\custom\statusline" : "/srv/custom/statusline",
-            environment: _ => isWindows ? @"C:\xdg-state" : "/xdg-state",
-            homeDirectory: isWindows ? @"C:\Users\alice" : "/home/alice",
-            localAppDataDirectory: isWindows ? @"C:\Users\alice\AppData\Local" : "/home/alice/.local/share",
+            environment: _ => isWindows ? @"D:\xdg-state" : "/xdg-state",
+            homeDirectory: isWindows ? WindowsHome : UnixHome,
+            localAppDataDirectory: isWindows ? WindowsLocalAppData : UnixLocalAppData,
             isWindows: isWindows);
 
         Assert.Equal(isWindows ? @"D:\custom\statusline" : "/srv/custom/statusline", resolved);
@@ -25,8 +30,8 @@ public sealed class UsageStateDirectoryResolverTests
         string resolved = UsageStateDirectoryResolver.Resolve(
             configuredDirectory: null,
             environment: key => key == "XDG_STATE_HOME" ? "/var/lib/state/" : null,
-            homeDirectory: "/home/alice",
-            localAppDataDirectory: "/home/alice/.local/share",
+            homeDirectory: UnixHome,
+            localAppDataDirectory: UnixLocalAppData,
             isWindows: false);
 
         Assert.Equal("/var/lib/state/claude-statusline", resolved);
@@ -37,19 +42,19 @@ public sealed class UsageStateDirectoryResolverTests
     {
         string resolved = UsageStateDirectoryResolver.Resolve(
             configuredDirectory: null,
-            environment: key => key == "XDG_STATE_HOME" ? @"C:\state-root\" : null,
-            homeDirectory: @"C:\Users\alice",
-            localAppDataDirectory: @"C:\Users\alice\AppData\Local",
+            environment: key => key == "XDG_STATE_HOME" ? @"D:\state-root\" : null,
+            homeDirectory: WindowsHome,
+            localAppDataDirectory: WindowsLocalAppData,
             isWindows: true);
 
-        Assert.Equal(@"C:\state-root\claude-statusline", resolved);
+        Assert.Equal(@"D:\state-root\claude-statusline", resolved);
     }
 
     [Theory]
-    [InlineData(false, "relative/state", "/home/alice/.local/state/claude-statusline")]
-    [InlineData(false, "./state", "/home/alice/.local/state/claude-statusline")]
-    [InlineData(true, @"relative\state", @"C:\Users\alice\AppData\Local\claude-statusline\state")]
-    [InlineData(true, "/root-relative", @"C:\Users\alice\AppData\Local\claude-statusline\state")]
+    [InlineData(false, "relative/state", UnixHome + "/.local/state/claude-statusline")]
+    [InlineData(false, "./state", UnixHome + "/.local/state/claude-statusline")]
+    [InlineData(true, @"relative\state", WindowsLocalAppData + @"\claude-statusline\state")]
+    [InlineData(true, "/root-relative", WindowsLocalAppData + @"\claude-statusline\state")]
     public void RelativeXdgStateHomeIsIgnoredAndFallsBackToPlatformDefault(
         bool isWindows,
         string relativeXdg,
@@ -58,8 +63,8 @@ public sealed class UsageStateDirectoryResolverTests
         string resolved = UsageStateDirectoryResolver.Resolve(
             configuredDirectory: null,
             environment: key => key == "XDG_STATE_HOME" ? relativeXdg : null,
-            homeDirectory: isWindows ? @"C:\Users\alice" : "/home/alice",
-            localAppDataDirectory: isWindows ? @"C:\Users\alice\AppData\Local" : "/home/alice/.local/share",
+            homeDirectory: isWindows ? WindowsHome : UnixHome,
+            localAppDataDirectory: isWindows ? WindowsLocalAppData : UnixLocalAppData,
             isWindows: isWindows);
 
         Assert.Equal(expected, resolved);
@@ -71,17 +76,17 @@ public sealed class UsageStateDirectoryResolverTests
         string windows = UsageStateDirectoryResolver.Resolve(
             configuredDirectory: null,
             environment: static _ => null,
-            homeDirectory: @"C:\Users\alice",
-            localAppDataDirectory: @"C:\Users\alice\AppData\Local",
+            homeDirectory: WindowsHome,
+            localAppDataDirectory: WindowsLocalAppData,
             isWindows: true);
         string linux = UsageStateDirectoryResolver.Resolve(
             configuredDirectory: null,
             environment: static _ => null,
-            homeDirectory: "/home/alice",
-            localAppDataDirectory: "/home/alice/.local/share",
+            homeDirectory: UnixHome,
+            localAppDataDirectory: UnixLocalAppData,
             isWindows: false);
 
-        Assert.Equal(@"C:\Users\alice\AppData\Local\claude-statusline\state", windows);
-        Assert.Equal("/home/alice/.local/state/claude-statusline", linux);
+        Assert.Equal(WindowsLocalAppData + @"\claude-statusline\state", windows);
+        Assert.Equal(UnixHome + "/.local/state/claude-statusline", linux);
     }
 }

@@ -240,8 +240,8 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
         snapB.Account!.Value.Value.ShouldBe("b@example.com");
         snapB.FiveHourPercent.ShouldBe(88);
 
-        RateLimitsTeeFileReader.MatchesConfigDirectory(@"C:\Users\Alice\.claude", @"c:\users\alice\.claude\", isWindows: true).ShouldBeTrue();
-        RateLimitsTeeFileReader.MatchesConfigDirectory("/home/Alice/.claude", "/home/alice/.claude", isWindows: false).ShouldBeFalse();
+        RateLimitsTeeFileReader.MatchesConfigDirectory(@"D:\Profiles\Example\.claude", @"d:\profiles\example\.claude\", isWindows: true).ShouldBeTrue();
+        RateLimitsTeeFileReader.MatchesConfigDirectory("/srv/Example/.claude", "/srv/example/.claude", isWindows: false).ShouldBeFalse();
     }
 
     [Fact]
