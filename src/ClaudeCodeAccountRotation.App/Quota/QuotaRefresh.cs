@@ -73,21 +73,19 @@ internal sealed partial class QuotaRefresh
     private readonly FleetHolderReader _holderReader;
 
     public QuotaRefresh(
-        ICredentialPairStore pairs,
         AccountFiles files,
         RefreshCalls calls,
         RefreshRecords records,
         RefreshGate gate,
-        RefreshPeers peers,
         ILogger<QuotaRefresh> logger)
     {
         ArgumentNullException.ThrowIfNull(files);
         ArgumentNullException.ThrowIfNull(calls);
         ArgumentNullException.ThrowIfNull(records);
         ArgumentNullException.ThrowIfNull(gate);
-        ArgumentNullException.ThrowIfNull(peers);
         ArgumentNullException.ThrowIfNull(logger);
-        _pairs = pairs;
+        FleetPeers peers = calls.Peers ?? new FleetPeers();
+        _pairs = files.Pairs;
         _profiles = files.Profiles;
         _stateFile = files.StateFile;
         _slots = files.Slots;

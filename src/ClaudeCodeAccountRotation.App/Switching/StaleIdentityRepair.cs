@@ -5,6 +5,11 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
+internal sealed record LiveIdentityReads(
+    Func<CancellationToken, Task<RefreshTokenFingerprint?>> LiveFingerprint,
+    Func<AccountEmail, CancellationToken, Task<OAuthAccountBlock?>> StoredBlock,
+    Func<CancellationToken, Task<bool>> TransactionOpen);
+
 internal sealed partial class StaleIdentityRepair
 {
     private readonly CredentialMutationGate _gate;
@@ -19,17 +24,13 @@ internal sealed partial class StaleIdentityRepair
         CredentialMutationGate gate,
         ClaudeStateFile stateFile,
         LiveOwnerRecord owner,
-        Func<CancellationToken, Task<RefreshTokenFingerprint?>> liveFingerprint,
-        Func<AccountEmail, CancellationToken, Task<OAuthAccountBlock?>> storedBlock,
-        Func<CancellationToken, Task<bool>> transactionOpen,
+        LiveIdentityReads reads,
         ILogger logger)
     {
         _gate = gate;
         _stateFile = stateFile;
         _owner = owner;
-        _liveFingerprint = liveFingerprint;
-        _storedBlock = storedBlock;
-        _transactionOpen = transactionOpen;
+        (_liveFingerprint, _storedBlock, _transactionOpen) = reads;
         _logger = logger;
     }
 

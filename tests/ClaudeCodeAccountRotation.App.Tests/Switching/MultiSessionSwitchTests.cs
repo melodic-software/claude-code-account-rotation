@@ -205,8 +205,7 @@ public sealed class MultiSessionSwitchTests
         SharedStoreSlots slots = new(harness.Store, enabled: true, harness.Gate, logins, NullLogger<SharedStoreSlots>.Instance);
         ManagedLoginPolicyReader policy = new(Path.Combine(harness.Root, "missing-policy.json"), static () => null, static () => null);
         return new LiveDirectorySwitch(
-            pairs,
-            new AccountFiles(profiles, stateFile, slots, recovery),
+            new AccountFiles(pairs, profiles, stateFile, slots, recovery),
             new SwitchGuards(harness.Gate, logins, policy, harness.Quota, options, harness.Clock),
             journal,
             new CannedIdentity(),

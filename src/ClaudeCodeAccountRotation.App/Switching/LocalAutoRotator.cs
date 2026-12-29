@@ -31,11 +31,11 @@ internal sealed record RotationFleet(
     FleetHolderReader Holders,
     RosterFile Roster,
     RemotePeerRegistry Peers,
-    PeerTelemetryCache Telemetry);
+    PeerTelemetryCache Telemetry,
+    FleetRuntimeConfig Runtime);
 
 internal sealed class LocalAutoRotator(
     RotationFleet fleet,
-    FleetRuntimeConfig runtime,
     QuotaState quota,
     ISideSwitch switches,
     AppEventBus events,
@@ -50,7 +50,7 @@ internal sealed class LocalAutoRotator(
 
     public async Task HandleAsync(AppEvent evt, CancellationToken cancellationToken)
     {
-        LocalAutomationOptions policy = runtime.LocalAutomation;
+        LocalAutomationOptions policy = fleet.Runtime.LocalAutomation;
         if (!policy.Enabled || evt.Type is not (AppEventTypes.QuotaUpdated or AppEventTypes.QuotaMerged or AppEventTypes.PeerSynced))
         {
             return;
@@ -58,7 +58,7 @@ internal sealed class LocalAutoRotator(
 
         if (evt.Type == AppEventTypes.PeerSynced)
         {
-            if (policy.IncludeRemotePeers && !runtime.SyncPaused)
+            if (policy.IncludeRemotePeers && !fleet.Runtime.SyncPaused)
             {
                 await EvaluateHoldersAsync(null, evt.Payload["machineId"]?.GetValue<string>(), cancellationToken);
             }
@@ -106,7 +106,7 @@ internal sealed class LocalAutoRotator(
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            LocalAutomationOptions policy = runtime.LocalAutomation;
+            LocalAutomationOptions policy = fleet.Runtime.LocalAutomation;
             if (!policy.Enabled || (!holder.IsLocal && (!policy.IncludeRemotePeers || RemoteSide(target) is null))
                 || _cooldowns.GetValueOrDefault(target) > clock.GetUtcNow()
                 || Breach(holder.Account, policy) is not ThresholdBreach breach)
@@ -125,11 +125,14 @@ internal sealed class LocalAutoRotator(
                 ["threshold"] = breach.ThresholdPercent,
                 ["resetsAt"] = breach.ResetsAt,
             });
-            Result<SideSwitchPlan, SideSwitchFailure> result = await SwitchUnderGateAsync(
-                target, null, holder.Account, AutoTrigger, dryRun: false, cancellationToken);
-            if (result.IsFailure)
+            Result<SideSwitchPlan, SideSwitchFailure> planned = await PlanAsync(
+                target, null, holder.Account, AutoTrigger, cancellationToken);
+            SideSwitchFailure? failure = planned.IsFailure
+                ? planned.Error
+                : await ApplyPlanAsync(planned.Value, holder.Account, cancellationToken);
+            if (failure is not null)
             {
-                PublishFailure(target, holder.Account, result.Error.Refusal);
+                PublishFailure(target, holder.Account, failure.Refusal);
             }
         }
         finally
@@ -158,8 +161,16 @@ internal sealed class LocalAutoRotator(
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            return await SwitchUnderGateAsync(
-                target, requested, null, isMcp ? McpTrigger : "smart_switch", dryRun, cancellationToken);
+            Result<SideSwitchPlan, SideSwitchFailure> planned = await PlanAsync(
+                target, requested, null, isMcp ? McpTrigger : "smart_switch", cancellationToken);
+            if (dryRun || planned.IsFailure)
+            {
+                return planned;
+            }
+
+            return await ApplyPlanAsync(planned.Value, expected: null, cancellationToken) is SideSwitchFailure failure
+                ? Result<SideSwitchPlan, SideSwitchFailure>.Failure(failure)
+                : planned;
         }
         finally
         {
@@ -167,12 +178,11 @@ internal sealed class LocalAutoRotator(
         }
     }
 
-    private async Task<Result<SideSwitchPlan, SideSwitchFailure>> SwitchUnderGateAsync(
+    private async Task<Result<SideSwitchPlan, SideSwitchFailure>> PlanAsync(
         TargetId target,
         AccountEmail? requested,
         AccountEmail? expected,
         string trigger,
-        bool dryRun,
         CancellationToken cancellationToken)
     {
         PeerTelemetrySnapshot local = await switches.ReadLocalAsync(cancellationToken);
@@ -193,7 +203,7 @@ internal sealed class LocalAutoRotator(
 
         IReadOnlyList<FleetHolder> holders = await fleet.Holders.ReadActiveHoldersAsync(cancellationToken);
         Roster roster = await fleet.Roster.ReadAsync(cancellationToken);
-        LocalAutomationOptions policy = runtime.LocalAutomation;
+        LocalAutomationOptions policy = fleet.Runtime.LocalAutomation;
         ProactiveSelectionResult selection = SelectTarget(
             roster, holders, AvailableAccounts(local, target, here), requested, policy);
         if (selection.TargetAccount is not AccountEmail account)
@@ -201,24 +211,18 @@ internal sealed class LocalAutoRotator(
             return Refuse(Exhausted, selection.Reason);
         }
 
-        SideSwitchPlan plan = new(target, account, previous, trigger);
-        if (!dryRun && await ApplyPlanAsync(plan, expected, cancellationToken) is SideSwitchFailure failure)
-        {
-            return Result<SideSwitchPlan, SideSwitchFailure>.Failure(failure);
-        }
-
-        return Result<SideSwitchPlan, SideSwitchFailure>.Success(plan);
+        return Result<SideSwitchPlan, SideSwitchFailure>.Success(new SideSwitchPlan(target, account, previous, trigger));
     }
 
     private Task<SideSwitchFailure?> ApplyPlanAsync(SideSwitchPlan plan, AccountEmail? expected, CancellationToken cancellationToken)
     {
-        LocalAutomationOptions policy = runtime.LocalAutomation;
+        LocalAutomationOptions policy = fleet.Runtime.LocalAutomation;
         if (plan.Trigger == McpTrigger && !policy.AllowMcpLocalSwitch)
         {
             return Task.FromResult<SideSwitchFailure?>(new(McpDisabled, "MCP switching was disabled before the switch could run."));
         }
 
-        bool remote = plan.Target.Machine != runtime.Machine.Id;
+        bool remote = plan.Target.Machine != fleet.Runtime.Machine.Id;
         if (remote && RemoteSide(plan.Target) is null)
         {
             return Task.FromResult<SideSwitchFailure?>(new("SideOffline", "The side is no longer online or authorized for switching."));
@@ -251,7 +255,7 @@ internal sealed class LocalAutoRotator(
 
         return ProactiveRotationPolicy.SelectLocalTarget(new LocalSelectionRequest(
             candidates, holders, now, policy.FiveHourThresholdPercent, policy.SevenDayThresholdPercent,
-            BurnPolicy: new BurnPolicy(BurnNowWindowHours: runtime.CiAutomation.BurnNowWindowHours)));
+            BurnPolicy: new BurnPolicy(BurnNowWindowHours: fleet.Runtime.CiAutomation.BurnNowWindowHours)));
     }
 
     private HashSet<string> AvailableAccounts(PeerTelemetrySnapshot local, TargetId target, bool here)
@@ -267,7 +271,7 @@ internal sealed class LocalAutoRotator(
 
     private PeerSideTelemetry? RemoteSide(TargetId target)
     {
-        if (runtime.SyncPaused
+        if (fleet.Runtime.SyncPaused
             || fleet.Peers.ForMachine(target.Machine) is not { Paused: false, Policy.Scope: PeerScope.FullOperator } peer
             || fleet.Telemetry.TryGet(target.Machine) is not { Online: true } snapshot
             || !peer.Policy.IsOutboundSideAuthorized(target.Side, snapshot.Sides.Select(static side => side.Side)))

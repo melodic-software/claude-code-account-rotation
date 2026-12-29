@@ -62,28 +62,24 @@ internal sealed partial class WslSwitch : IDisposable
     private readonly AppTelemetry? _telemetry;
 
     public WslSwitch(
-        PeerRegistry peers,
-        FileSystemCredentialPairStore pairs,
+        WslHandOffServices handOff,
         AccountFiles files,
         SwitchGuards guards,
-        WslSwitchJournals journals,
         ILogger<WslSwitch> logger,
         AppTelemetry? telemetry = null)
     {
-        ArgumentNullException.ThrowIfNull(peers);
-        ArgumentNullException.ThrowIfNull(pairs);
+        ArgumentNullException.ThrowIfNull(handOff);
         ArgumentNullException.ThrowIfNull(files);
         ArgumentNullException.ThrowIfNull(guards);
-        ArgumentNullException.ThrowIfNull(journals);
         ArgumentNullException.ThrowIfNull(logger);
-        _peers = peers;
-        _pairs = pairs;
+        _peers = handOff.Peers;
+        _pairs = handOff.Pairs;
         _profiles = files.Profiles;
         _stateFile = files.StateFile;
         _slots = files.Slots;
         _recovery = files.Recovery;
-        _journal = journals.HandOff;
-        _windowsJournal = journals.Windows;
+        _journal = handOff.Journals.HandOff;
+        _windowsJournal = handOff.Journals.Windows;
         _logins = guards.Logins;
         _policyReader = guards.PolicyReader;
         _quota = guards.Quota;
@@ -192,7 +188,7 @@ internal sealed partial class WslSwitch : IDisposable
         }
 
         Result<WslSwitchJournalEntry, SwitchRefusal> claimed = await ClaimAsync(
-            peer, dashboard.Value, target, quarantineForeignFamily, expected, cancellationToken);
+            peer, dashboard.Value, new WslSwitchRequest(target, quarantineForeignFamily, expected), cancellationToken);
         if (claimed.IsFailure)
         {
             LogRefused(side.Value, named, claimed.Error);
@@ -541,9 +537,7 @@ internal sealed partial class WslSwitch : IDisposable
     private async Task<Result<WslSwitchJournalEntry, SwitchRefusal>> ClaimAsync(
         Peer peer,
         PeerDashboard remote,
-        AccountEmail? target,
-        bool quarantineForeignFamily,
-        AccountEmail? expected,
+        WslSwitchRequest request,
         CancellationToken cancellationToken)
     {
         IDisposable? permit = null;
@@ -563,7 +557,7 @@ internal sealed partial class WslSwitch : IDisposable
                 return Refuse(SwitchRefusal.RefreshInProgress);
             }
 
-            Result<WslSwitchJournalEntry, SwitchRefusal> planned = await PlanAsync(peer, remote, target, quarantineForeignFamily, expected, cancellationToken);
+            Result<WslSwitchJournalEntry, SwitchRefusal> planned = await PlanAsync(peer, remote, request, cancellationToken);
             if (planned.IsFailure)
             {
                 return planned;

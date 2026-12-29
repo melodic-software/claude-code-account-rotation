@@ -138,7 +138,7 @@ internal static class SessionFamilyEndpoints
         WindowsHold hold = await new WindowsHoldResolver(services.Profiles, services.LiveOwner, services.Slots.LocalMachine)
             .ReadAsync(services.StateFile, services.Pairs, cancellationToken);
         bool hasCredentials = ProfileFolderStore.HasCredentials(slot.Path);
-        SlotSnapshot? snapshot = await services.Slots.ReadAsync(slot.Account, slot.Path, hasCredentials, hold, cancellationToken, slot.Family);
+        SlotSnapshot? snapshot = await services.Slots.ReadAsync(slot.Account, slot.Path, hasCredentials, hold, cancellationToken);
         if ((hold.Account == slot.Account && hold.EffectiveSessionFamily == slot.Family)
             || snapshot is { State: SlotState.HeldHere or SlotState.HeldElsewhere }
             || File.Exists(HolderRecordFile.PathIn(slot.Path)))

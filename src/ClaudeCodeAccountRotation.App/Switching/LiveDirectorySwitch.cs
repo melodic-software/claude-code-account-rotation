@@ -47,7 +47,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     private readonly StaleIdentityRepair _repair;
 
     public LiveDirectorySwitch(
-        ICredentialPairStore pairs,
         AccountFiles files,
         SwitchGuards guards,
         SwitchJournal journal,
@@ -56,7 +55,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     {
         ArgumentNullException.ThrowIfNull(files);
         ArgumentNullException.ThrowIfNull(guards);
-        _pairs = pairs;
+        _pairs = files.Pairs;
         _stateFile = files.StateFile;
         _profiles = files.Profiles;
         _slots = files.Slots;
@@ -79,13 +78,14 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             _gate,
             _stateFile,
             _owner,
-            async cancellationToken => (await pairs.ReadLiveAsync(cancellationToken))?.Fingerprint,
-            async (owner, cancellationToken) =>
-            {
-                string folder = Path.Combine(_options.ProfilesRoot, ProfileFolderName.FromEmail(owner));
-                return Directory.Exists(folder) ? await _profiles.ReadAccountAsync(folder, cancellationToken) : null;
-            },
-            transactionOpen: _ => Task.FromResult(_peerPendingPatch.Exists),
+            new LiveIdentityReads(
+                async cancellationToken => (await _pairs.ReadLiveAsync(cancellationToken))?.Fingerprint,
+                async (owner, cancellationToken) =>
+                {
+                    string folder = Path.Combine(_options.ProfilesRoot, ProfileFolderName.FromEmail(owner));
+                    return Directory.Exists(folder) ? await _profiles.ReadAccountAsync(folder, cancellationToken) : null;
+                },
+                TransactionOpen: _ => Task.FromResult(_peerPendingPatch.Exists)),
             logger);
     }
 

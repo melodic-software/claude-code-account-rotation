@@ -308,7 +308,7 @@ internal static partial class RosterEndpoints
         {
             string slotPath = SessionFamilyStore.SlotPathFor(folder, familyId);
             bool holdsPair = ProfileFolderStore.HasCredentials(slotPath);
-            if (await slots.ReadAsync(target, slotPath, holdsPair, new WindowsHold(null, null), cancellationToken, familyId)
+            if (await slots.ReadAsync(target, slotPath, holdsPair, new WindowsHold(null, null), cancellationToken)
                 is { State: SlotState.HeldElsewhere or SlotState.InTransit })
             {
                 return Refused(

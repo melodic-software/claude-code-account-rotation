@@ -30,8 +30,8 @@ public sealed partial class LiveDirectorySwitchTests
             NoLoginsRunning runner = new();
             App.Adapters.Platform.ManagedLoginPolicyReader policy = new(Path.Combine(_root, "managed-settings.json"), static () => null, static () => null);
             LiveDirectorySwitch switcher = new(
-                store,
                 new AccountFiles(
+                    store,
                     folders,
                     new ClaudeStateFile(_stateFilePath),
                     new SharedStoreSlots(profilesRoot, enabled: false, _gate, runner, NullLogger<SharedStoreSlots>.Instance),

@@ -163,8 +163,8 @@ public sealed class ReleaseShapeReaderTests : IDisposable
         NoLoginsRunning logins = new();
         ManagedLoginPolicyReader policy = new(Path.Combine(_root, "managed-settings.json"), static () => null, static () => null);
         LiveDirectorySwitch repair = new(
-            pairs,
             new AccountFiles(
+                pairs,
                 folders,
                 new ClaudeStateFile(stateFilePath),
                 new SharedStoreSlots(profilesRoot, enabled: false, _gate, logins, NullLogger<SharedStoreSlots>.Instance),

@@ -66,9 +66,7 @@ internal sealed class FollowerRoots : IDisposable
 
     public ImportReconciler Reconciler(SwitchOptions? options = null) => new(
         options ?? Options(),
-        Pairs(),
-        Journal(),
-        StateFile(),
+        new FollowerFiles(Pairs(), Journal(), StateFile()),
         Clock,
         NullLogger<ImportReconciler>.Instance);
 
@@ -83,11 +81,9 @@ internal sealed class FollowerRoots : IDisposable
     {
         SwitchOptions resolved = options ?? Options();
         return new FollowerImport(
-            resolved,
             new FollowerFiles(Pairs(), journal ?? Journal(), stateFile ?? StateFile()),
+            new FollowerGuards(gate ?? Gate, resolved, Clock),
             Reconciler(resolved),
-            gate ?? Gate,
-            Clock,
             NullLogger<FollowerImport>.Instance)
         {
             CommitBudget = commitBudget ?? TimeSpan.FromSeconds(20),

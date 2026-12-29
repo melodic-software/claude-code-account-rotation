@@ -698,12 +698,10 @@ public sealed class CrossOsFleetDecouplingTests
             ApiKeyAutoRotation: null), Token);
 
         DashboardAssembler assembler = new(
-            factory.Services.GetRequiredService<ICredentialPairStore>(),
             factory.Services.GetRequiredService<AccountFiles>(),
             factory.Services.GetRequiredService<SwitchGuards>(),
-            factory.Services.GetRequiredService<DashboardFigures>() with { ApiKeyAutoRotation = null, CiLaneAttribution = null },
+            factory.Services.GetRequiredService<DashboardFigures>() with { ApiKeyAutoRotation = null, CiLaneAttribution = null, Fleet = new DashboardFleet(PeerTelemetry: cache) },
             factory.Services.GetRequiredService<DashboardSwitches>(),
-            new DashboardFleet(PeerTelemetry: cache),
             NullLogger<DashboardAssembler>.Instance);
 
         DashboardView view = await assembler.AssembleAsync(Token);

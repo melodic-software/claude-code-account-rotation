@@ -371,7 +371,6 @@ public sealed class ParkedFamilyHandoffTests
 
         ParkedFamilyHandover restartedDesktopHandoff = new(
             mesh.Desktop.Services.GetRequiredService<HandoffChannel>(),
-            mesh.Desktop.Services.GetRequiredService<ICredentialPairStore>(),
             mesh.Desktop.Services.GetRequiredService<SessionFamilyStore>(),
             mesh.Desktop.Services.GetRequiredService<AccountFiles>(),
             mesh.Desktop.Services.GetRequiredService<SwitchGuards>(),

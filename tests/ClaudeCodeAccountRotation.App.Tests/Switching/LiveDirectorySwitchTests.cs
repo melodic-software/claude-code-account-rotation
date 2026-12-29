@@ -115,8 +115,8 @@ public sealed partial class LiveDirectorySwitchTests : IDisposable
         ILoginSessionRunner runner = logins ?? new NoLoginsRunning();
         App.Adapters.Platform.ManagedLoginPolicyReader policy = new(Path.Combine(_root, "managed-settings.json"), static () => null, static () => null);
         return new LiveDirectorySwitch(
-            store,
             new AccountFiles(
+                store,
                 folders,
                 new ClaudeStateFile(_stateFilePath),
                 new SharedStoreSlots(_profilesRoot, sharedStore, _gate, runner, NullLogger<SharedStoreSlots>.Instance),

@@ -64,8 +64,7 @@ internal sealed partial class PeerSynchronizer : IDisposable
         PeerSyncStores stores,
         TimeProvider clock,
         ILogger<PeerSynchronizer> logger,
-        AppTelemetry? telemetry = null,
-        AppEventBus? eventBus = null)
+        PeerSyncObservers? observers = null)
     {
         ArgumentNullException.ThrowIfNull(mesh);
         ArgumentNullException.ThrowIfNull(stores);
@@ -82,8 +81,8 @@ internal sealed partial class PeerSynchronizer : IDisposable
         _localSources = stores.LocalSources;
         _clock = clock;
         _logger = logger;
-        _telemetry = telemetry;
-        _eventBus = eventBus;
+        _telemetry = observers?.Telemetry;
+        _eventBus = observers?.EventBus;
     }
 
     internal int MaxLaneHistoryBatchBytes { get; init; } = MaxSyncPayloadBytes;
@@ -128,10 +127,7 @@ internal sealed partial class PeerSynchronizer : IDisposable
 
         (JsonObject responseObj, _) = await BuildSyncPayloadAsync(
             laneHistoryOnly,
-            outboundSince: wantSince,
-            outboundAfterKey: wantAfterKey,
-            wantSince: null,
-            wantAfterKey: null,
+            new PeerSyncCursor(OutboundCursor: wantSince, OutboundAfterKey: wantAfterKey),
             cancellationToken);
 
         if (PeerPayloadSanitizer.ContainsForbiddenSecretKey(responseObj))
@@ -290,10 +286,7 @@ internal sealed partial class PeerSynchronizer : IDisposable
         PeerSyncCursor cursor = await _cursors.GetAsync(peer.Machine, cancellationToken);
         (JsonObject requestObj, LaneHistoryBatch outboundBatch) = await BuildSyncPayloadAsync(
             laneHistoryOnly,
-            outboundSince: cursor.OutboundCursor,
-            outboundAfterKey: cursor.OutboundAfterKey,
-            wantSince: cursor.InboundCursor,
-            wantAfterKey: cursor.InboundAfterKey,
+            cursor,
             cancellationToken);
 
         if (PeerPayloadSanitizer.ContainsForbiddenSecretKey(requestObj))
@@ -475,12 +468,10 @@ internal sealed partial class PeerSynchronizer : IDisposable
 
     private async Task<(JsonObject Payload, LaneHistoryBatch Batch)> BuildSyncPayloadAsync(
         bool laneHistoryOnly,
-        DateTimeOffset? outboundSince,
-        string? outboundAfterKey,
-        DateTimeOffset? wantSince,
-        string? wantAfterKey,
+        PeerSyncCursor cursor,
         CancellationToken cancellationToken)
     {
+        (DateTimeOffset? outboundSince, string? outboundAfterKey, DateTimeOffset? wantSince, string? wantAfterKey) = cursor;
         JsonObject payload = new()
         {
             ["protocolVersion"] = ProtocolVersion.Current.Value,

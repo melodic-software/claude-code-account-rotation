@@ -441,6 +441,7 @@ internal static partial class AppComposition
         services.AddSingleton(new WslSwitchJournal(configuration.AppDataDirectory));
         services.AddSingleton(new RemoteSwitchJournal(configuration.AppDataDirectory));
         services.AddSingleton<WslSwitchJournals>();
+        services.AddSingleton<WslHandOffServices>();
         services.AddSingleton<WslSwitch>();
         services.AddSingleton(provider => new WslReconciliationScheduler(
             provider.GetRequiredService<WslSwitch>(),
@@ -719,6 +720,7 @@ internal static partial class AppComposition
             configuration.LiveConfigDirectory,
             provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<FollowerFiles>();
+        services.AddSingleton<FollowerGuards>();
         services.AddSingleton<ImportReconciler>();
         services.AddSingleton<FollowerImport>();
         services.AddSingleton<IStaleIdentityRepair>(static provider => provider.GetRequiredService<FollowerImport>());
@@ -788,7 +790,7 @@ internal static partial class AppComposition
         services.AddSingleton<RefreshCalls>();
         services.AddSingleton<RefreshRecords>();
         services.AddSingleton<RefreshGate>();
-        services.AddSingleton<RefreshPeers>();
+        services.AddSingleton<FleetPeers>();
         services.AddSingleton<QuotaRefresh>();
     }
 
