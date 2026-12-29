@@ -1,4 +1,5 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
@@ -10,12 +11,73 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Accounts;
 
-internal sealed partial class CiFailoverRunner
+internal sealed record ResolvedRoleTarget(
+    CiRole Role,
+    CiRoleAssignment Assignment,
+    IReadOnlyList<RosterEntry> Holders)
 {
-    public async Task<AccountEmail?> SelectNextCiAccountAsync(CiAccountSearch search, CancellationToken cancellationToken) =>
-        (await SelectCiTargetAsync(search, Policy, allowOverlapFallback: false, sourceWorstUsedPercent: null, cancellationToken)).TargetAccount;
+    public ResolvedRoleTarget MergedWith(RosterEntry holder, CiRoleAssignment assignment) => this with
+    {
+        Assignment = Assignment with
+        {
+            TokenSetOn = Assignment.TokenSetOn ?? assignment.TokenSetOn,
+            TokenSetAt = Assignment.TokenSetAt ?? assignment.TokenSetAt,
+            KeySetOn = Assignment.KeySetOn ?? assignment.KeySetOn,
+            KeySetAt = Assignment.KeySetAt ?? assignment.KeySetAt,
+        },
+        Holders = Holders.Any(held => held.Email == holder.Email) ? Holders : [.. Holders, holder],
+    };
+}
 
-    private async Task<ProactiveSelectionResult> SelectCiTargetAsync(
+internal sealed record RotationContext(
+    SmartRotateRequest Request,
+    string Trigger,
+    CiAutomationOptions Policy,
+    CiAccountSearch Search,
+    WriteKeying Keying)
+{
+    public bool IsAutoFailover => string.Equals(Trigger, CiFailoverRunner.AutoFailoverTrigger, StringComparison.Ordinal);
+
+    public bool MayWriteToken(ResolvedRoleTarget target) => Request.AllowTokenWrites && target.Assignment.HasToken;
+
+    public bool MayWriteKey(ResolvedRoleTarget target) =>
+        Request.AllowKeyWrites && target.Assignment.HasKey && Keying.IsKeyed(target.Role) && target.Role.KeySecret is not null;
+}
+
+internal sealed record RotationPlan(
+    IReadOnlyList<ResolvedRoleTarget> Targets,
+    IReadOnlyList<string> RolePrefixes,
+    bool WritesToken,
+    IReadOnlySet<CiRole> KeyRoles);
+
+internal sealed record RotationChoice(AccountEmail Email, bool UsedOverlapFallback, string? SelectionReason = null);
+
+internal sealed record RotationDestination(
+    RosterEntry Account,
+    string? Token,
+    string? Key,
+    bool UsedOverlapFallback,
+    string? SelectionReason = null);
+
+internal sealed record RotationWriteOutcome(
+    IReadOnlyList<string> RotatedRoles,
+    IReadOnlyList<string> SkippedRoles,
+    int Failed,
+    bool RateLimited);
+
+internal sealed partial class CiFailoverExecutor(
+    FleetRuntimeConfig runtimeConfig,
+    CiSecretServices ci,
+    CiFailoverSignals signals,
+    ILogger logger)
+{
+    private readonly ILogger _logger = logger;
+    private readonly Dictionary<CiRole, DateTimeOffset> _overlapCooldowns = [];
+
+    public async Task<AccountEmail?> SelectNextCiAccountAsync(CiAccountSearch search, CancellationToken cancellationToken) =>
+        (await SelectCiTargetAsync(search, runtimeConfig.CiAutomation, allowOverlapFallback: false, sourceWorstUsedPercent: null, cancellationToken)).TargetAccount;
+
+    public async Task<ProactiveSelectionResult> SelectCiTargetAsync(
         CiAccountSearch search,
         CiAutomationOptions policy,
         bool allowOverlapFallback,
@@ -53,34 +115,23 @@ internal sealed partial class CiFailoverRunner
             SourceWorstUsedPercent: sourceWorstUsedPercent));
     }
 
-    private async Task<bool> HasUsableTokenAsync(RosterEntry entry, CiAccountSearch search, CancellationToken cancellationToken)
+    public void ApplyOverlapCooldown(RotationContext context, List<ResolvedRoleTarget> targets, List<string> skipped)
     {
-        bool recorded = entry.CiTokenStoredOn is not null;
-        return recorded && search.RequireToken
-            ? await IsStoredAsync(SecretKind.CiToken, entry.Email, cancellationToken)
-            : recorded;
-    }
-
-    private async Task<bool> HasUsableKeyAsync(RosterEntry entry, CiAccountSearch search, CancellationToken cancellationToken)
-    {
-        bool recorded = entry.ConsoleApiKeySetOn is not null;
-        if (!recorded || !search.RequireKey)
+        if (!context.IsAutoFailover || _overlapCooldowns.Count == 0)
         {
-            return recorded;
+            return;
         }
 
-        ExtraUsageState? extraUsage = ci.Quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
-        return ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, search).Eligible
-            && await IsStoredAsync(SecretKind.ConsoleApiKey, entry.Email, cancellationToken);
+        foreach (CiRole role in _overlapCooldowns.Where(pair => pair.Value <= context.Search.Now).Select(static pair => pair.Key).ToList())
+        {
+            _overlapCooldowns.Remove(role);
+        }
+
+        skipped.AddRange(targets.Where(target => _overlapCooldowns.ContainsKey(target.Role)).Select(static target => target.Role.Prefix));
+        targets.RemoveAll(target => _overlapCooldowns.ContainsKey(target.Role));
     }
 
-    private async Task<bool> IsStoredAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
-    {
-        Result<string?, string> read = await ci.Store.ReadAsync(kind, email, cancellationToken);
-        return read.IsSuccess && !string.IsNullOrWhiteSpace(read.Value);
-    }
-
-    private List<ResolvedRoleTarget> ResolveTargetRoles(
+    public List<ResolvedRoleTarget> ResolveTargetRoles(
         Roster roster,
         SmartRotateRequest request,
         CiAutomationOptions policy,
@@ -121,15 +172,7 @@ internal sealed partial class CiFailoverRunner
         return targets;
     }
 
-    private bool IsPastLimit(RosterEntry entry, CiAutomationOptions policy, DateTimeOffset now) =>
-        ApiCreditPool.IsExhausted(entry, now)
-        || ProactiveRotationPolicy.EvaluateThreshold(
-            ci.Quota.MergedLimitsFor(entry.Email),
-            now,
-            policy.EffectiveFiveHourThresholdPercent,
-            policy.EffectiveSevenDayThresholdPercent) is not null;
-
-    private async Task<(HashSet<string> RunningOrgs, bool RateLimited, string? Error)> CheckAutoFailoverCostGatesAsync(
+    public async Task<(HashSet<string> RunningOrgs, bool RateLimited, string? Error)> CheckAutoFailoverCostGatesAsync(
         IEnumerable<CiRole> keyRoles,
         CancellationToken cancellationToken)
     {
@@ -174,29 +217,7 @@ internal sealed partial class CiFailoverRunner
         return (runningOrgs, false, firstError);
     }
 
-    private async Task<Result<Unit, GhApiFailure>> ConfirmCostGateRunningAsync(string organization)
-    {
-        ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
-        Result<string?, GhApiFailure> read = await ci.Reader.GetVariableAsync(
-            GitHubScopeTarget.Organization(organization),
-            costGate.Name,
-            CancellationToken.None);
-        if (read.IsFailure)
-        {
-            return Result<Unit, GhApiFailure>.Failure(read.Error with
-            {
-                Message = read.Error.RateLimited
-                    ? ICiSecretWriter.RateLimitMessage
-                    : $"{costGate.Name} could not be read before key write.",
-            });
-        }
-
-        return costGate.IsRunning(read.Value)
-            ? Result<Unit, GhApiFailure>.Success(Unit.Value)
-            : Result<Unit, GhApiFailure>.Failure(new GhApiFailure($"{costGate.Name} is no longer true (fail-closed).", RateLimited: false));
-    }
-
-    private async Task<RotationWriteOutcome> ExecuteWritesAsync(
+    public async Task<RotationWriteOutcome> ExecuteWritesAsync(
         RotationContext context,
         RotationPlan plan,
         RotationDestination destination,
@@ -248,6 +269,63 @@ internal sealed partial class CiFailoverRunner
 
         List<string> rotatedRoles = [.. batch.Sent.Select(static sent => sent.Item.Role.Prefix).Distinct(StringComparer.OrdinalIgnoreCase)];
         return new RotationWriteOutcome(rotatedRoles, skipped, batch.Failed.Count + prepareFailures, batch.RateLimited);
+    }
+
+    private async Task<bool> HasUsableTokenAsync(RosterEntry entry, CiAccountSearch search, CancellationToken cancellationToken)
+    {
+        bool recorded = entry.CiTokenStoredOn is not null;
+        return recorded && search.RequireToken
+            ? await IsStoredAsync(SecretKind.CiToken, entry.Email, cancellationToken)
+            : recorded;
+    }
+
+    private async Task<bool> HasUsableKeyAsync(RosterEntry entry, CiAccountSearch search, CancellationToken cancellationToken)
+    {
+        bool recorded = entry.ConsoleApiKeySetOn is not null;
+        if (!recorded || !search.RequireKey)
+        {
+            return recorded;
+        }
+
+        ExtraUsageState? extraUsage = ci.Quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
+        return ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, search).Eligible
+            && await IsStoredAsync(SecretKind.ConsoleApiKey, entry.Email, cancellationToken);
+    }
+
+    private async Task<bool> IsStoredAsync(SecretKind kind, AccountEmail email, CancellationToken cancellationToken)
+    {
+        Result<string?, string> read = await ci.Store.ReadAsync(kind, email, cancellationToken);
+        return read.IsSuccess && !string.IsNullOrWhiteSpace(read.Value);
+    }
+
+    private bool IsPastLimit(RosterEntry entry, CiAutomationOptions policy, DateTimeOffset now) =>
+        ApiCreditPool.IsExhausted(entry, now)
+        || ProactiveRotationPolicy.EvaluateThreshold(
+            ci.Quota.MergedLimitsFor(entry.Email),
+            now,
+            policy.EffectiveFiveHourThresholdPercent,
+            policy.EffectiveSevenDayThresholdPercent) is not null;
+
+    private async Task<Result<Unit, GhApiFailure>> ConfirmCostGateRunningAsync(string organization)
+    {
+        ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
+        Result<string?, GhApiFailure> read = await ci.Reader.GetVariableAsync(
+            GitHubScopeTarget.Organization(organization),
+            costGate.Name,
+            CancellationToken.None);
+        if (read.IsFailure)
+        {
+            return Result<Unit, GhApiFailure>.Failure(read.Error with
+            {
+                Message = read.Error.RateLimited
+                    ? ICiSecretWriter.RateLimitMessage
+                    : $"{costGate.Name} could not be read before key write.",
+            });
+        }
+
+        return costGate.IsRunning(read.Value)
+            ? Result<Unit, GhApiFailure>.Success(Unit.Value)
+            : Result<Unit, GhApiFailure>.Failure(new GhApiFailure($"{costGate.Name} is no longer true (fail-closed).", RateLimited: false));
     }
 
     private async Task<Result<List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, string Value)>, GhApiFailure>> PrepareRoleWritesAsync(
@@ -355,9 +433,6 @@ internal sealed partial class CiFailoverRunner
         ci.Marks.Start(batch.Sent.Where(static sent => sent.Item.IsKey).Select(static sent => sent.Item.Role.KeySecret).OfType<CiTokenSecret>().ToList(), batch.RateLimited);
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Smart rotate failed to write secret for role {Role} ({Account})")]
-    private partial void LogSmartRotateWriteFailed(string role, string account);
-
     private static bool MatchesRoleRequest(
         CiRole role,
         HashSet<CiRole>? exactRoles,
@@ -379,57 +454,6 @@ internal sealed partial class CiFailoverRunner
             || requestedPrefixes.Contains(role.TokenSecret.Name);
     }
 
-    private sealed record ResolvedRoleTarget(
-        CiRole Role,
-        CiRoleAssignment Assignment,
-        IReadOnlyList<RosterEntry> Holders)
-    {
-        public ResolvedRoleTarget MergedWith(RosterEntry holder, CiRoleAssignment assignment) => this with
-        {
-            Assignment = Assignment with
-            {
-                TokenSetOn = Assignment.TokenSetOn ?? assignment.TokenSetOn,
-                TokenSetAt = Assignment.TokenSetAt ?? assignment.TokenSetAt,
-                KeySetOn = Assignment.KeySetOn ?? assignment.KeySetOn,
-                KeySetAt = Assignment.KeySetAt ?? assignment.KeySetAt,
-            },
-            Holders = Holders.Any(held => held.Email == holder.Email) ? Holders : [.. Holders, holder],
-        };
-    }
-
-    private sealed record RotationContext(
-        SmartRotateRequest Request,
-        string Trigger,
-        CiAutomationOptions Policy,
-        CiAccountSearch Search,
-        WriteKeying Keying)
-    {
-        public bool IsAutoFailover => string.Equals(Trigger, AutoFailoverTrigger, StringComparison.Ordinal);
-
-        public bool MayWriteToken(ResolvedRoleTarget target) => Request.AllowTokenWrites && target.Assignment.HasToken;
-
-        public bool MayWriteKey(ResolvedRoleTarget target) =>
-            Request.AllowKeyWrites && target.Assignment.HasKey && Keying.IsKeyed(target.Role) && target.Role.KeySecret is not null;
-    }
-
-    private sealed record RotationPlan(
-        IReadOnlyList<ResolvedRoleTarget> Targets,
-        IReadOnlyList<string> RolePrefixes,
-        bool WritesToken,
-        IReadOnlySet<CiRole> KeyRoles);
-
-    private sealed record RotationChoice(AccountEmail Email, bool UsedOverlapFallback, string? SelectionReason = null);
-
-    private sealed record RotationDestination(
-        RosterEntry Account,
-        string? Token,
-        string? Key,
-        bool UsedOverlapFallback,
-        string? SelectionReason = null);
-
-    private sealed record RotationWriteOutcome(
-        IReadOnlyList<string> RotatedRoles,
-        IReadOnlyList<string> SkippedRoles,
-        int Failed,
-        bool RateLimited);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Smart rotate failed to write secret for role {Role} ({Account})")]
+    private partial void LogSmartRotateWriteFailed(string role, string account);
 }

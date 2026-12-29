@@ -1,20 +1,14 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.Http;
-using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota.State;
-using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
-using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
-using ClaudeCodeAccountRotation.Core.Routing;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Logging;
 
@@ -22,16 +16,6 @@ namespace ClaudeCodeAccountRotation.App.Quota;
 
 internal sealed partial class QuotaRefresh
 {
-    // The dashboard poll's identity repair also takes this gate, so a zero wait here would skip accounts at random:
-    // https://github.com/melodic-software/claude-code-account-rotation/blob/a04e934036cf31df26fbe8e38bd8a7412f4e11b4/docs/topics/usage-cards/PLAN.md?plain=1#L261-L263
-    private static readonly TimeSpan _defaultGateWait = TimeSpan.FromSeconds(2);
-
-    // Measured on the usage endpoint: about 8 reads in 5 minutes, then a 300 s lockout:
-    // https://github.com/melodic-software/claude-code-account-rotation/blob/a04e934036cf31df26fbe8e38bd8a7412f4e11b4/docs/topics/claude-subscription-rotation/PLAN.md?plain=1#L48
-    private static readonly TimeSpan _lockoutFloor = TimeSpan.FromSeconds(300);
-
-    private static readonly TimeSpan _spacing = TimeSpan.FromSeconds(1);
-
     internal const int BadRequestsBeforeDead = 3;
 
     internal static readonly TimeSpan BadRequestMarkLifetime = TimeSpan.FromHours(6);
@@ -41,36 +25,11 @@ internal sealed partial class QuotaRefresh
     private static readonly TimeSpan[] _writeBackBackoff =
         [TimeSpan.FromMilliseconds(250), TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(1)];
 
-    private readonly ICredentialPairStore _pairs;
-    private readonly ProfileFolderStore _profiles;
-    private readonly RosterFile _rosterFile;
-    private readonly ClaudeStateFile _stateFile;
-    private readonly IStaleIdentityRepair _executor;
-    private readonly Func<IUsageEndpointClient> _usage;
-    private readonly Func<ITokenRefreshClient> _tokens;
-    private readonly RefreshBudget _budget;
-    private readonly QuotaState _state;
-    private readonly UsageSnapshotCache _cache;
-    private readonly CredentialMutationGate _gate;
-    private readonly ILoginSessionRunner _logins;
-    private readonly RecoveryFiles _recovery;
-    private readonly SharedStoreSlots _slots;
-    private readonly TimeProvider _timeProvider;
-    private readonly Func<TimeSpan, CancellationToken, Task> _pace;
+    private readonly QuotaRefreshContext _context;
+    private readonly QuotaRefreshTelemetry _telemetry;
+    private readonly QuotaRefreshCandidateSelector _candidates;
+    private readonly QuotaRefreshRemoteReader _remote;
     private readonly ILogger<QuotaRefresh> _logger;
-    private readonly TimeSpan _gateWait;
-    private readonly PeerRegistry? _peers;
-    private readonly UsageAlertNotifier? _notifier;
-    private readonly ILiveUsageReader? _liveUsage;
-    private readonly LiveOwnerRecord? _liveOwner;
-    private readonly IPeerTransport? _peerTransport;
-    private readonly RemotePeerRegistry? _remotePeers;
-    private readonly PeerTelemetryCache? _peerTelemetry;
-    private readonly FleetRuntimeConfig? _fleetRuntimeConfig;
-    private readonly AppTelemetry? _telemetry;
-    private readonly AppEventBus? _eventBus;
-    private readonly CiLaneAttributionStore? _attribution;
-    private readonly FleetHolderReader _holderReader;
 
     public QuotaRefresh(
         AccountFiles files,
@@ -84,59 +43,24 @@ internal sealed partial class QuotaRefresh
         ArgumentNullException.ThrowIfNull(records);
         ArgumentNullException.ThrowIfNull(gate);
         ArgumentNullException.ThrowIfNull(logger);
-        FleetPeers peers = calls.Peers ?? new FleetPeers();
-        _pairs = files.Pairs;
-        _profiles = files.Profiles;
-        _stateFile = files.StateFile;
-        _slots = files.Slots;
-        _recovery = files.Recovery;
-        _usage = calls.Usage;
-        _tokens = calls.Tokens;
-        _pace = calls.Pace;
-        _timeProvider = calls.Clock;
-        _liveUsage = calls.LiveUsage;
-        _rosterFile = records.RosterFile;
-        _state = records.State;
-        _cache = records.Cache;
-        _budget = records.Budget;
-        _attribution = records.Attribution;
-        _notifier = records.Notifier;
-        _holderReader = records.HolderReader;
-        _gate = gate.Gate;
-        _logins = gate.Logins;
-        _executor = gate.Repair;
-        _liveOwner = gate.LiveOwner;
-        _gateWait = gate.Wait ?? _defaultGateWait;
-        _peers = peers.Local;
-        _peerTransport = peers.Transport;
-        _remotePeers = peers.Remote;
-        _peerTelemetry = peers.Telemetry;
-        _fleetRuntimeConfig = peers.RuntimeConfig;
         _logger = logger;
-        _telemetry = calls.Telemetry;
-        _eventBus = records.EventBus;
-
-        if (_eventBus is not null)
-        {
-            _rosterFile.AttachEventBus(_eventBus);
-            _state.AttachEventBus(_eventBus);
-        }
-
-        if (_attribution is not null)
-        {
-            _rosterFile.RegisterChangeObserver(OnRosterChangedForAttribution);
-        }
+        _context = new QuotaRefreshContext(files, calls, records, gate, logger);
+        _telemetry = new QuotaRefreshTelemetry(_context);
+        _candidates = new QuotaRefreshCandidateSelector(_context, _telemetry);
+        _remote = new QuotaRefreshRemoteReader(_context, _telemetry, RecordReadAsync);
+        _telemetry.AttachSubscriptions();
     }
 
     public async Task RunAsync(RefreshRequest request, CancellationToken stopping)
     {
         ArgumentNullException.ThrowIfNull(request);
-        using System.Diagnostics.Activity? activity = _telemetry?.StartActivity("quota.refresh_pass");
+        using System.Diagnostics.Activity? activity = _context.Calls.Telemetry?.StartActivity("quota.refresh_pass");
         Dictionary<RefreshOutcomeKind, int> summary = [];
-        bool emitRefreshState = _eventBus is not null && !_state.InProgress;
+        AppEventBus? eventBus = _context.Records.EventBus;
+        bool emitRefreshState = eventBus is not null && !_context.Records.State.InProgress;
         if (emitRefreshState)
         {
-            _ = _eventBus!.Publish(AppEventTypes.RefreshState, new JsonObject
+            _ = eventBus!.Publish(AppEventTypes.RefreshState, new JsonObject
             {
                 ["inProgress"] = true,
             });
@@ -147,8 +71,8 @@ internal sealed partial class QuotaRefresh
             await RunCandidatesAsync(request, summary, stopping);
             if (request.Account is null && request.ActiveAccounts is null && !stopping.IsCancellationRequested)
             {
-                Roster freshRoster = await _rosterFile.ReadAsync(stopping);
-                await RecordAlertsAsync(freshRoster, stopping);
+                Roster freshRoster = await _context.Records.RosterFile.ReadAsync(stopping);
+                await _telemetry.RecordAlertsAsync(freshRoster, stopping);
             }
         }
         catch (OperationCanceledException exception) when (stopping.IsCancellationRequested)
@@ -166,12 +90,12 @@ internal sealed partial class QuotaRefresh
         {
             if (request.IsAll)
             {
-                _state.RecordPassSummary(summary);
+                _context.Records.State.RecordPassSummary(summary);
             }
 
             if (emitRefreshState)
             {
-                _ = _eventBus!.Publish(AppEventTypes.RefreshState, new JsonObject
+                _ = eventBus!.Publish(AppEventTypes.RefreshState, new JsonObject
                 {
                     ["inProgress"] = false,
                 });
@@ -179,64 +103,22 @@ internal sealed partial class QuotaRefresh
         }
     }
 
-    private async Task RunCandidatesAsync(RefreshRequest request, Dictionary<RefreshOutcomeKind, int> summary, CancellationToken stopping)
-    {
-        (IReadOnlyList<Candidate> candidates, Roster roster) = await CandidatesAsync(request, summary, stopping);
-        bool ended = false;
-        bool sentRead = false;
-        foreach (Candidate candidate in candidates)
-        {
-            if (stopping.IsCancellationRequested || (request.ActiveAccounts is not null && ended))
-            {
-                break;
-            }
-
-            if (request.ActiveAccounts is not null && !ActiveRefreshAllowed(roster, candidate))
-            {
-                continue;
-            }
-
-            Turn turn = ended ? new Turn(LockedOut()) : await TurnAsync(candidate, sentRead, stopping);
-            Record(candidate.Email, turn.Outcome, summary);
-            ended |= turn.EndsPass;
-            sentRead |= turn.SentRead;
-        }
-    }
-
-    private bool ActiveRefreshAllowed(Roster roster, Candidate candidate)
-    {
-        RosterEntry? entry = roster.Find(candidate.Email);
-        if (entry is { HasTokenHalf: true })
-        {
-            return _fleetRuntimeConfig?.CiAutomation.ActiveRefreshEnabled == true;
-        }
-
-        if (entry is { BacksCiRole: true })
-        {
-            return _fleetRuntimeConfig?.CiAutomation.ActiveRefreshEnabled == true
-                || (_fleetRuntimeConfig?.LocalAutomation.Enabled == true
-                    && (candidate.IsLive || candidate.Remote is not null || candidate.LiveOnly));
-        }
-
-        return _fleetRuntimeConfig?.LocalAutomation.Enabled == true;
-    }
-
     public async Task<Result<Unit, SwitchRefusal>> RetryPausedLoginAsync(AccountEmail account, CancellationToken cancellationToken)
     {
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-        if (await FindPausedRetryCandidateAsync(account, now, cancellationToken) is not (string slotPath, CredentialPair pair))
+        DateTimeOffset now = _context.Calls.Clock.GetUtcNow();
+        if (await _remote.FindPausedRetryCandidateAsync(account, now, cancellationToken) is not (string slotPath, CredentialPair pair))
         {
             return Result<Unit, SwitchRefusal>.Success(Unit.Value);
         }
 
-        if (!_state.TryBeginRun())
+        if (!_context.Records.State.TryBeginRun())
         {
             return Result<Unit, SwitchRefusal>.Failure(SwitchRefusal.RefreshInProgress);
         }
 
         try
         {
-            if (_state.LockedUntil(now) is not null || !_budget.TryReserve(account))
+            if (_context.Records.State.LockedUntil(now) is not null || !_context.Records.Budget.TryReserve(account))
             {
                 LogPausedRetryNotSent(account.Value, "the request budget or a rate-limit lockout refused it");
                 return Result<Unit, SwitchRefusal>.Failure(SwitchRefusal.LoginRetryNotSent);
@@ -245,7 +127,7 @@ internal sealed partial class QuotaRefresh
             GatedRefresh refreshed = await RefreshUnderGateAsync(account, slotPath, pair);
             if (refreshed.Outcome is null)
             {
-                _state.ClearLoginDead(account, pair.Fingerprint);
+                _context.Records.State.ClearLoginDead(account, pair.Fingerprint);
                 LogPausedRetrySucceeded(account.Value);
                 return Result<Unit, SwitchRefusal>.Success(Unit.Value);
             }
@@ -253,10 +135,10 @@ internal sealed partial class QuotaRefresh
             RefreshOutcome outcome = refreshed.Outcome;
             if (outcome.Kind == RefreshOutcomeKind.Skipped)
             {
-                _budget.Release(account);
+                _context.Records.Budget.Release(account);
             }
 
-            _state.RecordOutcome(account, outcome);
+            _context.Records.State.RecordOutcome(account, outcome);
             switch (outcome.Kind)
             {
                 case RefreshOutcomeKind.LoginDead:
@@ -271,106 +153,75 @@ internal sealed partial class QuotaRefresh
         }
         finally
         {
-            _state.EndRun();
+            _context.Records.State.EndRun();
         }
     }
 
-    private async Task RecordAlertsAsync(Roster roster, CancellationToken stopping)
+    private async Task RunCandidatesAsync(RefreshRequest request, Dictionary<RefreshOutcomeKind, int> summary, CancellationToken stopping)
     {
-        RosterUsage usage = new(
-            roster,
-            _state.MergedLimitsFor,
-            _timeProvider.GetUtcNow(),
-            _state.DisqualifyingFailureFor);
-        IReadOnlyList<UsageAlert> alerts = UsageAlerts.Evaluate(usage);
-        IReadOnlyList<UsageAlert>? previous = _state.Alerts?.Alerts;
-        _state.RecordAlerts(alerts, usage.Now);
-        if (_eventBus is not null && !AlertsEquivalent(previous, alerts))
+        (IReadOnlyList<QuotaRefreshCandidate> candidates, Roster roster) = await _candidates.CandidatesAsync(request, summary, stopping);
+        bool ended = false;
+        bool sentRead = false;
+        foreach (QuotaRefreshCandidate candidate in candidates)
         {
-            _ = _eventBus.Publish(AppEventTypes.AlertsChanged, new JsonObject
+            if (stopping.IsCancellationRequested || (request.ActiveAccounts is not null && ended))
             {
-                ["count"] = alerts.Count,
-            });
-        }
+                break;
+            }
 
-        if (_notifier is not null)
-        {
-            IReadOnlyList<FleetHolder> activeHolders = await _holderReader.ReadActiveHoldersAsync(stopping);
-            await _notifier.NotifyAsync(alerts, usage, stopping, activeHolders, SpareRules);
+            if (request.ActiveAccounts is not null && !_candidates.ActiveRefreshAllowed(roster, candidate))
+            {
+                continue;
+            }
+
+            QuotaRefreshTurn turn = ended ? new QuotaRefreshTurn(_context.LockedOut()) : await TurnAsync(candidate, sentRead, stopping);
+            _telemetry.Record(candidate.Email, turn.Outcome, summary);
+            ended |= turn.EndsPass;
+            sentRead |= turn.SentRead;
         }
     }
 
-    private static bool AlertsEquivalent(IReadOnlyList<UsageAlert>? previous, IReadOnlyList<UsageAlert> current) =>
-        previous is not null && previous.SequenceEqual(current);
-
-    private void OnRosterChangedForAttribution(Roster before, Roster after, bool rolesChanged)
-    {
-        if (!rolesChanged || _attribution is null)
-        {
-            return;
-        }
-
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                await _attribution.HandleRoleTransitionAsync(
-                    before,
-                    after,
-                    email => _state.MergedFor(email)?.Merged ?? _state.LatestFor(email),
-                    CancellationToken.None);
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                LogAttributionTransitionFailed(exception.GetType().Name);
-            }
-        }, CancellationToken.None);
-    }
-
-    private async Task<RefreshTokenFingerprint?> LiveFingerprintAsync(CancellationToken stopping) =>
-        (await _pairs.TryReadLiveAsync(stopping))?.Fingerprint;
-
-    private async Task<Turn> TurnAsync(Candidate candidate, bool sentRead, CancellationToken stopping)
+    private async Task<QuotaRefreshTurn> TurnAsync(QuotaRefreshCandidate candidate, bool sentRead, CancellationToken stopping)
     {
         try
         {
-            DateTimeOffset now = _timeProvider.GetUtcNow();
-            if (_state.LockedUntil(now) is not null)
+            DateTimeOffset now = _context.Calls.Clock.GetUtcNow();
+            if (_context.Records.State.LockedUntil(now) is not null)
             {
-                return new Turn(LockedOut());
+                return new QuotaRefreshTurn(_context.LockedOut());
             }
 
             if (candidate.Remote is Peer remote)
             {
-                return await RemoteReadAsync(candidate, remote, sentRead, stopping);
+                return await _remote.RemoteReadAsync(candidate, remote, sentRead, stopping);
             }
 
             if (candidate.RemoteMeshPeer is RemotePeerConfiguration meshPeer)
             {
-                return await RemoteMeshReadAsync(candidate, meshPeer, sentRead, stopping);
+                return await _remote.RemoteMeshReadAsync(candidate, meshPeer, sentRead, stopping);
             }
 
             if (!candidate.IsLive
                 && candidate.FolderPath is string stranded
-                && _recovery.HasRecoveryFor(stranded)
+                && _context.Files.Recovery.HasRecoveryFor(stranded)
                 && await RestoreUnderGateAsync(stranded) is RefreshOutcome blocked)
             {
-                return new Turn(blocked);
+                return new QuotaRefreshTurn(blocked);
             }
 
             CredentialPair? pair = candidate.IsLive
-                ? await _pairs.ReadLiveAsync(stopping)
-                : await _pairs.ReadParkedAsync(candidate.FolderPath!, stopping);
+                ? await _context.Files.Pairs.ReadLiveAsync(stopping)
+                : await _context.Files.Pairs.ReadParkedAsync(candidate.FolderPath!, stopping);
             if (pair is null)
             {
-                return new Turn(Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin));
+                return new QuotaRefreshTurn(_context.Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin));
             }
 
-            if (!candidate.IsLive && _state.IsLoginDead(candidate.Email, pair.Fingerprint, now))
+            if (!candidate.IsLive && _context.Records.State.IsLoginDead(candidate.Email, pair.Fingerprint, now))
             {
-                return new Turn(Outcome(
+                return new QuotaRefreshTurn(_context.Outcome(
                     RefreshOutcomeKind.LoginDead,
-                    _state.IsLoginRejected(candidate.Email, pair.Fingerprint) ? RefreshMessages.LoginDead : RefreshMessages.LoginPresumedDead));
+                    _context.Records.State.IsLoginRejected(candidate.Email, pair.Fingerprint) ? RefreshMessages.LoginDead : RefreshMessages.LoginPresumedDead));
             }
 
             if (pair.AccessTokenExpiresAt > now)
@@ -379,22 +230,22 @@ internal sealed partial class QuotaRefresh
             }
 
             return candidate.IsLive
-                ? await ReadExpiredLiveViaCliAsync(candidate, pair, sentRead, stopping)
+                ? await _remote.ReadExpiredLiveViaCliAsync(candidate, pair, sentRead, stopping)
                 : await RefreshThenReadAsync(candidate, pair, sentRead, stopping);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
             LogTurnFailed(candidate.Email.Value, exception.GetType().Name);
             LogTurnFailedDetail(candidate.Email.Value, exception);
-            return new Turn(Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedTransport));
+            return new QuotaRefreshTurn(_context.Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedTransport));
         }
     }
 
-    private async Task<Turn> RefreshThenReadAsync(Candidate candidate, CredentialPair expired, bool sentRead, CancellationToken stopping)
+    private async Task<QuotaRefreshTurn> RefreshThenReadAsync(QuotaRefreshCandidate candidate, CredentialPair expired, bool sentRead, CancellationToken stopping)
     {
-        if (!_budget.TryReserve(candidate.Email))
+        if (!_context.Records.Budget.TryReserve(candidate.Email))
         {
-            return new Turn(BudgetRefused(candidate.Email));
+            return new QuotaRefreshTurn(_context.BudgetRefused(candidate.Email));
         }
 
         GatedRefresh refreshed = await RefreshUnderGateAsync(candidate.Email, candidate.FolderPath!, expired);
@@ -405,29 +256,29 @@ internal sealed partial class QuotaRefresh
 
         if (refused.Kind == RefreshOutcomeKind.Skipped)
         {
-            _budget.Release(candidate.Email);
+            _context.Records.Budget.Release(candidate.Email);
         }
 
-        return new Turn(refused, refreshed.EndsPass);
+        return new QuotaRefreshTurn(refused, refreshed.EndsPass);
     }
 
-    private async Task<Turn> ReadAsync(Candidate candidate, CredentialPair pair, bool sentRead, bool retried, CancellationToken stopping)
+    private async Task<QuotaRefreshTurn> ReadAsync(QuotaRefreshCandidate candidate, CredentialPair pair, bool sentRead, bool retried, CancellationToken stopping)
     {
         stopping.ThrowIfCancellationRequested();
-        if (!retried && !_budget.TryReserve(candidate.Email))
+        if (!retried && !_context.Records.Budget.TryReserve(candidate.Email))
         {
-            return new Turn(BudgetRefused(candidate.Email));
+            return new QuotaRefreshTurn(_context.BudgetRefused(candidate.Email));
         }
 
         if (sentRead)
         {
-            await PaceReadAsync(candidate.Email, releaseOnCancel: !retried, stopping);
+            await _context.PaceReadAsync(candidate.Email, releaseOnCancel: !retried, stopping);
         }
 
         LiveRead? live = candidate.IsLive
-            ? await LiveUsageRead.ReadAsync(_liveUsage, _usage(), LiveSeatOf(candidate.Email, pair), _logger, stopping)
+            ? await LiveUsageRead.ReadAsync(_context.Calls.LiveUsage, _context.Calls.Usage(), _context.LiveSeatOf(candidate.Email, pair), _logger, stopping)
             : null;
-        Result<JsonDocument, UsageReadFailure> read = live?.Read ?? await _usage().ReadUsageAsync(pair.AccessToken, stopping);
+        Result<JsonDocument, UsageReadFailure> read = live?.Read ?? await _context.Calls.Usage().ReadUsageAsync(pair.AccessToken, stopping);
         if (read.IsFailure)
         {
             return await FailedReadAsync(candidate, read.Error, retried, stopping);
@@ -437,90 +288,59 @@ internal sealed partial class QuotaRefresh
         return await RecordReadAsync(candidate.Email, body.RootElement, live?.CapturedAt, RefreshMessages.Read);
     }
 
-    private async Task PaceReadAsync(AccountEmail account, bool releaseOnCancel, CancellationToken stopping)
-    {
-        try
-        {
-            await _pace(_spacing, stopping);
-        }
-        catch (OperationCanceledException) when (releaseOnCancel)
-        {
-            _budget.Release(account);
-            throw;
-        }
-    }
-
-    private async Task<Turn> RecordReadAsync(AccountEmail account, JsonElement body, DateTimeOffset? capturedAt, string message)
+    private async Task<QuotaRefreshTurn> RecordReadAsync(AccountEmail account, JsonElement body, DateTimeOffset? capturedAt, string message)
     {
         Result<IReadOnlyList<UsageLimit>, string> limits = UsageResponseParser.ParseLimits(body);
         if (limits.IsFailure)
         {
             LogReadUnparsable(account.Value, limits.Error);
-            return new Turn(Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedMalformed), SentRead: true);
+            return new QuotaRefreshTurn(_context.Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedMalformed), SentRead: true);
         }
 
         UsageSnapshot snapshot = new(
             account,
-            capturedAt ?? _timeProvider.GetUtcNow(),
+            capturedAt ?? _context.Calls.Clock.GetUtcNow(),
             QuotaSource.OnDemandRefresh,
             limits.Value,
             UsageResponseParser.ParseExtraUsage(body));
-        _state.RecordSnapshot(snapshot);
-        await _cache.SaveAsync(account, snapshot);
-        await NotifySnapshotObservedAsync(account, snapshot);
-        return new Turn(Outcome(RefreshOutcomeKind.Read, message), SentRead: true);
+        _context.Records.State.RecordSnapshot(snapshot);
+        await _context.Records.Cache.SaveAsync(account, snapshot);
+        await _telemetry.NotifySnapshotObservedAsync(account, snapshot);
+        return new QuotaRefreshTurn(_context.Outcome(RefreshOutcomeKind.Read, message), SentRead: true);
     }
 
-    private Turn RateLimitedTurn(AccountEmail account, TimeSpan? retryAfterHeader)
-    {
-        TimeSpan retryAfter = Lockout(retryAfterHeader);
-        DateTimeOffset until = _timeProvider.GetUtcNow() + retryAfter;
-        _budget.RecordLockout(account, retryAfter);
-        _state.UsageLockedUntil = until;
-        LogRateLimited(account.Value, (int)retryAfter.TotalSeconds);
-        return new Turn(
-            Outcome(RefreshOutcomeKind.RateLimited, RefreshMessages.RateLimited(retryAfter), until),
-            EndsPass: true,
-            SentRead: true);
-    }
-
-    private LiveUsageSeat LiveSeatOf(AccountEmail email, CredentialPair pair) => new(email, pair.AccessToken, LiveAccountAsync);
-
-    private async Task<AccountEmail?> LiveAccountAsync(CancellationToken cancellationToken) =>
-        (await _stateFile.ReadAccountBlockAsync(cancellationToken))?.Email;
-
-    private async Task<Turn> FailedReadAsync(Candidate candidate, UsageReadFailure failure, bool retried, CancellationToken stopping)
+    private async Task<QuotaRefreshTurn> FailedReadAsync(QuotaRefreshCandidate candidate, UsageReadFailure failure, bool retried, CancellationToken stopping)
     {
         switch (failure.Kind)
         {
             case UsageReadFailureKind.Unauthorized when candidate.IsLive:
-                _budget.RecordUnauthorized(candidate.Email);
-                return new Turn(Outcome(RefreshOutcomeKind.SessionWillRefresh, RefreshMessages.SessionWillRefresh), SentRead: true);
+                _context.Records.Budget.RecordUnauthorized(candidate.Email);
+                return new QuotaRefreshTurn(_context.Outcome(RefreshOutcomeKind.SessionWillRefresh, RefreshMessages.SessionWillRefresh), SentRead: true);
 
             case UsageReadFailureKind.Unauthorized when !retried:
                 {
-                    CredentialPair? current = await _pairs.ReadParkedAsync(candidate.FolderPath!, stopping);
+                    CredentialPair? current = await _context.Files.Pairs.ReadParkedAsync(candidate.FolderPath!, stopping);
                     if (current is null)
                     {
-                        return new Turn(Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin), SentRead: true);
+                        return new QuotaRefreshTurn(_context.Outcome(RefreshOutcomeKind.NeedsLogin, RefreshMessages.NeedsLogin), SentRead: true);
                     }
 
                     GatedRefresh refreshed = await RefreshUnderGateAsync(candidate.Email, candidate.FolderPath!, current);
                     return refreshed.Outcome is RefreshOutcome refused
-                        ? new Turn(refused, refreshed.EndsPass, SentRead: true)
+                        ? new QuotaRefreshTurn(refused, refreshed.EndsPass, SentRead: true)
                         : await ReadAsync(candidate, refreshed.Pair!, sentRead: false, retried: true, stopping);
                 }
 
             case UsageReadFailureKind.Unauthorized:
-                return new Turn(Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedUnauthorized), SentRead: true);
+                return new QuotaRefreshTurn(_context.Outcome(RefreshOutcomeKind.ReadFailed, RefreshMessages.ReadFailedUnauthorized), SentRead: true);
 
             case UsageReadFailureKind.RateLimited:
-                return RateLimitedTurn(candidate.Email, failure.RetryAfter);
+                return _telemetry.RateLimitedTurn(candidate.Email, failure.RetryAfter);
 
             default:
-                LogReadFailed(candidate.Email.Value, failure.Kind.ToString(), failure.Detail);
-                return new Turn(
-                    Outcome(
+                _telemetry.LogUsageReadFailed(candidate.Email.Value, failure.Kind.ToString(), failure.Detail);
+                return new QuotaRefreshTurn(
+                    _context.Outcome(
                         RefreshOutcomeKind.ReadFailed,
                         failure.Kind == UsageReadFailureKind.MalformedBody ? RefreshMessages.ReadFailedMalformed : RefreshMessages.ReadFailedTransport),
                     SentRead: true);
@@ -529,20 +349,20 @@ internal sealed partial class QuotaRefresh
 
     private async Task<RefreshOutcome?> RestoreUnderGateAsync(string folder)
     {
-        using IDisposable? permit = await _gate.TryAcquireAsync(_gateWait, CancellationToken.None);
+        using IDisposable? permit = await _context.Gate.Gate.TryAcquireAsync(_context.GateWait, CancellationToken.None);
         if (permit is null)
         {
-            return Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.MutationInProgress);
+            return _context.Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.MutationInProgress);
         }
 
-        if (_logins.IsRunningAgainst(folder))
+        if (_context.Gate.Logins.IsRunningAgainst(folder))
         {
-            return Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.LoginInProgress);
+            return _context.Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.LoginInProgress);
         }
 
-        return await _recovery.RestoreAsync(folder, CancellationToken.None)
+        return await _context.Files.Recovery.RestoreAsync(folder, CancellationToken.None)
             ? null
-            : Outcome(RefreshOutcomeKind.Stranded, RefreshMessages.Stranded);
+            : _context.Outcome(RefreshOutcomeKind.Stranded, RefreshMessages.Stranded);
     }
 
     private async Task<GatedRefresh> RefreshUnderGateAsync(AccountEmail account, string folder, CredentialPair before)
@@ -552,30 +372,30 @@ internal sealed partial class QuotaRefresh
         {
             try
             {
-                permit = await _gate.AcquireAsync(_gateWait, CancellationToken.None);
+                permit = await _context.Gate.Gate.AcquireAsync(_context.GateWait, CancellationToken.None);
             }
             catch (TimeoutException)
             {
-                return Refused(RefreshOutcomeKind.Skipped, RefreshMessages.MutationInProgress);
+                return _context.Refused(RefreshOutcomeKind.Skipped, RefreshMessages.MutationInProgress);
             }
 
-            if (_logins.IsRunningAgainst(folder))
+            if (_context.Gate.Logins.IsRunningAgainst(folder))
             {
-                return Refused(RefreshOutcomeKind.Skipped, RefreshMessages.LoginInProgress);
+                return _context.Refused(RefreshOutcomeKind.Skipped, RefreshMessages.LoginInProgress);
             }
 
-            CredentialPair? current = await _pairs.ReadParkedAsync(folder, CancellationToken.None);
+            CredentialPair? current = await _context.Files.Pairs.ReadParkedAsync(folder, CancellationToken.None);
             if (current is null || current.Fingerprint != before.Fingerprint)
             {
-                return Refused(RefreshOutcomeKind.Skipped, RefreshMessages.PairChanged);
+                return _context.Refused(RefreshOutcomeKind.Skipped, RefreshMessages.PairChanged);
             }
 
             // Rotation invalidates the token this sends, so a cancellation before the write-back would lose the login:
             // https://www.rfc-editor.org/rfc/rfc9700#section-4.14.2
-            Result<RefreshedTokens, UsageReadFailure> refreshed = await _tokens().RefreshAsync(current.RefreshToken, CancellationToken.None);
+            Result<RefreshedTokens, UsageReadFailure> refreshed = await _context.Calls.Tokens().RefreshAsync(current.RefreshToken, CancellationToken.None);
             if (refreshed.IsSuccess)
             {
-                _state.ClearRefreshBadRequests(account, current.Fingerprint);
+                _context.Records.State.ClearRefreshBadRequests(account, current.Fingerprint);
                 CredentialPair rotated = Rotate(current, refreshed.Value);
                 try
                 {
@@ -585,7 +405,7 @@ internal sealed partial class QuotaRefresh
                 catch (Exception exception)
 #pragma warning restore CA1031
                 {
-                    string name = FolderName(folder);
+                    string name = _context.FolderName(folder);
                     LogWriteBackFailed(name, exception.GetType().Name);
                     LogWriteBackFailedDetail(name, exception);
                     return await StrandAsync(folder, current.Fingerprint, rotated);
@@ -594,39 +414,39 @@ internal sealed partial class QuotaRefresh
 
             if (refreshed.Error.Kind == UsageReadFailureKind.RateLimited)
             {
-                TimeSpan retryAfter = Lockout(refreshed.Error.RetryAfter);
-                DateTimeOffset until = _timeProvider.GetUtcNow() + retryAfter;
-                _state.TokenLockedUntil = until;
+                TimeSpan retryAfter = QuotaRefreshContext.Lockout(refreshed.Error.RetryAfter);
+                DateTimeOffset until = _context.Calls.Clock.GetUtcNow() + retryAfter;
+                _context.Records.State.TokenLockedUntil = until;
                 LogTokenHostRateLimited((int)retryAfter.TotalSeconds);
                 return new GatedRefresh(
-                    Outcome(RefreshOutcomeKind.RateLimited, RefreshMessages.RateLimited(retryAfter), until),
+                    _context.Outcome(RefreshOutcomeKind.RateLimited, RefreshMessages.RateLimited(retryAfter), until),
                     Pair: null,
                     EndsPass: true);
             }
 
             if (refreshed.Error.Kind == UsageReadFailureKind.RefreshBadRequest)
             {
-                int run = _state.RecordRefreshBadRequest(account, current.Fingerprint);
-                LogRefreshBadRequest(account.Value, FolderName(folder), refreshed.Error.Detail, run, BadRequestsBeforeDead);
+                int run = _context.Records.State.RecordRefreshBadRequest(account, current.Fingerprint);
+                LogRefreshBadRequest(account.Value, _context.FolderName(folder), refreshed.Error.Detail, run, BadRequestsBeforeDead);
                 if (run < BadRequestsBeforeDead)
                 {
-                    return Refused(RefreshOutcomeKind.TokenRefreshFailed, RefreshMessages.TokenRefreshFailed);
+                    return _context.Refused(RefreshOutcomeKind.TokenRefreshFailed, RefreshMessages.TokenRefreshFailed);
                 }
 
-                _state.RecordLoginDead(account, current.Fingerprint, _timeProvider.GetUtcNow() + BadRequestMarkLifetime);
-                LogLoginPresumedDead(account.Value, FolderName(folder), run, (int)BadRequestMarkLifetime.TotalHours);
-                return Refused(RefreshOutcomeKind.LoginDead, RefreshMessages.LoginPresumedDead);
+                _context.Records.State.RecordLoginDead(account, current.Fingerprint, _context.Calls.Clock.GetUtcNow() + BadRequestMarkLifetime);
+                LogLoginPresumedDead(account.Value, _context.FolderName(folder), run, (int)BadRequestMarkLifetime.TotalHours);
+                return _context.Refused(RefreshOutcomeKind.LoginDead, RefreshMessages.LoginPresumedDead);
             }
 
             if (refreshed.Error.Kind == UsageReadFailureKind.LoginRejected)
             {
-                _state.RecordLoginDead(account, current.Fingerprint);
-                LogLoginRejected(account.Value, FolderName(folder), refreshed.Error.Detail);
-                return Refused(RefreshOutcomeKind.LoginDead, RefreshMessages.LoginDead);
+                _context.Records.State.RecordLoginDead(account, current.Fingerprint);
+                LogLoginRejected(account.Value, _context.FolderName(folder), refreshed.Error.Detail);
+                return _context.Refused(RefreshOutcomeKind.LoginDead, RefreshMessages.LoginDead);
             }
 
-            LogTokenRefreshFailed(FolderName(folder), refreshed.Error.Kind.ToString(), refreshed.Error.Detail);
-            return Refused(RefreshOutcomeKind.TokenRefreshFailed, RefreshMessages.TokenRefreshFailed);
+            LogTokenRefreshFailed(_context.FolderName(folder), refreshed.Error.Kind.ToString(), refreshed.Error.Detail);
+            return _context.Refused(RefreshOutcomeKind.TokenRefreshFailed, RefreshMessages.TokenRefreshFailed);
         }
         finally
         {
@@ -636,13 +456,13 @@ internal sealed partial class QuotaRefresh
 
     private async Task<GatedRefresh> WriteBackAsync(string folder, CredentialPair current, CredentialPair rotated)
     {
-        string name = FolderName(folder);
+        string name = _context.FolderName(folder);
         for (int attempt = 1; attempt <= _writeBackBackoff.Length; attempt++)
         {
             Exception transient;
             try
             {
-                Result<Unit, string> written = await _pairs.WriteParkedAsync(folder, rotated, current.Fingerprint, CancellationToken.None);
+                Result<Unit, string> written = await _context.Files.Pairs.WriteParkedAsync(folder, rotated, current.Fingerprint, CancellationToken.None);
                 if (written.IsSuccess)
                 {
                     if (_logger.IsEnabled(LogLevel.Information))
@@ -663,7 +483,7 @@ internal sealed partial class QuotaRefresh
 
             LogWriteBackRetried(name, attempt, transient.GetType().Name);
             LogWriteBackRetriedDetail(name, attempt, transient);
-            await _pace(Jittered(_writeBackBackoff[attempt - 1]), CancellationToken.None);
+            await _context.Calls.Pace(Jittered(_writeBackBackoff[attempt - 1]), CancellationToken.None);
         }
 
         return await StrandAsync(folder, current.Fingerprint, rotated);
@@ -671,13 +491,13 @@ internal sealed partial class QuotaRefresh
 
     private async Task<GatedRefresh> StrandAsync(string folder, RefreshTokenFingerprint expected, CredentialPair rotated)
     {
-        if (await _recovery.WriteAsync(folder, expected, rotated, CancellationToken.None))
+        if (await _context.Files.Recovery.WriteAsync(folder, expected, rotated, CancellationToken.None))
         {
-            return Refused(RefreshOutcomeKind.Stranded, RefreshMessages.Stranded);
+            return _context.Refused(RefreshOutcomeKind.Stranded, RefreshMessages.Stranded);
         }
 
-        LogLost(FolderName(folder), expected.Sha256Hex[..12], rotated.Fingerprint.Sha256Hex[..12]);
-        return Refused(RefreshOutcomeKind.Lost, RefreshMessages.Lost);
+        LogLost(_context.FolderName(folder), expected.Sha256Hex[..12], rotated.Fingerprint.Sha256Hex[..12]);
+        return _context.Refused(RefreshOutcomeKind.Lost, RefreshMessages.Lost);
     }
 
     private static CredentialPair Rotate(CredentialPair current, RefreshedTokens tokens)
@@ -698,66 +518,60 @@ internal sealed partial class QuotaRefresh
     private static TimeSpan Jittered(TimeSpan backoff) =>
         backoff * (1.0 + (RandomNumberGenerator.GetInt32(-200, 201) / 1000.0));
 
-    private static TimeSpan Lockout(TimeSpan? retryAfter)
-    {
-        if (retryAfter is not TimeSpan wait || wait <= TimeSpan.Zero)
-        {
-            return _lockoutFloor;
-        }
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the refresh pass could not be built ({Failure})")]
+    private partial void LogPassFailed(string failure);
 
-        return wait > AnthropicEndpoints.MaximumRetryAfter
-            ? AnthropicEndpoints.MaximumRetryAfter
-            : wait;
-    }
+    [LoggerMessage(Level = LogLevel.Debug, Message = "the refresh pass could not be built")]
+    private partial void LogPassFailedDetail(Exception exception);
 
-    private string FolderName(string folderPath) =>
-        SessionFamilyStore.SlotKey(_profiles.ProfilesRoot, folderPath);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the refresh of {Account} failed unexpectedly ({Failure})")]
+    private partial void LogTurnFailed(string account, string failure);
 
-    private RefreshOutcome Outcome(RefreshOutcomeKind kind, string message, DateTimeOffset? retryAt = null) =>
-        new(kind, message, retryAt, _timeProvider.GetUtcNow());
+    [LoggerMessage(Level = LogLevel.Debug, Message = "the refresh of {Account} failed unexpectedly")]
+    private partial void LogTurnFailedDetail(string account, Exception exception);
 
-    private GatedRefresh Refused(RefreshOutcomeKind kind, string message) =>
-        new(Outcome(kind, message), Pair: null);
+    [LoggerMessage(Level = LogLevel.Information, Message = "rotated the credential pair for {Folder} ({Previous} to {Rotated})")]
+    private partial void LogRotated(string folder, string previous, string rotated);
 
-    private RefreshOutcome LockedOut()
-    {
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-        DateTimeOffset until = _state.LockedUntil(now) ?? now;
-        return Outcome(RefreshOutcomeKind.RateLimited, RefreshMessages.RateLimited(until - now), until);
-    }
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the write-back for {Folder} was refused by the store: {Reason}")]
+    private partial void LogWriteBackRefused(string folder, string reason);
 
-    private RefreshOutcome BudgetRefused(AccountEmail account)
-    {
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-        TimeSpan? wait = _budget.GapRemaining(account) ?? _budget.LockedOutFor(account);
-        string message = _state.LatestFor(account) is { Source: QuotaSource.OnDemandRefresh or QuotaSource.Cached } latest
-            ? RefreshMessages.ReadRecently(now - latest.CapturedAt)
-            : RefreshMessages.BudgetSpent;
-        return Outcome(RefreshOutcomeKind.BudgetRefused, message, wait is TimeSpan remaining ? now + remaining : null);
-    }
+    [LoggerMessage(Level = LogLevel.Warning, Message = "write-back attempt {Attempt} for {Folder} failed ({Failure})")]
+    private partial void LogWriteBackRetried(string folder, int attempt, string failure);
 
-    private DateTimeOffset? LastReadAt(AccountEmail account) =>
-        _state.LatestFor(account) is { Source: QuotaSource.OnDemandRefresh or QuotaSource.Cached } snapshot
-            ? snapshot.CapturedAt
-            : null;
+    [LoggerMessage(Level = LogLevel.Debug, Message = "write-back attempt {Attempt} for {Folder} failed")]
+    private partial void LogWriteBackRetriedDetail(string folder, int attempt, Exception exception);
 
-    private void Record(AccountEmail account, RefreshOutcome outcome, Dictionary<RefreshOutcomeKind, int> summary)
-    {
-        _state.RecordOutcome(account, outcome);
-        RecordOutcomeTelemetry(account, outcome);
-        summary[outcome.Kind] = summary.GetValueOrDefault(outcome.Kind) + 1;
-    }
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the write-back for {Folder} failed unexpectedly and the rotated pair is being stranded ({Failure})")]
+    private partial void LogWriteBackFailed(string folder, string failure);
 
-    private sealed record Candidate(
-        AccountEmail Email,
-        string? FolderPath,
-        bool IsLive,
-        Peer? Remote = null,
-        RefreshTokenFingerprint? Expected = null,
-        RemotePeerConfiguration? RemoteMeshPeer = null,
-        bool LiveOnly = false);
+    [LoggerMessage(Level = LogLevel.Debug, Message = "the write-back for {Folder} failed unexpectedly")]
+    private partial void LogWriteBackFailedDetail(string folder, Exception exception);
 
-    private sealed record Turn(RefreshOutcome Outcome, bool EndsPass = false, bool SentRead = false);
+    [LoggerMessage(Level = LogLevel.Error, Message = "the rotated credential pair for {Folder} is lost (replacing {Previous}, rotated to {Rotated}); log that account in again")]
+    private partial void LogLost(string folder, string previous, string rotated);
 
-    private sealed record GatedRefresh(RefreshOutcome? Outcome, CredentialPair? Pair, bool EndsPass = false);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the token refresh for {Folder} failed ({Kind}): {Detail}")]
+    private partial void LogTokenRefreshFailed(string folder, string kind, string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the token refresh of {Account} in {Folder} was refused without invalid_grant: {Detail} ({Count} of {Limit} in a row before the login is treated as dead)")]
+    private partial void LogRefreshBadRequest(string account, string folder, string detail, int count, int limit);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the login of {Account} in {Folder} is treated as dead after {Count} unexplained 400s in a row; its pair is tried again in {Hours} h unless it is logged in again first")]
+    private partial void LogLoginPresumedDead(string account, string folder, int count, int hours);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "the paused login of {Account} was retried before a switch and its refresh succeeded")]
+    private partial void LogPausedRetrySucceeded(string account);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the paused login of {Account} could not be retried before a switch: {Reason}")]
+    private partial void LogPausedRetryNotSent(string account, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the login of {Account} in {Folder} is dead: {Detail}; no refresh is sent for it until it is logged in again")]
+    private partial void LogLoginRejected(string account, string folder, string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the token host is rate limiting; no refresh for {Seconds} s")]
+    private partial void LogTokenHostRateLimited(int seconds);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the usage response for {Account} did not parse: {Reason}")]
+    private partial void LogReadUnparsable(string account, string reason);
 }

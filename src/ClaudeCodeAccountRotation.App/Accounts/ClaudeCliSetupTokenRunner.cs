@@ -3,7 +3,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text;
 using System.Text.RegularExpressions;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Adapters.SecretStore;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
@@ -29,7 +28,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
     internal static readonly string[] Arguments = ["setup-token"];
 
-
     internal const string ManualFallback =
         " To do it by hand: run `claude setup-token`, sign in as the account, then `gh secret set <name> --org <org>` with the secret's current visibility (`--visibility all`, `--visibility private`, or `--repos a,b` for selected repositories, since gh otherwise makes it private) and paste the token.";
 
@@ -50,11 +48,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
     private readonly LoginChildFactory _start;
     private readonly ICiSecretWriter _secrets;
-    private readonly ISecretStore _keys;
-    private readonly CredentialMutationGate? _gate;
-    private readonly KeyCreditMarks? _marks;
-    private readonly TimeSpan _gateTimeout;
-    private readonly RosterFile _roster;
+    private readonly ClaudeCliSetupTokenDelivery _delivery;
     private readonly TimeProvider _clock;
     private readonly TimeSpan _replyBudget;
     private readonly ILogger<ClaudeCliSetupTokenRunner> _logger;
@@ -75,15 +69,10 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
         ArgumentNullException.ThrowIfNull(logger);
         _start = start;
         _secrets = delivery.Secrets;
-        _roster = delivery.Roster;
+        _delivery = new ClaudeCliSetupTokenDelivery(delivery, clock, logger);
         _clock = clock;
         _logger = logger;
         _replyBudget = replyBudget ?? TimeSpan.FromSeconds(30);
-        StoredKeyAccess? storedKeys = delivery.StoredKeys;
-        _keys = storedKeys?.Keys ?? new UnavailableSecretStore("no OS store was given to read the key from");
-        _gate = storedKeys?.Gate;
-        _gateTimeout = storedKeys?.GateTimeout ?? TimeSpan.FromSeconds(10);
-        _marks = storedKeys?.Marks;
     }
 
     public static bool IsAlreadyRunningError(string error) =>
@@ -527,7 +516,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
             session.Delivering = true;
         }
 
-        await DeliverAsync(session, tokens[0]);
+        await _delivery.DeliverAsync(session.Request, tokens[0], (state, message) => Settle(session, state, message));
     }
 
     private void RejectCode(Session session, string visible)
@@ -652,18 +641,6 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
     [LoggerMessage(Level = LogLevel.Information, Message = "CI token for {Account} started (secret {Secret})")]
     private partial void LogStarted(string account, string secret);
-
-    [LoggerMessage(Level = LogLevel.Information, Message = "CI token for {Account} set as secret {Secret}")]
-    private partial void LogSecretSet(string account, string secret);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "CI token for {Account} could not be stored as secret {Secret}")]
-    private partial void LogSecretFailed(string account, string secret);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "CI token for {Account} could not be kept in the OS store")]
-    private partial void LogTokenNotKept(string account);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "CI token for {Account} was set but the roster could not be updated ({Failure})")]
-    private partial void LogRosterNotUpdated(string account, string failure, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "CI token for {Account} failed")]
     private partial void LogFailed(string account);
