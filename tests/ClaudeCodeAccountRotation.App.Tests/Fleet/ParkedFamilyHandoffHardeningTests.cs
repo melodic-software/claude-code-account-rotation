@@ -257,12 +257,12 @@ public sealed class ParkedFamilyHandoffHardeningTests
     public async Task APullLeavesNoDecryptedCredentialsInMemoryItOwned()
     {
         List<ReadOnlyMemory<byte>> unsealed = [];
-        await using var mesh = InProcessPeerMesh.Create(laptopOverrides: services =>
+        await using var mesh = InProcessPeerMesh.Create(laptop: new MeshSide(Overrides: services =>
         {
             ServiceDescriptor real = services.Last(static service => service.ServiceType == typeof(IPeerCrypto));
             services.Replace(ServiceDescriptor.Singleton<IPeerCrypto>(provider =>
                 new RecordingCrypto((IPeerCrypto)real.ImplementationFactory!(provider), unsealed)));
-        });
+        }));
         AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
         await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desk", Token);
         await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
@@ -461,7 +461,7 @@ public sealed class ParkedFamilyHandoffHardeningTests
         await WritePendingAckForDesktopAsync(laptop, "silentsource0002");
 
         await using var mesh = InProcessPeerMesh.Create(
-            laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(silent)),
+            laptop: new MeshSide(Overrides: services => services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(silent))),
             laptopFactory: laptop);
 
         silent.Asked.ShouldBeGreaterThan(0);

@@ -254,9 +254,7 @@ public sealed class FleetCiDelegatorTests
 
     private static Task<IResult?> AssignTokenAsync(AppFactory factory, ISecretStore? store = null) =>
         factory.Services.GetRequiredService<FleetCiDelegator>().TryDelegateSingleAssignAsync(
-            _alpha,
-            wantToken: true,
-            wantKey: false,
+            (_alpha, WantToken: true, WantKey: false),
             new JsonObject { ["halves"] = "token" },
             new LocalCiAccess(
                 factory.Services.GetRequiredService<RosterFile>(),

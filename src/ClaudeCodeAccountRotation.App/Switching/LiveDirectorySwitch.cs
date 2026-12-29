@@ -47,7 +47,6 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     private readonly StaleIdentityRepair _repair;
 
     public LiveDirectorySwitch(
-        ICredentialPairStore pairs,
         AccountFiles files,
         SwitchGuards guards,
         SwitchJournal journal,
@@ -56,7 +55,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
     {
         ArgumentNullException.ThrowIfNull(files);
         ArgumentNullException.ThrowIfNull(guards);
-        _pairs = pairs;
+        _pairs = files.Pairs;
         _stateFile = files.StateFile;
         _profiles = files.Profiles;
         _slots = files.Slots;
@@ -79,19 +78,18 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             _gate,
             _stateFile,
             _owner,
-            async cancellationToken => (await pairs.ReadLiveAsync(cancellationToken))?.Fingerprint,
-            async (owner, cancellationToken) =>
-            {
-                string folder = Path.Combine(_options.ProfilesRoot, ProfileFolderName.FromEmail(owner));
-                return Directory.Exists(folder) ? await _profiles.ReadAccountAsync(folder, cancellationToken) : null;
-            },
-            transactionOpen: _ => Task.FromResult(_peerPendingPatch.Exists),
+            new LiveIdentityReads(
+                async cancellationToken => (await _pairs.ReadLiveAsync(cancellationToken))?.Fingerprint,
+                async (owner, cancellationToken) =>
+                {
+                    string folder = Path.Combine(_options.ProfilesRoot, ProfileFolderName.FromEmail(owner));
+                    return Directory.Exists(folder) ? await _profiles.ReadAccountAsync(folder, cancellationToken) : null;
+                },
+                TransactionOpen: _ => Task.FromResult(_peerPendingPatch.Exists)),
             logger);
     }
 
-    internal Func<string, long?> DeviceId { get; init; } = SameVolume.DeviceId;
-
-    internal Func<string, string, int>? Rename { get; init; }
+    internal VolumeCalls Volume { get; init; } = VolumeCalls.Platform;
 
     public Task<Result<SwitchOutcome, SwitchRefusal>> SwitchToAsync(AccountEmail target, CancellationToken cancellationToken) =>
         SwitchToAsync(target, null, cancellationToken);
@@ -195,7 +193,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         {
             // Not File.Move: across volumes, which a bind mount can be, it copies and then deletes the source:
             // https://learn.microsoft.com/en-us/dotnet/api/system.io.file.move
-            int renamed = SameVolume.MoveByRename(path, destination, Rename);
+            int renamed = SameVolume.MoveByRename(path, destination, Volume.Rename);
             if (renamed != 0)
             {
                 throw new IOException("Refusing to move " + path + " to " + destination + ": a credential pair moves by rename or not at all.");
@@ -278,7 +276,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             && name[1..^SuffixLength].EndsWith(FileSystemCredentialPairStore.FileName, StringComparison.OrdinalIgnoreCase);
     }
 
-    private bool OnOneVolume(string first, string second) => SameVolume.OnOneVolume(first, second, DeviceId);
+    private bool OnOneVolume(string first, string second) => SameVolume.OnOneVolume(first, second, Volume.DeviceId);
 
     private async Task<IReadOnlyList<string>> QuarantineDuplicateTokenFamiliesAsync(CancellationToken cancellationToken)
     {

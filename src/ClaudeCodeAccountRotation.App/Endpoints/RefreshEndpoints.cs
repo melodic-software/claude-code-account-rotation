@@ -27,6 +27,13 @@ internal static class RefreshEndpoints
         CiRoleWaitDelay Delay,
         TimeProvider Clock);
 
+    internal sealed record RateLimitHookServices(
+        QuotaRefreshWorker Worker,
+        QuotaState State,
+        RefreshBudget Budget,
+        ClaudeStateFile StateFile,
+        TimeProvider Clock);
+
     public static void Map(IEndpointRouteBuilder routes)
     {
         ArgumentNullException.ThrowIfNull(routes);
@@ -68,9 +75,11 @@ internal static class RefreshEndpoints
                     await rosterFile.ReadAsync(cancellationToken),
                     state,
                     timeProvider.GetUtcNow(),
-                    all == true,
-                    elapsedMs,
-                    waitLimitSeconds),
+                    all == true) with
+                {
+                    ElapsedMs = elapsedMs,
+                    WaitLimitSeconds = waitLimitSeconds,
+                },
                 statusCode: finished ? StatusCodes.Status200OK : StatusCodes.Status202Accepted);
         });
 
@@ -87,13 +96,10 @@ internal static class RefreshEndpoints
         });
 
         mutations.MapPost("/hooks/rate-limit", static async (
-            QuotaRefreshWorker worker,
-            QuotaState state,
-            RefreshBudget budget,
-            ClaudeStateFile stateFile,
-            TimeProvider timeProvider,
+            [AsParameters] RateLimitHookServices services,
             CancellationToken cancellationToken) =>
         {
+            (QuotaRefreshWorker worker, QuotaState state, RefreshBudget budget, ClaudeStateFile stateFile, TimeProvider timeProvider) = services;
             if ((await stateFile.ReadAccountBlockAsync(cancellationToken))?.Email is not AccountEmail live)
             {
                 return Refused("NoLiveAccount", "No account is logged in on this side");

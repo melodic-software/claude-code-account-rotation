@@ -16,7 +16,7 @@ internal sealed partial class ApiKeyAutoRotator
         if (keyedRead.IsFailure)
         {
             LogCatalogUnavailable(logger, keyedRead.Error);
-            await RecordOutcomeAsync(now, "Skipped: lane catalog unreadable.", keyedRead.Error);
+            await marks.RecordOutcomeAsync(now, "Skipped: lane catalog unreadable.", keyedRead.Error);
             return new ApiKeyAutoRotationPassResult(false, false, accountsCleared, 0, 0, 0, 0, "Skipped: lane catalog unreadable.", keyedRead.Error);
         }
 
@@ -27,7 +27,7 @@ internal sealed partial class ApiKeyAutoRotator
             string emptySummary = accountsCleared > 0
                 ? $"Cleared {accountsCleared} reset account(s); no keyed organization roles configured."
                 : "No keyed organization roles to check.";
-            await RecordOutcomeAsync(now, emptySummary, error: null);
+            await marks.RecordOutcomeAsync(now, emptySummary, error: null);
             return new ApiKeyAutoRotationPassResult(false, false, accountsCleared, 0, 0, 0, 0, emptySummary, Error: null);
         }
 
@@ -43,11 +43,11 @@ internal sealed partial class ApiKeyAutoRotator
 
         if (!pass.RateLimited)
         {
-            await ForgetFailedStopsAsync(rolesByOrg.Keys.Except(pass.FailedStops));
+            await marks.ForgetFailedStopsAsync(rolesByOrg.Keys.Except(pass.FailedStops));
         }
 
         ApiKeyAutoRotationPassResult result = pass.ToResult();
-        await RecordOutcomeAsync(now, result.Summary, result.Error);
+        await marks.RecordOutcomeAsync(now, result.Summary, result.Error);
         return result;
     }
 
@@ -57,7 +57,7 @@ internal sealed partial class ApiKeyAutoRotator
         if (costGateRead.IsFailure)
         {
             pass.RateLimited = costGateRead.Error.RateLimited;
-            if (!pass.RateLimited && stateFile.Snapshot.FailedStopPassesFor(organization) > 0)
+            if (!pass.RateLimited && marks.Snapshot.FailedStopPassesFor(organization) > 0)
             {
                 await RecordFailedStopAsync(pass, organization);
             }
@@ -80,7 +80,7 @@ internal sealed partial class ApiKeyAutoRotator
             await ForgetAutoDisabledAsync(pass, organization);
             await ReplaceExhaustedKeysAsync(pass, check, cancellationToken);
         }
-        else if (stateFile.Snapshot.IsAutoDisabled(organization))
+        else if (marks.Snapshot.IsAutoDisabled(organization))
         {
             await ReenableAsync(pass, check, cancellationToken);
         }
@@ -93,30 +93,30 @@ internal sealed partial class ApiKeyAutoRotator
         {
             pass.Errors.Add($"{organization}: {CostGate.Name} holds an unexpected value; use lowercase true or false.");
         }
-        else if (stateFile.Snapshot.IsUnexpectedValueNotified(organization))
+        else if (marks.Snapshot.IsUnexpectedValueNotified(organization))
         {
-            await TryUpdateMarksAsync(snapshot => snapshot.WithUnexpectedValueNotified(organization, notified: false));
+            await marks.TryUpdateAsync(snapshot => snapshot.WithUnexpectedValueNotified(organization, notified: false));
         }
 
-        bool recordUnusable = stateFile.Snapshot.IsRecordDropped(organization)
-            || (check.HasUnexpectedValue && stateFile.Snapshot.IsAutoDisabled(organization));
+        bool recordUnusable = marks.Snapshot.IsRecordDropped(organization)
+            || (check.HasUnexpectedValue && marks.Snapshot.IsAutoDisabled(organization));
         if (!recordUnusable)
         {
             return;
         }
 
-        await TryUpdateMarksAsync(snapshot => snapshot.WithoutAutoDisabled(organization));
+        await marks.TryUpdateAsync(snapshot => snapshot.WithoutAutoDisabled(organization));
         if (check.HasUnexpectedValue || check.GateValue == CostGate.StoppedValueText)
         {
             string note = $"{organization}: the record of an earlier disable can't be used, so the tool will not turn API keys back on. If they should be on once credit is available, do it by hand.";
             pass.Notes.Add(note);
-            await NotifyBestEffortAsync("API keys need a manual start", note);
+            await marks.NotifyBestEffortAsync("API keys need a manual start", note);
         }
     }
 
     private async Task ForgetAutoDisabledAsync(RotationPass pass, string organization)
     {
-        if (stateFile.Snapshot.IsAutoDisabled(organization))
+        if (marks.Snapshot.IsAutoDisabled(organization))
         {
             _ = await TrySetAutoDisabledAsync(organization, disabled: false, pass.Errors);
         }
@@ -143,7 +143,7 @@ internal sealed partial class ApiKeyAutoRotator
         if (check.HasUnexpectedValue && spare is not null)
         {
             pass.Notes.Add($"Did not rotate {exhaustedRoles.Count} exhausted role(s) in {organization}: {CostGate.Name} holds an unexpected value.");
-            await NotifyUnexpectedValueOnceAsync(organization);
+            await marks.NotifyUnexpectedValueOnceAsync(organization);
         }
         else if (spare is (RosterEntry account, string apiKey))
         {
@@ -173,7 +173,7 @@ internal sealed partial class ApiKeyAutoRotator
             string note = $"Rotated {sent} keyed role(s) in {check.Organization} to {account}.";
             pass.Notes.Add(note);
             LogRotated(logger, sent, check.Organization, account);
-            await NotifyBestEffortAsync("API key rotated", note);
+            await marks.NotifyBestEffortAsync("API key rotated", note);
         }
     }
 
@@ -190,7 +190,7 @@ internal sealed partial class ApiKeyAutoRotator
                     + (write == CostGateWrite.Written ? string.Empty : ManualStart);
                 pass.Notes.Add(note);
                 LogDisabledAllExhausted(logger, organization, updatedText);
-                await NotifyBestEffortAsync("API keys disabled", note);
+                await marks.NotifyBestEffortAsync("API keys disabled", note);
                 break;
             case CostGateWrite.NotWritten:
                 pass.Notes.Add($"Did not disable API keys in {organization}: see the error. The next check tries again.");
@@ -238,7 +238,7 @@ internal sealed partial class ApiKeyAutoRotator
             string note = $"Promo API credit available on {account.Email.Value}; set {updatedText} in {check.Organization}.";
             pass.Notes.Add(note);
             LogReenabled(logger, check.Organization, account.Email.Value, updatedText);
-            await NotifyBestEffortAsync("API keys re-enabled", note);
+            await marks.NotifyBestEffortAsync("API keys re-enabled", note);
         }
     }
 
@@ -262,7 +262,7 @@ internal sealed partial class ApiKeyAutoRotator
     private async Task RecordFailedStopAsync(RotationPass pass, string organization)
     {
         pass.FailedStops.Add(organization);
-        await CountFailedStopAsync(organization);
+        await marks.CountFailedStopAsync(organization);
     }
 
     private sealed record OrganizationCheck(string Organization, List<CiRole> Roles, string? GateValue)

@@ -78,12 +78,12 @@ public sealed class PeerV2SlotTrackingTests
         SharedStoreSlots slots = new(harness.Store, enabled: true, harness.Gate, logins, NullLogger<SharedStoreSlots>.Instance);
         ManagedLoginPolicyReader policy = new(Path.Combine(harness.Root, "managed-settings.json"), static () => null, static () => null);
         LiveDirectorySwitch localSwitch = new(
-            pairs,
             new AccountFiles(
+                pairs,
                 profiles,
                 laptop.StateFile,
                 slots,
-                new RecoveryFiles(harness.Options.AppDataDirectory, pairs, profiles, harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock)),
+                new RecoveryFiles(harness.Options.AppDataDirectory, new ParkedCredentials(pairs, profiles), harness.Quota, NullLogger<RecoveryFiles>.Instance, harness.Clock)),
             new SwitchGuards(harness.Gate, logins, policy, harness.Quota, harness.Options, harness.Clock),
             new SwitchJournal(harness.AppData),
             new CannedIdentity { Email = Incoming },

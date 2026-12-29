@@ -287,14 +287,15 @@ internal static partial class PeerV2Endpoints
             static error => ImportFailure(error, StatusCodes.Status409Conflict));
     }
 
+    private sealed record ImportStatusQuery(string? Email, string? Side, string? Fingerprint);
+
     private static async Task<IResult> ReadImportStatusAsync(
         HttpContext http,
-        string? email,
-        string? side,
-        string? fingerprint,
+        [AsParameters] ImportStatusQuery query,
         PeerV2ImportHandler handler,
         CancellationToken cancellationToken)
     {
+        (string? email, string? side, string? fingerprint) = query;
         AuthenticatedPeerContext caller = Caller(http);
         SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(side);
         if (!IsSideAuthorized(caller, targetSide))

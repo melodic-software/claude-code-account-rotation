@@ -128,8 +128,7 @@ internal sealed partial class AppEventBus : IAppEventPublisher, IDisposable
         ILogger<AppEventBus> logger,
         Func<Uri?>? webhookUrlResolver = null,
         Func<HttpClient>? httpClientFactory = null,
-        Func<bool>? hashWebhookEmailsResolver = null,
-        string? epoch = null)
+        Func<bool>? hashWebhookEmailsResolver = null)
     {
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(logger);
@@ -138,14 +137,11 @@ internal sealed partial class AppEventBus : IAppEventPublisher, IDisposable
         _webhookUrlResolver = webhookUrlResolver ?? ResolveWebhookFromEnvironment;
         _httpClientFactory = httpClientFactory ?? CreateDefaultClient;
         _hashWebhookEmailsResolver = hashWebhookEmailsResolver ?? (static () => true);
-        Epoch = !string.IsNullOrWhiteSpace(epoch)
-            ? epoch.Trim()
-            : Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
         _ = Task.Run(() => RunHandlerDispatcherAsync(_shutdown.Token), CancellationToken.None);
         _ = Task.Run(() => RunWebhookDispatcherAsync(_shutdown.Token), CancellationToken.None);
     }
 
-    public string Epoch { get; }
+    public string Epoch { get; } = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
 
     public string FormatEventId(long sequence) =>
         Epoch + "-" + sequence.ToString(CultureInfo.InvariantCulture);

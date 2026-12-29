@@ -187,13 +187,13 @@ internal static class ConfigurationValidator
             return Failure("the profiles root must be a folder of its own, not the home directory " + home);
         }
 
-        foreach ((string label, string configured, string root) in new[]
+        foreach (StoreRoot root in new[]
         {
-            ("profiles root", configuration.ProfilesRoot, profiles),
-            ("app data directory", configuration.AppDataDirectory, appData),
+            new StoreRoot("profiles root", configuration.ProfilesRoot, profiles),
+            new StoreRoot("app data directory", configuration.AppDataDirectory, appData),
         })
         {
-            if (StoreRootProblem(label, configured, root, live, home, volumeOf, environment) is string rootError)
+            if (StoreRootProblem(root, live, home, volumeOf, environment) is string rootError)
             {
                 return Failure(rootError);
             }
@@ -202,15 +202,16 @@ internal static class ConfigurationValidator
         return Result<Unit, string>.Success(Unit.Value);
     }
 
+    private sealed record StoreRoot(string Label, string Configured, string Path);
+
     private static string? StoreRootProblem(
-        string label,
-        string configured,
-        string root,
+        StoreRoot store,
         string live,
         string home,
         Func<string, string?> volumeOf,
         Func<string, string?> environment)
     {
+        (string label, string configured, string root) = store;
         string? liveVolume = volumeOf(live);
         string? rootVolume = volumeOf(root);
         if (!string.Equals(liveVolume, rootVolume, StringComparison.OrdinalIgnoreCase))

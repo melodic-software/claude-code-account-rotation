@@ -284,8 +284,7 @@ public sealed class PeerTests
                     prepared.Wrapper,
                     prepared.ConfigPath,
                     TestContext.Current.CancellationToken,
-                    home: home,
-                    xdgDataHome: xdg);
+                    environment: new Dictionary<string, string> { ["HOME"] = home, ["XDG_DATA_HOME"] = xdg });
 
                 run.ExitCode.ShouldBe(0);
                 (await File.ReadAllTextAsync(logPath, TestContext.Current.CancellationToken)).ShouldBe("started\n");
@@ -541,7 +540,7 @@ public sealed class PeerTests
             StandInScripts.WriteShell(racyMkdir, "/bin/mkdir \"$@\" 2>/dev/null\nexit 0\n");
             await WriteSiblingBinaryAsync(prepared.Binary, "second", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
 
-            WrapperRun second = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken, pathPrefix: racyBin);
+            WrapperRun second = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken, environment: PathStartingWith(racyBin));
 
             second.ExitCode.ShouldNotBe(0);
             second.Output.ShouldBe("follower-log: a follower is already running\n");
@@ -565,7 +564,7 @@ public sealed class PeerTests
             await WriteSiblingBinaryAsync(x64Binary, "x64-binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
             await WriteSiblingBinaryAsync(arm64Binary, "arm64-binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
 
-            WrapperRun run = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken, pathPrefix: fakeBin);
+            WrapperRun run = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken, environment: PathStartingWith(fakeBin));
 
             run.ExitCode.ShouldBe(0);
             string log = await File.ReadAllTextAsync(Path.Combine(prepared.AppData, "follower.log"), TestContext.Current.CancellationToken);
@@ -589,7 +588,7 @@ public sealed class PeerTests
             await WriteSiblingBinaryAsync(x64Binary, "x64-binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
             await WriteSiblingBinaryAsync(neutralBinary, "neutral-binary", prepared.ArgvPath, prepared.WitnessPath, TestContext.Current.CancellationToken);
 
-            WrapperRun run = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken, pathPrefix: fakeBin);
+            WrapperRun run = await RunWrapperAsync(prepared.Wrapper, prepared.ConfigPath, TestContext.Current.CancellationToken, environment: PathStartingWith(fakeBin));
 
             run.ExitCode.ShouldBe(0);
             string log = await File.ReadAllTextAsync(Path.Combine(prepared.AppData, "follower.log"), TestContext.Current.CancellationToken);
@@ -726,29 +725,20 @@ public sealed class PeerTests
             ],
             cancellationToken);
 
+    private static Dictionary<string, string> PathStartingWith(string directory) =>
+        new() { ["PATH"] = directory + ":" + Environment.GetEnvironmentVariable("PATH") };
+
     private static async Task<WrapperRun> RunWrapperAsync(
         string wrapper,
         string configPath,
         CancellationToken cancellationToken,
         string? follower = null,
-        string? home = null,
-        string? xdgDataHome = null,
-        string? pathPrefix = null)
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         ProcessStartInfo start = WrapperStartInfo(wrapper, configPath, follower);
-        if (pathPrefix is not null)
+        foreach ((string name, string value) in environment ?? new Dictionary<string, string>())
         {
-            start.Environment["PATH"] = pathPrefix + ":" + Environment.GetEnvironmentVariable("PATH");
-        }
-
-        if (home is not null)
-        {
-            start.Environment["HOME"] = home;
-        }
-
-        if (xdgDataHome is not null)
-        {
-            start.Environment["XDG_DATA_HOME"] = xdgDataHome;
+            start.Environment[name] = value;
         }
 
         using Process process = Process.Start(start) ?? throw new InvalidOperationException("/bin/sh did not start");

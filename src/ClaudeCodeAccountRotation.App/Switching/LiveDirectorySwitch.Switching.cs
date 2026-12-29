@@ -110,8 +110,8 @@ internal sealed partial class LiveDirectorySwitch
         bool journalOpen = await HasUnsettledChangeAsync(cancellationToken);
         LiveOwner? liveOwner = await _owner.ResolveAsync(live.Fingerprint, live.Account, cancellationToken);
         DateTimeOffset now = _timeProvider.GetUtcNow();
-        WindowsHold hold = await WindowsHoldResolver.WithFamilyAsync(
-            new WindowsHold(live.Account?.Email, liveCredentials?.Fingerprint), liveOwner, _profiles, _slots.LocalMachine, cancellationToken);
+        WindowsHold hold = await new WindowsHoldResolver(_profiles, _owner, _slots.LocalMachine)
+            .WithFamilyAsync(new WindowsHold(live.Account?.Email, liveCredentials?.Fingerprint), liveOwner, cancellationToken);
 
         Result<IncomingSlot, SwitchRefusal> picked = await PickIncomingSlotAsync(targetProfile, hold, now, cancellationToken);
         if (picked.IsFailure)

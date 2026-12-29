@@ -126,10 +126,7 @@ public sealed class PeerAutomationMcpParityTests
         int cliStatusCode = await CliCommands.ExecuteAsync(
             "status",
             ["--machine", "laptop-01"],
-            desktopClient,
-            (desktopUrl, desktopToken),
-            stdout,
-            stderr,
+            new CliEnvironment(desktopClient, (desktopUrl, desktopToken), stdout, stderr),
             Token);
         cliStatusCode.ShouldBe(0, stderr.ToString());
         JsonNode.Parse(stdout.ToString())!["machineId"]!.GetValue<string>().ShouldBe("laptop-01");
@@ -139,10 +136,7 @@ public sealed class PeerAutomationMcpParityTests
         int cliDiagCode = await CliCommands.ExecuteAsync(
             "diagnostics",
             ["--machine", "laptop-01", "--limit", "5"],
-            desktopClient,
-            (desktopUrl, desktopToken),
-            diagOut,
-            diagErr,
+            new CliEnvironment(desktopClient, (desktopUrl, desktopToken), diagOut, diagErr),
             Token);
         cliDiagCode.ShouldBe(0, diagErr.ToString());
         JsonNode.Parse(diagOut.ToString())!["machineId"]!.GetValue<string>().ShouldBe("laptop-01");
@@ -181,14 +175,14 @@ public sealed class PeerAutomationMcpParityTests
             Token);
         offlineDiag.StatusCode.ShouldBe(HttpStatusCode.Conflict);
 
-        await using var pausedMesh = InProcessPeerMesh.Create(laptopPairing: new MeshPairing(Paused: true));
+        await using var pausedMesh = InProcessPeerMesh.Create(laptop: new MeshSide(Pairing: new MeshPairing(Paused: true)));
         using HttpClient pausedClient = pausedMesh.Desktop.CreateClient();
         using HttpResponseMessage pausedStatus = await pausedClient.GetAsync(
             new Uri("/api/status?machine=laptop-01", UriKind.Relative),
             Token);
         pausedStatus.StatusCode.ShouldBe(HttpStatusCode.Conflict);
 
-        await using var limitedMesh = InProcessPeerMesh.Create(laptopPairing: new MeshPairing(PeerScope.SingleSlotLeased));
+        await using var limitedMesh = InProcessPeerMesh.Create(laptop: new MeshSide(Pairing: new MeshPairing(PeerScope.SingleSlotLeased)));
         using HttpClient limitedClient = limitedMesh.Desktop.CreateClient();
         using HttpResponseMessage forbiddenDiag = await limitedClient.GetAsync(
             new Uri("/api/diagnostics?machine=laptop-01", UriKind.Relative),
@@ -199,7 +193,7 @@ public sealed class PeerAutomationMcpParityTests
     [Fact]
     public async Task MachineRefreshIsNotSentToAPeerThisMachinePaused()
     {
-        await using var mesh = InProcessPeerMesh.Create(desktopPairing: new MeshPairing(Paused: true));
+        await using var mesh = InProcessPeerMesh.Create(desktop: new MeshSide(Pairing: new MeshPairing(Paused: true)));
         using HttpClient desktopClient = mesh.Desktop.CreateMutatingClient();
 
         using HttpResponseMessage response = await desktopClient.PostAsync(

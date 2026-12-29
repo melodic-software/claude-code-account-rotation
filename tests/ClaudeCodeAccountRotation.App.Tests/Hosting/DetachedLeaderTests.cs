@@ -112,7 +112,7 @@ public sealed class DetachedLeaderTests : IDisposable
         _child.Stops = stops;
         WriteInstanceFile("http://127.0.0.1:50123");
         Result<(string Url, string Token), string> result = await DetachedLeader.StartAsync(
-            Start, ["--open"], _appData, static (_, _, _) => Task.FromResult(false), TimeSpan.FromMilliseconds(300), TestContext.Current.CancellationToken);
+            new LeaderProcess(Start, static (_, _, _) => Task.FromResult(false)), ["--open"], _appData, TimeSpan.FromMilliseconds(300), TestContext.Current.CancellationToken);
 
         result.IsFailure.ShouldBeTrue();
         result.Error.ShouldContain("did not start listening");
@@ -139,7 +139,7 @@ public sealed class DetachedLeaderTests : IDisposable
     public async Task AChildThatCannotStartFails()
     {
         Result<(string Url, string Token), string> result = await DetachedLeader.StartAsync(
-            static _ => Result<ILeaderChild, string>.Failure("could not start the leader: nope"), [], _appData, static (_, _, _) => Task.FromResult(true), _bound, TestContext.Current.CancellationToken);
+            new LeaderProcess(static _ => Result<ILeaderChild, string>.Failure("could not start the leader: nope"), static (_, _, _) => Task.FromResult(true)), [], _appData, _bound, TestContext.Current.CancellationToken);
 
         result.Error.ShouldBe("could not start the leader: nope");
     }
@@ -156,7 +156,7 @@ public sealed class DetachedLeaderTests : IDisposable
     }
 
     private Task<Result<(string Url, string Token), string>> StartAsync(LeaderProbe probe) =>
-        DetachedLeader.StartAsync(Start, ["--open", "--config", "c.json"], _appData, probe, _bound, TestContext.Current.CancellationToken);
+        DetachedLeader.StartAsync(new LeaderProcess(Start, probe), ["--open", "--config", "c.json"], _appData, _bound, TestContext.Current.CancellationToken);
 
     private Result<ILeaderChild, string> Start(IReadOnlyList<string> arguments)
     {

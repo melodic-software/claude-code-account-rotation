@@ -16,6 +16,8 @@ namespace ClaudeCodeAccountRotation.App.Tests.Fleet;
 
 internal sealed record MeshPairing(PeerScope Scope = PeerScope.FullOperator, bool Paused = false);
 
+internal sealed record MeshSide(MeshPairing? Pairing = null, Action<IServiceCollection>? Overrides = null);
+
 internal sealed class InProcessPeerMesh : IAsyncDisposable
 {
     public static readonly MachineId DesktopId = MachineId.Parse("desktop-01").Value;
@@ -60,54 +62,52 @@ internal sealed class InProcessPeerMesh : IAsyncDisposable
     public static SideName LocalSide => PeerV2ImportHandler.LocalSideName;
 
     public static InProcessPeerMesh Create(
-        MeshPairing? desktopPairing = null,
-        MeshPairing? laptopPairing = null,
+        MeshSide? desktop = null,
+        MeshSide? laptop = null,
         TimeSpan? syncTimeoutOverride = null,
-        Action<IServiceCollection>? desktopOverrides = null,
-        Action<IServiceCollection>? laptopOverrides = null,
-        AppFactory? laptopFactory = null,
-        AppFactory? desktopFactory = null)
+        AppFactory? desktopFactory = null,
+        AppFactory? laptopFactory = null)
     {
-        AppFactory desktop = desktopFactory ?? new AppFactory();
-        AppFactory laptop = laptopFactory ?? new AppFactory();
-        PeerKeyMaterial desktopKeys = PeerKeyStore.LoadOrCreate(desktop.AppData).Value;
-        PeerKeyMaterial laptopKeys = PeerKeyStore.LoadOrCreate(laptop.AppData).Value;
-        InProcessPeerMesh mesh = new(desktop, laptop, desktopKeys, laptopKeys);
+        AppFactory desktopHost = desktopFactory ?? new AppFactory();
+        AppFactory laptopHost = laptopFactory ?? new AppFactory();
+        PeerKeyMaterial desktopKeys = PeerKeyStore.LoadOrCreate(desktopHost.AppData).Value;
+        PeerKeyMaterial laptopKeys = PeerKeyStore.LoadOrCreate(laptopHost.AppData).Value;
+        InProcessPeerMesh mesh = new(desktopHost, laptopHost, desktopKeys, laptopKeys);
 
         ConfigurePeerConfig(
-            desktop,
+            desktopHost,
             _desktopMachine,
             _laptopMachine,
             laptopKeys.PublicBundle.ToPinnedString(),
-            desktopPairing ?? new MeshPairing());
+            desktop?.Pairing ?? new MeshPairing());
 
         ConfigurePeerConfig(
-            laptop,
+            laptopHost,
             _laptopMachine,
             _desktopMachine,
             desktopKeys.PublicBundle.ToPinnedString(),
-            laptopPairing ?? new MeshPairing());
+            laptop?.Pairing ?? new MeshPairing());
 
-        Action<IServiceCollection>? desktopFactoryOverrides = desktop.Overrides;
-        desktop.Overrides = services =>
+        Action<IServiceCollection>? desktopFactoryOverrides = desktopHost.Overrides;
+        desktopHost.Overrides = services =>
         {
             desktopFactoryOverrides?.Invoke(services);
             services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(provider =>
-                mesh.CreateTransport(DesktopId, laptop, provider, syncTimeoutOverride)));
-            desktopOverrides?.Invoke(services);
+                mesh.CreateTransport(DesktopId, laptopHost, provider, syncTimeoutOverride)));
+            desktop?.Overrides?.Invoke(services);
         };
 
-        Action<IServiceCollection>? laptopFactoryOverrides = laptop.Overrides;
-        laptop.Overrides = services =>
+        Action<IServiceCollection>? laptopFactoryOverrides = laptopHost.Overrides;
+        laptopHost.Overrides = services =>
         {
             laptopFactoryOverrides?.Invoke(services);
             services.Replace(ServiceDescriptor.Singleton<IPeerTransport>(provider =>
-                mesh.CreateTransport(LaptopId, desktop, provider, syncTimeoutOverride)));
-            laptopOverrides?.Invoke(services);
+                mesh.CreateTransport(LaptopId, desktopHost, provider, syncTimeoutOverride)));
+            laptop?.Overrides?.Invoke(services);
         };
 
-        AppFactory.PrepareEndpoints(desktop.Services);
-        AppFactory.PrepareEndpoints(laptop.Services);
+        AppFactory.PrepareEndpoints(desktopHost.Services);
+        AppFactory.PrepareEndpoints(laptopHost.Services);
         return mesh;
     }
 

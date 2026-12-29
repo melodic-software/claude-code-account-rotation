@@ -1,4 +1,5 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
@@ -12,6 +13,8 @@ internal sealed record PeerMesh(
     RemotePeerRegistry Peers,
     FleetRuntimeConfig RuntimeConfig,
     PeerTelemetryCache Telemetry);
+
+internal sealed record PeerSyncObservers(AppTelemetry? Telemetry = null, AppEventBus? EventBus = null);
 
 internal sealed record PeerSyncStores(
     RosterFile RosterFile,

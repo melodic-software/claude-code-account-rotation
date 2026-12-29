@@ -26,16 +26,12 @@ internal static partial class CliSnapshotCommand
 
     public static async Task<int> RunSnapshotRedactedAsync(
         IReadOnlyList<string> args,
-        HttpClient client,
-        (string Url, string Token)? running,
-        TextWriter stdout,
-        TextWriter stderr,
+        CliEnvironment environment,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(args);
-        ArgumentNullException.ThrowIfNull(client);
-        ArgumentNullException.ThrowIfNull(stdout);
-        ArgumentNullException.ThrowIfNull(stderr);
+        ArgumentNullException.ThrowIfNull(environment);
+        (HttpClient client, (string Url, string Token)? running, TextWriter stdout, TextWriter stderr) = environment;
 
         Result<string?, string> parsedArgs = ParseOutputOption(args);
         if (parsedArgs.IsFailure)

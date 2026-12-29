@@ -11,30 +11,22 @@ internal sealed partial class ImportReconciler
 {
     private readonly StagedImportCredentialPairStore _pairs;
     private readonly ImportJournal _journal;
-    private readonly ClaudeStateFile _stateFile;
-    private readonly string _liveOwnerPath;
-    private readonly TimeProvider _timeProvider;
+    private readonly ImportFinisher _finisher;
     private readonly ILogger<ImportReconciler> _logger;
 
     public ImportReconciler(
         SwitchOptions options,
-        StagedImportCredentialPairStore pairs,
-        ImportJournal journal,
-        ClaudeStateFile stateFile,
+        FollowerFiles files,
         TimeProvider timeProvider,
         ILogger<ImportReconciler> logger)
     {
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(pairs);
-        ArgumentNullException.ThrowIfNull(journal);
-        ArgumentNullException.ThrowIfNull(stateFile);
+        ArgumentNullException.ThrowIfNull(files);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
-        _pairs = pairs;
-        _journal = journal;
-        _stateFile = stateFile;
-        _liveOwnerPath = LiveOwnerRecord.PathUnder(options.AppDataDirectory);
-        _timeProvider = timeProvider;
+        _pairs = files.Pairs;
+        _journal = files.Journal;
+        _finisher = new ImportFinisher(files, LiveOwnerRecord.PathUnder(options.AppDataDirectory), timeProvider);
         _logger = logger;
     }
 
@@ -85,14 +77,7 @@ internal sealed partial class ImportReconciler
         }
 
         ImportStep from = entry.StepReached == ImportStep.Exported ? ImportStep.Swapped : entry.StepReached;
-        await FollowerImport.FinishAsync(
-            entry,
-            new FollowerFiles(_pairs, _journal, _stateFile),
-            _liveOwnerPath,
-            failAfterStep: null,
-            _timeProvider,
-            from,
-            cancellationToken);
+        await _finisher.FinishAsync(entry, from, failAfterStep: null, cancellationToken);
         LogContinued(entry.Subject.Value, entry.StepReached);
         return new ImportReconciliation(true, entry.Outgoing, "the swap had already happened at " + entry.StepReached + "; F6 to F8 were finished");
     }

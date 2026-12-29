@@ -4,16 +4,13 @@ using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
-using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.Process;
 
 internal sealed class SessionFamilyLoginAdmission(
-    ProfileFolderStore profiles,
+    LoginFolders folders,
     SessionFamilyStore sessionFamilies,
-    ICredentialPairStore? pairs,
-    IClaudeCliAuthStatus authStatus,
-    IClaudeCliLogout logout,
+    LoginCommands commands,
     SubscriptionTierPolicy tierPolicy)
 {
     public async Task<(LoginSessionState State, string Message)> AdmitAsync(
@@ -25,7 +22,7 @@ internal sealed class SessionFamilyLoginAdmission(
         try
         {
             (SubscriptionTierVerdict verdict, string? reason, AccountEmail? signedInAs) =
-                await ParkedFolderAdmission.JudgeFreshLoginAsync(stagingFolder, authStatus, tierPolicy, cancellationToken);
+                await ParkedFolderAdmission.JudgeFreshLoginAsync(stagingFolder, commands.AuthStatus, tierPolicy, cancellationToken);
 
             if (signedInAs is AccountEmail other && other != expectedEmail)
             {
@@ -37,7 +34,7 @@ internal sealed class SessionFamilyLoginAdmission(
 
             if (signedInAs is null || verdict != SubscriptionTierVerdict.Admitted)
             {
-                _ = await logout.LogoutAsync(stagingFolder, cancellationToken);
+                _ = await commands.Logout.LogoutAsync(stagingFolder, cancellationToken);
                 string why = signedInAs is null
                     ? ClaudeCliLoginSessionRunner.UnnamedAddressReason
                     : reason ?? ClaudeCliLoginSessionRunner.UnreadableTierReason;
@@ -50,9 +47,9 @@ internal sealed class SessionFamilyLoginAdmission(
                 return (LoginSessionState.Failed, "That login wrote unreadable credentials: " + stagedPair.Error + ".");
             }
 
-            CredentialPair? livePair = pairs is null ? null : await pairs.TryReadLiveAsync(cancellationToken);
+            CredentialPair? livePair = folders.Pairs is null ? null : await folders.Pairs.TryReadLiveAsync(cancellationToken);
             HashSet<RefreshTokenFingerprint> existing = await sessionFamilies.CollectKnownFingerprintsAsync(
-                expectedEmail, livePair, pairs, cancellationToken);
+                expectedEmail, livePair, folders.Pairs, cancellationToken);
             if (existing.Contains(stagedPair.Value.Fingerprint))
             {
                 return (
@@ -61,11 +58,11 @@ internal sealed class SessionFamilyLoginAdmission(
                         + expectedEmail.Value + "; sign in again to create an independent session.");
             }
 
-            ParkedProfile accountProfile = await profiles.EnsureFolderAsync(expectedEmail, cancellationToken);
+            ParkedProfile accountProfile = await folders.Profiles.EnsureFolderAsync(expectedEmail, cancellationToken);
             if (!File.Exists(Path.Combine(accountProfile.FolderPath, ProfileFolderStore.ProfileFileName))
                 && await ReadStagedAccountBlockAsync(stagingFolder, cancellationToken) is OAuthAccountBlock block)
             {
-                await profiles.WriteProfileAsync(accountProfile.FolderPath, block, cancellationToken);
+                await folders.Profiles.WriteProfileAsync(accountProfile.FolderPath, block, cancellationToken);
             }
 
             Result<string, string> moved = await sessionFamilies.MoveStagedCredentialToFamilyAsync(

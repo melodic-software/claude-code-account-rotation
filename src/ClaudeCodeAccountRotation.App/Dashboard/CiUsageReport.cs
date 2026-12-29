@@ -14,9 +14,7 @@ internal sealed record CiUsageReport(
         Roster roster,
         QuotaState quota,
         DateTimeOffset capturedAt,
-        bool allAccounts = false,
-        long? elapsedMs = null,
-        int? waitLimitSeconds = null)
+        bool allAccounts = false)
     {
         ArgumentNullException.ThrowIfNull(roster);
         ArgumentNullException.ThrowIfNull(quota);
@@ -30,9 +28,7 @@ internal sealed record CiUsageReport(
                     [.. row.entry.CiRoles.Select(static assignment => assignment.Role.Name)],
                     row.entry.Email.Value,
                     DashboardAssembler.Refresh(quota.OutcomeFor(row.entry.Email)),
-                    DashboardAssembler.Usage(quota.MergedFor(row.entry.Email), capturedAt)))],
-            elapsedMs,
-            waitLimitSeconds);
+                    DashboardAssembler.Usage(quota.MergedFor(row.entry.Email), capturedAt)))]);
     }
 }
 

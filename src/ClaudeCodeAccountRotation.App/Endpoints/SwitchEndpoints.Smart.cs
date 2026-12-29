@@ -15,15 +15,19 @@ internal static partial class SwitchEndpoints
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     internal sealed record SmartSwitchBody(string? Machine, string? Side, string? TargetAccount, bool DryRun = false);
 
+    internal sealed record SmartSwitchServices(
+        LocalAutoRotator Rotator,
+        FleetRuntimeConfig Runtime,
+        PeerTelemetryCache Telemetry,
+        DiagnosticsRingBuffer Diagnostics);
+
     private static async Task<IResult> HandleSmartSwitchAsync(
         HttpRequest request,
         SmartSwitchBody body,
-        LocalAutoRotator rotator,
-        FleetRuntimeConfig runtime,
-        PeerTelemetryCache telemetry,
-        DiagnosticsRingBuffer diagnostics,
+        [AsParameters] SmartSwitchServices services,
         CancellationToken cancellationToken)
     {
+        (LocalAutoRotator rotator, FleetRuntimeConfig runtime, PeerTelemetryCache telemetry, DiagnosticsRingBuffer diagnostics) = services;
         bool isMcp = AppHeaders.IsMcp(request);
         if (isMcp && !body.DryRun && !runtime.LocalAutomation.AllowMcpLocalSwitch)
         {
@@ -115,11 +119,12 @@ internal sealed class SmartSideSwitch(
     {
         if (plan.Target.Machine != runtime.Machine.Id)
         {
-            return SideEndpoints.ExecuteRemoteAsync(plan.Target, plan.Account, true, remote, plan, cancellationToken);
+            return SideEndpoints.ExecuteRemoteAsync(plan.Target, plan.Account, remote, plan, cancellationToken);
         }
 
         return plan.Target.Side == PeerV2ImportHandler.LocalSideName
             ? SwitchEndpoints.ExecuteLocalAsync(plan.Account, local, plan, cancellationToken)
-            : SideEndpoints.ExecuteSideAsync(plan.Target.Side, plan.Account, false, wsl, plan, cancellationToken);
+            : SideEndpoints.ExecuteSideAsync(
+                new SideEndpoints.SideSwitchRequest(plan.Target.Side, plan.Account, QuarantineForeignFamily: false, plan), wsl, cancellationToken);
     }
 }

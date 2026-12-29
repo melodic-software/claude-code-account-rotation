@@ -33,12 +33,11 @@ internal sealed class RefreshHarness : IDisposable
         Profiles = new ProfileFolderStore(ProfilesRoot, NullLogger<ProfileFolderStore>.Instance);
         Roster = new RosterFile(AppData);
         ClaudeStateFile stateFile = new(StateFilePath);
-        Recovery = new RecoveryFiles(options.AppDataDirectory, Store, Profiles, State, RecoveryLog, Clock);
+        Recovery = new RecoveryFiles(options.AppDataDirectory, new ParkedCredentials(Store, Profiles), State, RecoveryLog, Clock);
         Slots = new SharedStoreSlots(ProfilesRoot, sharedStore, Gate, Logins, NullLogger<SharedStoreSlots>.Instance);
-        AccountFiles files = new(Profiles, stateFile, Slots, Recovery);
+        AccountFiles files = new(Store, Profiles, stateFile, Slots, Recovery);
         ManagedLoginPolicyReader policy = new(Path.Combine(Root, "managed-settings.json"), static () => null, static () => null);
         Executor = new LiveDirectorySwitch(
-            Store,
             files,
             new SwitchGuards(Gate, Logins, policy, State, options, Clock),
             new SwitchJournal(AppData),
@@ -51,14 +50,12 @@ internal sealed class RefreshHarness : IDisposable
             ConfigurationDefaults.ForUser(Root, AppData, null),
             stateFile,
             NullLogger<FleetHolderReader>.Instance,
-            localPeers: _peers);
+            new FleetPeers(_peers));
         Engine = new QuotaRefresh(
-            Store,
             files,
-            new RefreshCalls(() => Usage, () => Tokens, Waits.RecordAsync, Clock, LiveUsage),
+            new RefreshCalls(() => Usage, () => Tokens, Waits.RecordAsync, Clock, LiveUsage, Peers: new FleetPeers(_peers)),
             new RefreshRecords(Roster, State, Cache, Budget, holders),
             new RefreshGate(Gate, Logins, Executor, Wait: gateWait ?? TimeSpan.FromMilliseconds(50)),
-            new RefreshPeers(_peers),
             RefreshLog);
     }
 

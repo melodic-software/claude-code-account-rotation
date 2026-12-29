@@ -1,8 +1,6 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
-using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota.State;
-using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -15,7 +13,8 @@ internal sealed record RefreshCalls(
     Func<TimeSpan, CancellationToken, Task> Pace,
     TimeProvider Clock,
     ILiveUsageReader? LiveUsage = null,
-    AppTelemetry? Telemetry = null);
+    AppTelemetry? Telemetry = null,
+    FleetPeers? Peers = null);
 
 internal sealed record RefreshRecords(
     RosterFile RosterFile,
@@ -33,10 +32,3 @@ internal sealed record RefreshGate(
     IStaleIdentityRepair Repair,
     LiveOwnerRecord? LiveOwner = null,
     TimeSpan? Wait = null);
-
-internal sealed record RefreshPeers(
-    PeerRegistry? Local = null,
-    IPeerTransport? Transport = null,
-    RemotePeerRegistry? Remote = null,
-    PeerTelemetryCache? Telemetry = null,
-    FleetRuntimeConfig? RuntimeConfig = null);

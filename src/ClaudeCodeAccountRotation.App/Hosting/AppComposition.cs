@@ -277,7 +277,7 @@ internal static partial class AppComposition
         }
 
         Result<(string Url, string Token), string> leader = await DetachedLeader.StartAsync(
-            ProcessLeaderChild.Start, commandLine, configuration.AppDataDirectory, DetachedLeader.ProbeAsync, DetachedLeader.StartBound, cancellationToken);
+            new LeaderProcess(ProcessLeaderChild.Start, DetachedLeader.ProbeAsync), commandLine, configuration.AppDataDirectory, DetachedLeader.StartBound, cancellationToken);
         if (leader.IsFailure)
         {
             return Result<bool, string>.Failure(leader.Error);
@@ -335,13 +335,21 @@ internal static partial class AppComposition
         services.AddSingleton(new SessionFamilyStore(configuration.ProfilesRoot));
         services.AddSingleton(ConfigurationDefaults.CreateTeeReader(configuration));
         services.AddSingleton<PeerSyncTrigger>();
-        services.AddSingleton(provider => new RosterFile(
-            configuration.AppDataDirectory,
-            provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<RosterFile>>(),
-            configuration.Machine?.Id,
-            provider.GetRequiredService<PeerSyncTrigger>(),
-            provider.GetService<AppEventBus>()));
+        services.AddSingleton(provider =>
+        {
+            RosterFile rosterFile = new(
+                configuration.AppDataDirectory,
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<ILogger<RosterFile>>(),
+                configuration.Machine?.Id,
+                provider.GetRequiredService<PeerSyncTrigger>());
+            if (provider.GetService<AppEventBus>() is AppEventBus eventBus)
+            {
+                rosterFile.AttachEventBus(eventBus);
+            }
+
+            return rosterFile;
+        });
         services.AddSingleton<IBrowserLauncher>(new ChromiumFamilyBrowserLauncher(configuration.BrowserExecutables));
         services.AddSingleton<IBrowserProfileReader>(new ChromiumLocalStateProfileReader());
 
@@ -369,12 +377,12 @@ internal static partial class AppComposition
             new LoginCommands(
                 loginChild,
                 provider.GetRequiredService<IClaudeCliAuthStatus>(),
-                provider.GetRequiredService<IClaudeCliLogout>()),
+                provider.GetRequiredService<IClaudeCliLogout>(),
+                provider.GetRequiredService<SubscriptionTierPolicy>()),
             provider.GetRequiredService<LoginFolders>(),
             provider.GetRequiredService<CredentialMutationGate>(),
             provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>(),
-            provider.GetRequiredService<SubscriptionTierPolicy>()));
+            provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>()));
         services.AddSingleton<ILoginSessionRunner>(static provider => provider.GetRequiredService<ClaudeCliLoginSessionRunner>());
         services.AddSingleton<ISessionFamilyLoginRunner>(static provider => provider.GetRequiredService<ClaudeCliLoginSessionRunner>());
         LoginChildFactory setupTokenChild = cli.IsSuccess
@@ -393,18 +401,20 @@ internal static partial class AppComposition
         services.AddSingleton(provider => new ApiKeyAutoRotationStateFile(provider.GetRequiredService<SwitchOptions>().AppDataDirectory));
         services.AddSingleton<CiSecretServices>();
         services.AddSingleton<ApiKeyAutoRotationSettings>();
+        services.AddSingleton<ApiKeyAutoRotationMarks>();
         services.AddSingleton<ApiKeyAutoRotator>();
         services.AddSingleton<ICiTokenSessionRunner>(provider => new ClaudeCliSetupTokenRunner(
             setupTokenChild,
-            provider.GetRequiredService<ICiSecretWriter>(),
-            provider.GetRequiredService<RosterFile>(),
+            new CiTokenDelivery(
+                provider.GetRequiredService<ICiSecretWriter>(),
+                provider.GetRequiredService<RosterFile>(),
+                new StoredKeyAccess(
+                    provider.GetRequiredService<ISecretStore>(),
+                    provider.GetRequiredService<CredentialMutationGate>(),
+                    provider.GetRequiredService<KeyCreditMarks>(),
+                    provider.GetRequiredService<SwitchOptions>().MutationGateTimeout)),
             provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<ClaudeCliSetupTokenRunner>>(),
-            storedKeys: new StoredKeyAccess(
-                provider.GetRequiredService<ISecretStore>(),
-                provider.GetRequiredService<CredentialMutationGate>(),
-                provider.GetRequiredService<KeyCreditMarks>(),
-                provider.GetRequiredService<SwitchOptions>().MutationGateTimeout)));
+            provider.GetRequiredService<ILogger<ClaudeCliSetupTokenRunner>>()));
         services.AddSingleton(PlatformSecretStore());
         services.AddSingleton(provider => new LiveOwnerRecord(
             configuration.AppDataDirectory,
@@ -423,8 +433,7 @@ internal static partial class AppComposition
                     ScheduledTaskRemoteControl.WindowsProcessLister(ScheduledTaskRemoteControl.WindowsPowerShell(Environment.SystemDirectory)),
                     ScheduledTaskRemoteControl.KillRecordedAsync),
                 TimeProvider.System,
-                ScheduledTaskRemoteControl.StopBound,
-                TimeSpan.FromMilliseconds(500),
+                new ScheduledTaskStopWait(ScheduledTaskRemoteControl.StopBound, TimeSpan.FromMilliseconds(500)),
                 provider.GetRequiredService<ILogger<ScheduledTaskRemoteControl>>())
             : new NoRemoteControlTask());
         services.AddSingleton<RemoteControlRestartLock>();
@@ -432,6 +441,7 @@ internal static partial class AppComposition
         services.AddSingleton(new WslSwitchJournal(configuration.AppDataDirectory));
         services.AddSingleton(new RemoteSwitchJournal(configuration.AppDataDirectory));
         services.AddSingleton<WslSwitchJournals>();
+        services.AddSingleton<WslHandOffServices>();
         services.AddSingleton<WslSwitch>();
         services.AddSingleton(provider => new WslReconciliationScheduler(
             provider.GetRequiredService<WslSwitch>(),
@@ -710,6 +720,7 @@ internal static partial class AppComposition
             configuration.LiveConfigDirectory,
             provider.GetRequiredService<TimeProvider>()));
         services.AddSingleton<FollowerFiles>();
+        services.AddSingleton<FollowerGuards>();
         services.AddSingleton<ImportReconciler>();
         services.AddSingleton<FollowerImport>();
         services.AddSingleton<IStaleIdentityRepair>(static provider => provider.GetRequiredService<FollowerImport>());
@@ -756,8 +767,7 @@ internal static partial class AppComposition
         services.AddSingleton<UsageSnapshotCache>();
         services.AddSingleton(provider => new RecoveryFiles(
             provider.GetRequiredService<SwitchOptions>().AppDataDirectory,
-            provider.GetRequiredService<ICredentialPairStore>(),
-            provider.GetRequiredService<ProfileFolderStore>(),
+            new ParkedCredentials(provider.GetRequiredService<ICredentialPairStore>(), provider.GetRequiredService<ProfileFolderStore>()),
             provider.GetRequiredService<QuotaState>(),
             provider.GetRequiredService<ILogger<RecoveryFiles>>(),
             provider.GetRequiredService<TimeProvider>()));
@@ -780,7 +790,7 @@ internal static partial class AppComposition
         services.AddSingleton<RefreshCalls>();
         services.AddSingleton<RefreshRecords>();
         services.AddSingleton<RefreshGate>();
-        services.AddSingleton<RefreshPeers>();
+        services.AddSingleton<FleetPeers>();
         services.AddSingleton<QuotaRefresh>();
     }
 
@@ -809,15 +819,18 @@ internal static partial class AppComposition
         ClaudeExecutable executable = located.Value;
         services.AddSingleton(provider => new ClaudeCliProcessAuthStatus(
             executable,
-            ClaudeCliUsageReader.ConfigDirectoryFor(
-                configuration.LiveConfigDirectory,
-                configuration.StateFilePath,
-                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)),
+            CliConfigDirectory(configuration),
             _cliTimeout,
             provider.GetRequiredService<ILogger<ClaudeCliProcessAuthStatus>>()));
         services.AddSingleton<IClaudeCliAuthStatus>(static provider => provider.GetRequiredService<ClaudeCliProcessAuthStatus>());
         services.AddSingleton<IClaudeCliLogout>(static provider => provider.GetRequiredService<ClaudeCliProcessAuthStatus>());
     }
+
+    private static Result<string?, string> CliConfigDirectory(ClaudeCodeAccountRotationConfiguration configuration) =>
+        ClaudeCliUsageReader.ConfigDirectoryFor(
+            configuration.LiveConfigDirectory,
+            configuration.StateFilePath,
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
 
     private static void AddLiveUsageReader(IServiceCollection services, Result<ClaudeExecutable, string> located, ClaudeCodeAccountRotationConfiguration configuration)
     {
@@ -830,9 +843,7 @@ internal static partial class AppComposition
         ClaudeExecutable executable = located.Value;
         services.AddSingleton<ILiveUsageReader>(provider => new ClaudeCliUsageReader(
             executable,
-            configuration.LiveConfigDirectory,
-            configuration.StateFilePath,
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            CliConfigDirectory(configuration),
             Path.Combine(configuration.AppDataDirectory, "cli-usage"),
             ClaudeCliUsageReader.Bound,
             provider.GetRequiredService<TimeProvider>()));

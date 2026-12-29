@@ -58,6 +58,8 @@ internal static partial class CiTokenEndpoints
                 : Results.NotFound(new { error = "no CI token session with that id is running" }));
     }
 
+    private sealed record StartQuery(bool? Replace, string? BrowserTarget);
+
     internal sealed record StartServices(
         RosterFile RosterFile,
         ICiTokenSessionRunner Runner,
@@ -72,15 +74,14 @@ internal static partial class CiTokenEndpoints
 
     private static async Task<IResult> StartAsync(
         string email,
-        bool? replace,
-        string? browserTarget,
+        [AsParameters] StartQuery query,
         JsonObject body,
         [AsParameters] StartServices services,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(services);
-        Result<BrowserTarget, string> targetBrowser = ParseBrowserTarget(body, browserTarget);
+        Result<BrowserTarget, string> targetBrowser = ParseBrowserTarget(body, query.BrowserTarget);
         if (targetBrowser.IsFailure)
         {
             return Results.BadRequest(new { error = targetBrowser.Error });
@@ -118,7 +119,7 @@ internal static partial class CiTokenEndpoints
             return request.Error;
         }
 
-        Result<LoginSession, string> started = await services.Runner.StartAsync(request.Value, replace == true, cancellationToken);
+        Result<LoginSession, string> started = await services.Runner.StartAsync(request.Value, query.Replace == true, cancellationToken);
         if (started.IsFailure)
         {
             string refusalCode = ClaudeCliSetupTokenRunner.IsAlreadyRunningError(started.Error)
@@ -226,7 +227,7 @@ internal static partial class CiTokenEndpoints
 
         return stored.Value is null
             ? Refused("NoConsoleKey", "paste this account's Console key first (Set API key): " + keyed + " has a key half.")
-            : await ApiKeyEndpoints.CostGateAsync(entry.Email, costAnswer, services.RosterFile, services.Quota, services.Clock, cancellationToken);
+            : await ApiKeyEndpoints.CostGateAsync(entry.Email, costAnswer, new(services.RosterFile, services.Quota, services.Clock), cancellationToken);
     }
 
     internal static Result<IReadOnlyList<CiRole>?, string> ParseRoles(JsonObject body)

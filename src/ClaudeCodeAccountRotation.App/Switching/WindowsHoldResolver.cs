@@ -5,29 +5,20 @@ using ClaudeCodeAccountRotation.Core.Ports;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-internal static class WindowsHoldResolver
+internal sealed class WindowsHoldResolver(ProfileFolderStore profiles, LiveOwnerRecord? liveOwner, MachineId? localMachine)
 {
-    public static async Task<WindowsHold> ResolveAsync(
+    public async Task<WindowsHold> ResolveAsync(
         OAuthAccountBlock? liveAccount,
         RefreshTokenFingerprint? liveFingerprint,
-        ProfileFolderStore profiles,
-        LiveOwnerRecord? liveOwner,
-        MachineId? localMachine,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(profiles);
         LiveOwner? owner = liveOwner is null
             ? null
             : await liveOwner.ResolveAsync(liveFingerprint, liveAccount, cancellationToken);
-        return await WithFamilyAsync(new WindowsHold(liveAccount?.Email, liveFingerprint), owner, profiles, localMachine, cancellationToken);
+        return await WithFamilyAsync(new WindowsHold(liveAccount?.Email, liveFingerprint), owner, cancellationToken);
     }
 
-    public static async Task<WindowsHold> WithFamilyAsync(
-        WindowsHold live,
-        LiveOwner? owner,
-        ProfileFolderStore profiles,
-        MachineId? localMachine,
-        CancellationToken cancellationToken)
+    public async Task<WindowsHold> WithFamilyAsync(WindowsHold live, LiveOwner? owner, CancellationToken cancellationToken)
     {
         if (owner is { SessionFamily: SessionFamilyId recorded } && owner.Email == live.Account)
         {
@@ -47,18 +38,12 @@ internal static class WindowsHoldResolver
         return live;
     }
 
-    public static async Task<WindowsHold> ReadAsync(
-        ClaudeStateFile stateFile,
-        ICredentialPairStore pairs,
-        ProfileFolderStore profiles,
-        LiveOwnerRecord? liveOwner,
-        MachineId? localMachine,
-        CancellationToken cancellationToken)
+    public async Task<WindowsHold> ReadAsync(ClaudeStateFile stateFile, ICredentialPairStore pairs, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stateFile);
         ArgumentNullException.ThrowIfNull(pairs);
         OAuthAccountBlock? account = await stateFile.ReadAccountBlockAsync(cancellationToken);
         CredentialPair? pair = await pairs.TryReadLiveAsync(cancellationToken);
-        return await ResolveAsync(account, pair?.Fingerprint, profiles, liveOwner, localMachine, cancellationToken);
+        return await ResolveAsync(account, pair?.Fingerprint, cancellationToken);
     }
 }

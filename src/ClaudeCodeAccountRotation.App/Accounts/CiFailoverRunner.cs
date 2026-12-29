@@ -48,10 +48,8 @@ internal sealed record SmartRotateResult(
 internal sealed record CiFailoverSignals(AppEventBus EventBus, AppTelemetry Telemetry, DiagnosticsRingBuffer Diagnostics);
 
 internal sealed partial class CiFailoverRunner(
-    ClaudeCodeAccountRotationConfiguration configuration,
     FleetRuntimeConfig runtimeConfig,
     CiSecretServices ci,
-    FleetHolderReader holderReader,
     GhActionsRequeuer requeueService,
     CiFailoverSignals signals,
     ILogger<CiFailoverRunner> logger) : IDisposable
@@ -103,10 +101,9 @@ internal sealed partial class CiFailoverRunner(
             return null;
         }
 
-        string eventType = breach.IsExhausted ? AppEventTypes.CiExhausted : AppEventTypes.CiThresholdHit;
-        if (_latches.TryLatchEvent(account.Value, breach.WindowLabel, breach.ResetsAt, eventType, now))
+        if (_latches.TryLatchEvent(account.Value, breach.WindowLabel, breach.ResetsAt, LimitEventType(breach), now))
         {
-            await PublishLimitEventAsync(eventType, entry, breach, policy, new CiAccountSearch(roster, now), cancellationToken);
+            await PublishLimitEventAsync(entry, breach, policy, new CiAccountSearch(roster, now), cancellationToken);
         }
 
         List<CiRole> autoEligibleRoles = await AutoRotatableRolesAsync(entry, policy, cancellationToken);
@@ -252,14 +249,13 @@ internal sealed partial class CiFailoverRunner(
             string resolvedTarget = !string.IsNullOrWhiteSpace(result.TargetAccount)
                 ? signals.Telemetry.AccountTag(result.TargetAccount)
                 : "-";
-            SmartRotateTally tally = new(result.RotatedCount, result.SkippedRoles.Count, result.Failed, result.Refusal ?? "-");
+            SmartRotateTally tally = new(result.RotatedCount, result.SkippedRoles.Count, result.Failed, result.Refusal ?? "-", elapsedMs);
             LogSmartRotateCompleted(
                 trigger,
                 request.DryRun,
                 request.Force,
                 resolvedTarget,
-                tally,
-                elapsedMs);
+                tally);
             return result;
         }
         finally
@@ -279,27 +275,28 @@ internal sealed partial class CiFailoverRunner(
 
     [LoggerMessage(
         Level = LogLevel.Information,
-        Message = "Smart rotate completed trigger={Trigger} dryRun={DryRun} force={Force} targetAccount={TargetAccount} {Tally} elapsedMs={ElapsedMs}")]
+        Message = "Smart rotate completed trigger={Trigger} dryRun={DryRun} force={Force} targetAccount={TargetAccount} {Tally}")]
     private partial void LogSmartRotateCompleted(
         string trigger,
         bool dryRun,
         bool force,
         string targetAccount,
-        SmartRotateTally tally,
-        double elapsedMs);
+        SmartRotateTally tally);
 
-    private sealed record SmartRotateTally(int Rotated, int Skipped, int Failed, string Refusal)
+    private sealed record SmartRotateTally(int Rotated, int Skipped, int Failed, string Refusal, double ElapsedMs)
     {
         public override string ToString() => string.Create(
             CultureInfo.InvariantCulture,
-            $"rotatedCount={Rotated} skippedCount={Skipped} failed={Failed} refusal={Refusal}");
+            $"rotatedCount={Rotated} skippedCount={Skipped} failed={Failed} refusal={Refusal} elapsedMs={ElapsedMs}");
     }
 
     private static bool IsRotatableKey(CiRoleAssignment assignment, Func<CiRole, bool> isKeyed) =>
         assignment.HasKey && assignment.Role.KeySecret is not null && isKeyed(assignment.Role);
 
+    private static string LimitEventType(ThresholdBreach limit) =>
+        limit.IsExhausted ? AppEventTypes.CiExhausted : AppEventTypes.CiThresholdHit;
+
     private async Task PublishLimitEventAsync(
-        string eventType,
         RosterEntry entry,
         ThresholdBreach limit,
         CiAutomationOptions policy,
@@ -309,12 +306,12 @@ internal sealed partial class CiFailoverRunner(
         AccountEmail? nextPick = await SelectNextCiAccountAsync(
             search with
             {
-                ActiveHolders = await holderReader.ReadActiveHoldersAsync(cancellationToken),
+                ActiveHolders = await ci.Holders.ReadActiveHoldersAsync(cancellationToken),
                 Excluded = new HashSet<AccountEmail> { entry.Email },
                 ConflictPolicy = CiSpareRules.From(policy).Conflict,
             },
             cancellationToken);
-        _ = signals.EventBus.Publish(eventType, new JsonObject
+        _ = signals.EventBus.Publish(LimitEventType(limit), new JsonObject
         {
             ["account"] = entry.Email.Value,
             ["percent"] = limit.Percent,
@@ -342,7 +339,7 @@ internal sealed partial class CiFailoverRunner(
         }
 
         Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
-        IReadOnlyList<FleetHolder> activeHolders = await holderReader.ReadActiveHoldersAsync(cancellationToken);
+        IReadOnlyList<FleetHolder> activeHolders = await ci.Holders.ReadActiveHoldersAsync(cancellationToken);
         bool avoidLive = !request.AllowLiveOverlap && (request.AvoidLiveHolders ?? policy.AvoidLocalLiveHolders);
 
         Result<WriteKeying, string> keying = await ci.LaneCatalog.KeyingForWriteAsync(cancellationToken);
@@ -676,9 +673,7 @@ internal sealed partial class CiFailoverRunner(
         if (shouldRequeue && outcome.RotatedRoles.Count > 0 && !outcome.RateLimited)
         {
             RequeueSummary requeue = await requeueService.RequeueLimitFailedRunsAsync(
-                configuration.LaneRepositories,
-                GhActionsRequeuer.DefaultFailureWindow,
-                cancellationToken);
+                ci.Clock.GetUtcNow(), ci.LaneCatalog.Snapshot.Catalog, cancellationToken);
             requeuedRuns = requeue.RequeuedRuns.Count;
             requeueErrors = requeue.Errors.Count > 0 ? requeue.Errors : null;
         }

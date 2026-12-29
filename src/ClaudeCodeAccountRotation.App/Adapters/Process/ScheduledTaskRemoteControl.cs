@@ -31,19 +31,20 @@ internal sealed record ScheduledTaskTools(
     CommandRunner Schtasks,
     CommandRunner PowerShell,
     ProcessLister ListProcesses,
-    ProcessKiller Kill);
+    ProcessKiller Kill)
+{
+    public Func<string, string> ExpandEnvironment { get; init; } = Environment.ExpandEnvironmentVariables;
+}
+
+internal sealed record ScheduledTaskStopWait(TimeSpan Bound, TimeSpan PollInterval);
 
 internal sealed partial class ScheduledTaskRemoteControl(
     string name,
     ScheduledTaskTools tools,
     TimeProvider timeProvider,
-    TimeSpan stopBound,
-    TimeSpan pollInterval,
-    ILogger<ScheduledTaskRemoteControl> logger,
-    Func<string, string>? expandEnvironment = null) : IRemoteControlTask
+    ScheduledTaskStopWait stopWait,
+    ILogger<ScheduledTaskRemoteControl> logger) : IRemoteControlTask
 {
-    private readonly Func<string, string> _expand = expandEnvironment ?? Environment.ExpandEnvironmentVariables;
-
     public static readonly TimeSpan StopBound = TimeSpan.FromSeconds(15);
 
     private static readonly TimeSpan _processTimeout = TimeSpan.FromSeconds(20);
@@ -81,7 +82,7 @@ internal sealed partial class ScheduledTaskRemoteControl(
             return Result<bool, string>.Failure("the task is not running, but its processes could not be listed: " + table.Error);
         }
 
-        return Result<bool, string>.Success(Orphans(table.Value, action.Value.Arguments, _expand).Count > 0);
+        return Result<bool, string>.Success(Orphans(table.Value, action.Value.Arguments, tools.ExpandEnvironment).Count > 0);
     }
 
     private async Task<Result<bool, string>> StatusAsync(CancellationToken cancellationToken)
@@ -158,8 +159,8 @@ internal sealed partial class ScheduledTaskRemoteControl(
             return Result<Unit, string>.Failure("the task's processes could not be listed: " + table.Error);
         }
 
-        IReadOnlyList<ProcessEntry> roots = Roots(table.Value, action.Value.Command, action.Value.Arguments, _expand);
-        IReadOnlyList<ProcessEntry> orphans = Orphans(table.Value, action.Value.Arguments, _expand);
+        IReadOnlyList<ProcessEntry> roots = Roots(table.Value, action.Value.Command, action.Value.Arguments, tools.ExpandEnvironment);
+        IReadOnlyList<ProcessEntry> orphans = Orphans(table.Value, action.Value.Arguments, tools.ExpandEnvironment);
         foreach (ProcessEntry orphan in orphans)
         {
             LogOrphan(name, orphan.Name, orphan.Id, orphan.ParentId);
@@ -218,14 +219,14 @@ internal sealed partial class ScheduledTaskRemoteControl(
                 return await StepAsync("/Run", cancellationToken);
             }
 
-            if (timeProvider.GetElapsedTime(started) >= stopBound)
+            if (timeProvider.GetElapsedTime(started) >= stopWait.Bound)
             {
                 return Result<Unit, string>.Failure(status.IsFailure
-                    ? "the task's state could not be read within " + stopBound.TotalSeconds + " s of ending it: " + status.Error
-                    : "the task was still running " + stopBound.TotalSeconds + " s after it was ended");
+                    ? "the task's state could not be read within " + stopWait.Bound.TotalSeconds + " s of ending it: " + status.Error
+                    : "the task was still running " + stopWait.Bound.TotalSeconds + " s after it was ended");
             }
 
-            await Task.Delay(pollInterval, timeProvider, cancellationToken);
+            await Task.Delay(stopWait.PollInterval, timeProvider, cancellationToken);
         }
     }
 

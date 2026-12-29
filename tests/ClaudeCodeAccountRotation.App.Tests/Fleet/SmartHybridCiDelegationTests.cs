@@ -31,16 +31,16 @@ public sealed class SmartHybridCiDelegationTests
         desktopGh.SetSecretAccess(OrgName, "MAIN_CLAUDE_CODE_OAUTH_TOKEN");
 
         await using var mesh = InProcessPeerMesh.Create(
-            desktopOverrides: services =>
+            desktop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore));
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(desktopGh));
-            },
-            laptopOverrides: services =>
+            }),
+            laptop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore));
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh not installed")));
-            });
+            }));
 
         AccountEmail alpha = AccountEmail.Parse(AlphaEmail).Value;
         string fakeToken = SetupTokenScript.FakeToken('D', 60);
@@ -79,16 +79,16 @@ public sealed class SmartHybridCiDelegationTests
         desktopGh.SetSecretAccess(OrgName, "MAIN_CLAUDE_CODE_OAUTH_TOKEN");
 
         await using var mesh = InProcessPeerMesh.Create(
-            desktopOverrides: services =>
+            desktop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore));
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(desktopGh));
-            },
-            laptopOverrides: services =>
+            }),
+            laptop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore));
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh not installed")));
-            });
+            }));
 
         await SeedDesktopCiTokenAsync(mesh, desktopStore, SetupTokenScript.FakeToken('B', 60));
 
@@ -143,17 +143,17 @@ public sealed class SmartHybridCiDelegationTests
         desktopGh.SetOrganizationVariable(OrgName, "METERED_API_KEYS_ENABLED", "true");
 
         await using var mesh = InProcessPeerMesh.Create(
-            desktopOverrides: services =>
+            desktop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore));
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(desktopGh));
-            },
-            laptopOverrides: services =>
+            }),
+            laptop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore));
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh not installed")));
                 services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(new UnavailableGhVariableWriter("gh not installed")));
-            });
+            }));
 
         await SeedDesktopCiTokenAsync(mesh, desktopStore, SetupTokenScript.FakeToken('R', 60));
 
@@ -191,8 +191,8 @@ public sealed class SmartHybridCiDelegationTests
         var laptopStore = new InMemorySecretStore();
 
         await using var mesh = InProcessPeerMesh.Create(
-            desktopOverrides: services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore)),
-            laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore)));
+            desktop: new MeshSide(Overrides: services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore))),
+            laptop: new MeshSide(Overrides: services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore))));
 
         await SeedDesktopCiTokenAsync(mesh, desktopStore, SetupTokenScript.FakeToken('O', 60));
 
@@ -218,12 +218,12 @@ public sealed class SmartHybridCiDelegationTests
         laptopGh.SetOrganizationVariable(OrgName, "METERED_API_KEYS_ENABLED", "true");
 
         await using var mesh = InProcessPeerMesh.Create(
-            desktopOverrides: services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore)),
-            laptopOverrides: services =>
+            desktop: new MeshSide(Overrides: services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore))),
+            laptop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore));
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(laptopGh));
-            });
+            }));
 
         await SeedDesktopCiTokenAsync(mesh, desktopStore, SetupTokenScript.FakeToken('Z', 60));
 
@@ -255,16 +255,16 @@ public sealed class SmartHybridCiDelegationTests
     public async Task PeerWithoutGhRefusesDelegatedRoleCheckAndKillSwitchWith503AllowingFailover()
     {
         await using var mesh = InProcessPeerMesh.Create(
-            desktopOverrides: services =>
+            desktop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh missing on desktop")));
                 services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(new UnavailableGhVariableWriter("gh missing on desktop")));
-            },
-            laptopOverrides: services =>
+            }),
+            laptop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh missing on laptop")));
                 services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(new UnavailableGhVariableWriter("gh missing on laptop")));
-            });
+            }));
 
         (await mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token))
             .Synced.ShouldBeTrue();

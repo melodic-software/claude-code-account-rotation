@@ -9,6 +9,8 @@ using ClaudeCodeAccountRotation.Core.Quota;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
+internal sealed record PeerGaugeSources(RemotePeerRegistry RemotePeers, PeerTelemetryCache Telemetry);
+
 internal static class AppTelemetryGauges
 {
     public static void RegisterGauges(
@@ -16,8 +18,7 @@ internal static class AppTelemetryGauges
         QuotaState quota,
         TimeProvider clock,
         CiLaneAttributionStore attribution,
-        RemotePeerRegistry? remotePeers = null,
-        PeerTelemetryCache? peerTelemetry = null)
+        PeerGaugeSources? peers = null)
     {
         ArgumentNullException.ThrowIfNull(telemetry);
         ArgumentNullException.ThrowIfNull(quota);
@@ -43,12 +44,12 @@ internal static class AppTelemetryGauges
 
         _ = telemetry.Meter.CreateObservableGauge<int>(
             "peer_online",
-            () => ObservePeerOnline(remotePeers, peerTelemetry),
+            () => ObservePeerOnline(peers),
             description: "Whether each paired remote peer is currently online (1) or offline (0).");
 
         _ = telemetry.Meter.CreateObservableGauge<double>(
             "peer_sync_lag_seconds",
-            () => ObservePeerSyncLag(remotePeers, peerTelemetry, clock),
+            () => ObservePeerSyncLag(peers, clock),
             unit: "s",
             description: "Seconds elapsed since each paired remote peer last synced.");
 
@@ -86,16 +87,16 @@ internal static class AppTelemetryGauges
         }
     }
 
-    private static IEnumerable<Measurement<int>> ObservePeerOnline(RemotePeerRegistry? remotePeers, PeerTelemetryCache? peerTelemetry)
+    private static IEnumerable<Measurement<int>> ObservePeerOnline(PeerGaugeSources? peers)
     {
-        if (remotePeers is null || peerTelemetry is null)
+        if (peers is null)
         {
             yield break;
         }
 
-        foreach (MachineId machine in remotePeers.All.Select(static peer => peer.Machine))
+        foreach (MachineId machine in peers.RemotePeers.All.Select(static peer => peer.Machine))
         {
-            PeerTelemetrySnapshot? snapshot = peerTelemetry.TryGet(machine);
+            PeerTelemetrySnapshot? snapshot = peers.Telemetry.TryGet(machine);
             int online = snapshot is { Online: true } ? 1 : 0;
             yield return new Measurement<int>(
                 online,
@@ -103,20 +104,17 @@ internal static class AppTelemetryGauges
         }
     }
 
-    private static IEnumerable<Measurement<double>> ObservePeerSyncLag(
-        RemotePeerRegistry? remotePeers,
-        PeerTelemetryCache? peerTelemetry,
-        TimeProvider clock)
+    private static IEnumerable<Measurement<double>> ObservePeerSyncLag(PeerGaugeSources? peers, TimeProvider clock)
     {
-        if (remotePeers is null || peerTelemetry is null)
+        if (peers is null)
         {
             yield break;
         }
 
         DateTimeOffset now = clock.GetUtcNow();
-        foreach (MachineId machine in remotePeers.All.Select(static peer => peer.Machine))
+        foreach (MachineId machine in peers.RemotePeers.All.Select(static peer => peer.Machine))
         {
-            PeerTelemetrySnapshot? snapshot = peerTelemetry.TryGet(machine);
+            PeerTelemetrySnapshot? snapshot = peers.Telemetry.TryGet(machine);
             if (snapshot?.LastSyncedAt is DateTimeOffset syncedAt)
             {
                 double lag = Math.Max(0.0, (now - syncedAt).TotalSeconds);

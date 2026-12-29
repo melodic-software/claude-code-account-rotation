@@ -241,7 +241,7 @@ public sealed class FollowerReleaseTests : IDisposable
     public async Task ACommitOfAReleasePastTheBudgetSelfAbortsWithTheLivePairIntact()
     {
         RefreshTokenFingerprint fa = await _roots.WriteLiveAsync(HeldEmail, HeldToken, Token);
-        using FollowerImport follower = _roots.Follower(commitBudget: TimeSpan.FromSeconds(20));
+        using FollowerImport follower = _roots.Follower(times: new FollowerTimes(CommitBudget: TimeSpan.FromSeconds(20)));
         await follower.ImportAsync(_roots.ReleaseRequest(HeldEmail, fa), Token);
         _roots.Clock.Advance(TimeSpan.FromSeconds(21));
 

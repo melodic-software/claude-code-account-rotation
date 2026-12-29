@@ -91,8 +91,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         LoginFolders folders,
         CredentialMutationGate gate,
         TimeProvider clock,
-        ILogger<ClaudeCliLoginSessionRunner> logger,
-        SubscriptionTierPolicy? tierPolicy = null)
+        ILogger<ClaudeCliLoginSessionRunner> logger)
     {
         ArgumentNullException.ThrowIfNull(commands);
         ArgumentNullException.ThrowIfNull(folders);
@@ -108,10 +107,10 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         _gate = gate;
         _clock = clock;
         _logger = logger;
-        _tierPolicy = tierPolicy ?? SubscriptionTierPolicy.Default;
+        _tierPolicy = commands.TierPolicy ?? SubscriptionTierPolicy.Default;
         _sessionFamilyAdmission = _sessionFamilies is null
             ? null
-            : new SessionFamilyLoginAdmission(_profiles, _sessionFamilies, folders.Pairs, _authStatus, _logout, _tierPolicy);
+            : new SessionFamilyLoginAdmission(folders, _sessionFamilies, commands, _tierPolicy);
     }
 
     public static string[] Arguments(AccountEmail email) => ["auth", "login", "--email", email.Value];
@@ -171,7 +170,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
                 return Result<LoginSession, string>.Failure(child.Error);
             }
 
-            session = new Session(LoginSessionId.New(), email, new LoginFolder(folder, pairAtStart, accountAtStart), child.Value, _clock);
+            session = new Session(email, new LoginFolder(LoginSessionId.New(), folder, pairAtStart, accountAtStart), child.Value, _clock);
             Launch(session);
         }
 

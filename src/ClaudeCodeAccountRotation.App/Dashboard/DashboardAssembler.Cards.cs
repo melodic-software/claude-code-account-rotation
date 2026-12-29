@@ -111,13 +111,10 @@ internal sealed partial class DashboardAssembler
             .. built.Select(card => (
                 card,
                 EnrichCardWithFleet(
-                    card.Shown,
-                    card.Email,
+                    new RemoteSwitchSource(card.Shown, card.Email, context.CliLoggedOut, card.HasUsableParkedFamily),
                     context.Sides,
                     fleet,
-                    context.CliLoggedOut,
-                    _slots.Enabled,
-                    card.HasUsableParkedFamily))),
+                    _slots.Enabled))),
         ];
 
         List<FleetHolder> activeHolders = CollectActiveFleetHolders([.. enriched.Select(static item => item.Enriched)], fleet);

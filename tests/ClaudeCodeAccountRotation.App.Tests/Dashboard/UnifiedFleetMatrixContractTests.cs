@@ -368,12 +368,10 @@ public sealed class UnifiedFleetMatrixContractTests
             new PeerSideTelemetry("wsl", Online: true, LiveAccount: null, CanRelease: null)), Token);
 
         DashboardAssembler assembler = new(
-            factory.Services.GetRequiredService<ClaudeCodeAccountRotation.Core.Ports.ICredentialPairStore>(),
             factory.Services.GetRequiredService<AccountFiles>(),
             factory.Services.GetRequiredService<SwitchGuards>(),
-            factory.Services.GetRequiredService<DashboardFigures>() with { ApiKeyAutoRotation = null, CiLaneAttribution = null },
+            factory.Services.GetRequiredService<DashboardFigures>() with { ApiKeyAutoRotation = null, CiLaneAttribution = null, Fleet = new DashboardFleet(PeerTelemetry: cache) },
             factory.Services.GetRequiredService<DashboardSwitches>(),
-            new DashboardFleet(PeerTelemetry: cache),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<DashboardAssembler>.Instance);
 
         DashboardView view = await assembler.AssembleAsync(Token);

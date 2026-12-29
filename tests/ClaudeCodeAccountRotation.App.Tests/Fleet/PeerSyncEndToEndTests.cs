@@ -247,7 +247,7 @@ public sealed class PeerSyncEndToEndTests
     public async Task ReadOnlyTelemetryPeerIsBlockedFromSyncWriteButPermittedSyncRead()
     {
         await using var mesh = InProcessPeerMesh.Create(
-            desktopPairing: new MeshPairing(PeerScope.ReadOnlyTelemetry));
+            desktop: new MeshSide(Pairing: new MeshPairing(PeerScope.ReadOnlyTelemetry)));
 
         IPeerTransport laptopTransport = mesh.Laptop.Services.GetRequiredService<IPeerTransport>();
         var target = new TargetId(InProcessPeerMesh.DesktopId, SideName.Windows);
@@ -344,8 +344,7 @@ public sealed class PeerSyncEndToEndTests
         bool debounced = false;
 
         await using var mesh = InProcessPeerMesh.Create(
-            syncTimeoutOverride: hangLimit,
-            laptopOverrides: services =>
+            laptop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<PeerSyncDelay>((interval, ct) =>
                 {
@@ -362,7 +361,8 @@ public sealed class PeerSyncEndToEndTests
 
                     return Task.Delay(Timeout.Infinite, ct);
                 }));
-            });
+            }),
+            syncTimeoutOverride: hangLimit);
 
         AccountEmail gamma = AccountEmail.Parse("gamma@example.com").Value;
         await mesh.Laptop.Services.GetRequiredService<RosterFile>().UpdateAsync(

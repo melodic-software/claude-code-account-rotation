@@ -39,7 +39,7 @@ internal sealed partial class RequestTelemetryMiddleware(
         string? actionKey = ReadActionHeader(context.Request);
 
         Activity? priorActivity = Activity.Current;
-        (Activity? activity, bool ownsActivity) = StartRequestActivity(context, method, routePath, rawPath, actionKey, priorActivity);
+        (Activity? activity, bool ownsActivity) = StartRequestActivity(context, routePath, rawPath, actionKey, priorActivity);
 
         bool useMonotonicClock = ReferenceEquals(_clock, TimeProvider.System);
         long startStamp = useMonotonicClock ? Stopwatch.GetTimestamp() : 0L;
@@ -132,12 +132,12 @@ internal sealed partial class RequestTelemetryMiddleware(
 
     private (Activity? Activity, bool OwnsActivity) StartRequestActivity(
         HttpContext context,
-        string method,
         string routePath,
         string rawPath,
         string? actionKey,
         Activity? priorActivity)
     {
+        string method = context.Request.Method;
         string spanName = method + " " + routePath;
         if (IsHttpServerActivity(priorActivity))
         {
@@ -263,32 +263,31 @@ internal sealed partial class RequestTelemetryMiddleware(
 
     private void EmitRequestLog(RequestOutcome record, bool isFailed, bool isSlowRead)
     {
-        string actionText = record.ActionKey ?? "-";
         if (record.ClientAborted)
         {
-            LogClientAbortedRequest(record.Method, record.Path, record.StatusCode, record.ElapsedMs, record.TraceId, record.SpanId, actionText);
+            LogClientAbortedRequest(record);
             return;
         }
 
         if (record.StatusCode >= StatusCodes.Status500InternalServerError)
         {
-            LogServerErrorRequest(record.Method, record.Path, record.StatusCode, record.ElapsedMs, record.TraceId, record.SpanId, actionText);
+            LogServerErrorRequest(record);
             return;
         }
 
         if (isFailed)
         {
-            LogClientErrorRequest(record.Method, record.Path, record.StatusCode, record.ElapsedMs, record.TraceId, record.SpanId, actionText);
+            LogClientErrorRequest(record);
             return;
         }
 
         if (isSlowRead)
         {
-            LogSlowReadRequest(record.Method, record.Path, record.StatusCode, record.ElapsedMs, record.TraceId, record.SpanId, actionText);
+            LogSlowReadRequest(record);
             return;
         }
 
-        LogMutatingRequest(record.Method, record.Path, record.StatusCode, record.ElapsedMs, record.TraceId, record.SpanId, actionText);
+        LogMutatingRequest(record);
     }
 
     private readonly record struct RequestOutcome(
@@ -301,7 +300,13 @@ internal sealed partial class RequestTelemetryMiddleware(
         string SpanId,
         string? ActionKey,
         bool IsStreaming,
-        bool ClientAborted);
+        bool ClientAborted)
+    {
+        public override string ToString() =>
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $"method={Method} path={Path} status={StatusCode} elapsedMs={ElapsedMs} traceId={TraceId} spanId={SpanId} actionKey={ActionKey ?? "-"}");
+    }
 
     private static bool IsStreamingResponse(HttpResponse response, string rawPath)
     {
@@ -486,61 +491,26 @@ internal sealed partial class RequestTelemetryMiddleware(
 
     [LoggerMessage(
         Level = LogLevel.Information,
-        Message = "HTTP mutation method={Method} path={Path} status={Status} elapsedMs={ElapsedMs} traceId={TraceId} spanId={SpanId} actionKey={ActionKey}")]
-    private partial void LogMutatingRequest(
-        string method,
-        string path,
-        int status,
-        double elapsedMs,
-        string traceId,
-        string spanId,
-        string actionKey);
+        Message = "HTTP mutation {Request}")]
+    private partial void LogMutatingRequest(RequestOutcome request);
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "HTTP slow read method={Method} path={Path} status={Status} elapsedMs={ElapsedMs} traceId={TraceId} spanId={SpanId} actionKey={ActionKey}")]
-    private partial void LogSlowReadRequest(
-        string method,
-        string path,
-        int status,
-        double elapsedMs,
-        string traceId,
-        string spanId,
-        string actionKey);
+        Message = "HTTP slow read {Request}")]
+    private partial void LogSlowReadRequest(RequestOutcome request);
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "HTTP client error method={Method} path={Path} status={Status} elapsedMs={ElapsedMs} traceId={TraceId} spanId={SpanId} actionKey={ActionKey}")]
-    private partial void LogClientErrorRequest(
-        string method,
-        string path,
-        int status,
-        double elapsedMs,
-        string traceId,
-        string spanId,
-        string actionKey);
+        Message = "HTTP client error {Request}")]
+    private partial void LogClientErrorRequest(RequestOutcome request);
 
     [LoggerMessage(
         Level = LogLevel.Debug,
-        Message = "HTTP client aborted method={Method} path={Path} status={Status} elapsedMs={ElapsedMs} traceId={TraceId} spanId={SpanId} actionKey={ActionKey}")]
-    private partial void LogClientAbortedRequest(
-        string method,
-        string path,
-        int status,
-        double elapsedMs,
-        string traceId,
-        string spanId,
-        string actionKey);
+        Message = "HTTP client aborted {Request}")]
+    private partial void LogClientAbortedRequest(RequestOutcome request);
 
     [LoggerMessage(
         Level = LogLevel.Error,
-        Message = "HTTP server error method={Method} path={Path} status={Status} elapsedMs={ElapsedMs} traceId={TraceId} spanId={SpanId} actionKey={ActionKey}")]
-    private partial void LogServerErrorRequest(
-        string method,
-        string path,
-        int status,
-        double elapsedMs,
-        string traceId,
-        string spanId,
-        string actionKey);
+        Message = "HTTP server error {Request}")]
+    private partial void LogServerErrorRequest(RequestOutcome request);
 }

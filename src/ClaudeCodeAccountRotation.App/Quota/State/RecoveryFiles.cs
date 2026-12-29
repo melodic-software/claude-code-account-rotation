@@ -9,6 +9,8 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Quota.State;
 
+internal sealed record ParkedCredentials(ICredentialPairStore Pairs, ProfileFolderStore Profiles);
+
 internal sealed partial class RecoveryFiles
 {
     public const string DirectoryName = "recovery";
@@ -28,16 +30,16 @@ internal sealed partial class RecoveryFiles
 
     public RecoveryFiles(
         string appDataDirectory,
-        ICredentialPairStore pairs,
-        ProfileFolderStore profiles,
+        ParkedCredentials parked,
         QuotaState state,
         ILogger<RecoveryFiles> logger,
         TimeProvider timeProvider)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
+        ArgumentNullException.ThrowIfNull(parked);
         ArgumentNullException.ThrowIfNull(timeProvider);
-        _pairs = pairs;
-        _profiles = profiles;
+        _pairs = parked.Pairs;
+        _profiles = parked.Profiles;
         _state = state;
         _logger = logger;
         _timeProvider = timeProvider;

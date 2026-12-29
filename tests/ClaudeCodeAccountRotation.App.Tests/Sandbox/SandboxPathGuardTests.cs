@@ -31,12 +31,15 @@ public sealed class SandboxPathGuardTests : IDisposable
         }
     }
 
+    private SandboxPathGuard.UserDirectories User(string? claudeConfigDirectory) =>
+        new(_home, _localAppData, _roamingAppData, claudeConfigDirectory);
+
     [Fact]
     public void AcceptsDedicatedIsolatedSandboxDirectory()
     {
         string candidate = Path.Combine(_root, "isolated-sandbox");
 
-        Result<string, string> verdict = SandboxPathGuard.Validate(candidate, _home, _localAppData, _roamingAppData, claudeConfigDirectory: null);
+        Result<string, string> verdict = SandboxPathGuard.Validate(candidate, User(null));
 
         verdict.IsSuccess.ShouldBeTrue(verdict.IsFailure ? verdict.Error : string.Empty);
         verdict.Value.ShouldBe(Path.GetFullPath(candidate));
@@ -45,10 +48,10 @@ public sealed class SandboxPathGuardTests : IDisposable
     [Fact]
     public void RefusesBlankPathAndHomeRootAndParentOfHome()
     {
-        SandboxPathGuard.Validate("   ", _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(_home, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(_root, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(Path.GetPathRoot(_root)!, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate("   ", User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(_home, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(_root, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(Path.GetPathRoot(_root)!, User(null)).IsFailure.ShouldBeTrue();
     }
 
     [Fact]
@@ -62,14 +65,14 @@ public sealed class SandboxPathGuardTests : IDisposable
         string realAppDataSub = Path.Combine(realAppData, "sub");
         string customClaudeDir = Path.Combine(_root, "custom-claude");
 
-        SandboxPathGuard.Validate(realClaude, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(realClaudeSub, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(realClaudeJson, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(realProfiles, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(realAppData, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(realAppDataSub, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(customClaudeDir, _home, _localAppData, _roamingAppData, customClaudeDir).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(Path.Combine(customClaudeDir, "child"), _home, _localAppData, _roamingAppData, customClaudeDir).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(realClaude, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(realClaudeSub, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(realClaudeJson, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(realProfiles, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(realAppData, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(realAppDataSub, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(customClaudeDir, User(customClaudeDir)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(Path.Combine(customClaudeDir, "child"), User(customClaudeDir)).IsFailure.ShouldBeTrue();
     }
 
     [Fact]
@@ -92,13 +95,13 @@ public sealed class SandboxPathGuardTests : IDisposable
             """;
         File.WriteAllText(Path.Combine(defaultAppData, "config.json"), configJson);
 
-        SandboxPathGuard.Validate(customLive, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(Path.Combine(customLive, "nested"), _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(customProfiles, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(customState, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(Path.GetDirectoryName(customState)!, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(customAppData, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
-        SandboxPathGuard.Validate(Path.Combine(_root, "unrelated-sandbox"), _home, _localAppData, _roamingAppData, null).IsSuccess.ShouldBeTrue();
+        SandboxPathGuard.Validate(customLive, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(Path.Combine(customLive, "nested"), User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(customProfiles, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(customState, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(Path.GetDirectoryName(customState)!, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(customAppData, User(null)).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(Path.Combine(_root, "unrelated-sandbox"), User(null)).IsSuccess.ShouldBeTrue();
     }
 
     [Fact]
@@ -110,12 +113,12 @@ public sealed class SandboxPathGuardTests : IDisposable
         string candidate = Path.Combine(_root, "isolated-sandbox");
 
         File.WriteAllText(configFile, "{ not valid json");
-        Result<string, string> malformed = SandboxPathGuard.Validate(candidate, _home, _localAppData, _roamingAppData, null);
+        Result<string, string> malformed = SandboxPathGuard.Validate(candidate, User(null));
         malformed.IsFailure.ShouldBeTrue();
         malformed.Error.ShouldContain("config.json");
 
         File.WriteAllText(configFile, "[]");
-        Result<string, string> nonObject = SandboxPathGuard.Validate(candidate, _home, _localAppData, _roamingAppData, null);
+        Result<string, string> nonObject = SandboxPathGuard.Validate(candidate, User(null));
         nonObject.IsFailure.ShouldBeTrue();
         nonObject.Error.ShouldContain("config.json");
     }
@@ -155,7 +158,7 @@ public sealed class SandboxPathGuardTests : IDisposable
     {
         string existingFile = Path.Combine(_root, "not-a-dir.txt");
         File.WriteAllText(existingFile, "x");
-        SandboxPathGuard.Validate(existingFile, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
+        SandboxPathGuard.Validate(existingFile, User(null)).IsFailure.ShouldBeTrue();
 
         if (!OperatingSystem.IsWindows())
         {
@@ -163,7 +166,7 @@ public sealed class SandboxPathGuardTests : IDisposable
             Directory.CreateDirectory(realClaude);
             string symlink = Path.Combine(_root, "sneaky-link");
             Directory.CreateSymbolicLink(symlink, realClaude);
-            SandboxPathGuard.Validate(symlink, _home, _localAppData, _roamingAppData, null).IsFailure.ShouldBeTrue();
+            SandboxPathGuard.Validate(symlink, User(null)).IsFailure.ShouldBeTrue();
         }
     }
 

@@ -266,10 +266,7 @@ public sealed class BackendDxObservabilityRegressionTests
         int exitCode = await CliCommands.ExecuteAsync(
             "status",
             ["--machine", "nonexistent-peer", "--json"],
-            client,
-            (baseUrl, token),
-            stdout,
-            stderr,
+            new CliEnvironment(client, (baseUrl, token), stdout, stderr),
             Token);
 
         exitCode.ShouldBe(1);

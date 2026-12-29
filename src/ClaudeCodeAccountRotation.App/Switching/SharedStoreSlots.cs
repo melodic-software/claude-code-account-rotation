@@ -46,8 +46,7 @@ internal sealed partial class SharedStoreSlots
         string folderPath,
         bool slotHoldsPair,
         WindowsHold live,
-        CancellationToken cancellationToken,
-        SessionFamilyId? familyId = null)
+        CancellationToken cancellationToken)
     {
         HolderRecord? record = await HolderRecordFile.ReadAsync(folderPath, cancellationToken);
         bool remoteHolder = IsRemoteMachineHolder(record);
@@ -57,7 +56,7 @@ internal sealed partial class SharedStoreSlots
         }
 
         bool inTransit = HasTransitFile(folderPath);
-        SessionFamilyId effectiveFamily = familyId ?? SessionFamilyStore.FamilyIdFor(_profilesRoot, folderPath);
+        SessionFamilyId effectiveFamily = SessionFamilyStore.FamilyIdFor(_profilesRoot, folderPath);
         SlotState state = SlotStateRule.Resolve(slotHoldsPair, record, SideName.Windows, inTransit, LocalMachine);
         bool sameWindowsFamily = live.Account == account && live.EffectiveSessionFamily == effectiveFamily;
         bool fingerprintMatches = record is not null && live.Fingerprint is RefreshTokenFingerprint fingerprint && record.Fingerprint == fingerprint;

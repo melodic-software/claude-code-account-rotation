@@ -6,6 +6,7 @@ using ClaudeCodeAccountRotation.Core.Ports;
 namespace ClaudeCodeAccountRotation.App.Switching;
 
 internal sealed record AccountFiles(
+    ICredentialPairStore Pairs,
     ProfileFolderStore Profiles,
     ClaudeStateFile StateFile,
     SharedStoreSlots Slots,
@@ -21,3 +22,5 @@ internal sealed record SwitchGuards(
     CliLogoutMonitor? CliLogout = null);
 
 internal sealed record WslSwitchJournals(WslSwitchJournal HandOff, SwitchJournal Windows);
+
+internal sealed record WslHandOffServices(PeerRegistry Peers, FileSystemCredentialPairStore Pairs, WslSwitchJournals Journals);

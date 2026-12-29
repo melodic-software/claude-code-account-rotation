@@ -701,7 +701,7 @@ public sealed class RemotePeerSwitchTests
                 new RemotePeerSwitchStorage(Pairs, Profiles, Journal, _gate, Options)
                 {
                     Logins = ActiveLogin,
-                    Recovery = new RecoveryFiles(Options.AppDataDirectory, Pairs, Profiles, quota, NullLogger<RecoveryFiles>.Instance, remote.Clock),
+                    Recovery = new RecoveryFiles(Options.AppDataDirectory, new ParkedCredentials(Pairs, Profiles), quota, NullLogger<RecoveryFiles>.Instance, remote.Clock),
                     Quota = quota,
                 },
                 remote.Clock);

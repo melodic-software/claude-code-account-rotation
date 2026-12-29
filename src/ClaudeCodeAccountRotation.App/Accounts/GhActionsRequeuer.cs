@@ -23,12 +23,10 @@ internal sealed partial class GhActionsRequeuer(
     ClaudeCodeAccountRotationConfiguration configuration,
     IGhApiReader reader,
     IGhActionsRerunClient rerunClient,
-    TimeProvider clock,
     AppTelemetry telemetry,
-    ILogger<GhActionsRequeuer> logger,
-    LaneCatalogStore? laneCatalog = null)
+    ILogger<GhActionsRequeuer> logger)
 {
-    public static readonly TimeSpan DefaultFailureWindow = TimeSpan.FromHours(2);
+    private static readonly TimeSpan _failureWindow = TimeSpan.FromHours(2);
 
     internal const int MaxRunAttempt = 3;
 
@@ -61,22 +59,18 @@ internal sealed partial class GhActionsRequeuer(
     ];
 
     public async Task<RequeueSummary> RequeueLimitFailedRunsAsync(
-        IReadOnlyList<string>? repositories,
-        TimeSpan? failureWindow,
+        DateTimeOffset now,
+        LaneCatalog? catalog,
         CancellationToken cancellationToken)
     {
         using System.Diagnostics.Activity? activity = telemetry.StartActivity("ci.gh_requeue");
-        IReadOnlyList<string> targets = repositories is { Count: > 0 }
-            ? repositories
-            : configuration.LaneRepositories ?? [];
+        IReadOnlyList<string> targets = configuration.LaneRepositories ?? [];
         if (targets.Count == 0)
         {
             return new RequeueSummary(0, 0, [], RateLimited: false, []);
         }
 
-        RequeuePass pass = new(
-            clock.GetUtcNow() - (failureWindow ?? DefaultFailureWindow),
-            BuildAllowedLaneWorkflows(laneCatalog?.Snapshot.Catalog));
+        RequeuePass pass = new(now - _failureWindow, BuildAllowedLaneWorkflows(catalog));
         foreach (string repository in targets)
         {
             if (pass.IsOver)

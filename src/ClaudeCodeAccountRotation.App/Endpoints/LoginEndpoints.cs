@@ -25,17 +25,7 @@ internal static class LoginEndpoints
         ArgumentNullException.ThrowIfNull(routes);
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
-        mutations.MapPost("/accounts/{email}/login", static async (
-            HttpRequest httpRequest,
-            string email,
-            // Nullable: a minimal-API `bool` is required, and callers that predate this flag send no query.
-            // https://learn.microsoft.com/en-us/aspnet/core/fundamentals/minimal-apis/parameter-binding#optional-parameters
-            bool? supersede,
-            bool? replace,
-            string? browserTarget,
-            [AsParameters] LoginServices services,
-            CancellationToken cancellationToken) =>
-            await StartAsync(httpRequest, email, new LoginStartOptions(supersede == true, replace == true, browserTarget), services, cancellationToken));
+        mutations.MapPost("/accounts/{email}/login", StartAsync);
 
         mutations.MapPost("/login-sessions/{id}/cancel", static (
             string id,
@@ -80,16 +70,18 @@ internal static class LoginEndpoints
         WslSwitch Coordinator,
         TimeProvider Clock);
 
-    private sealed record LoginStartOptions(bool Supersede, bool Replace, string? BrowserTarget);
+    // Nullable: a minimal-API `bool` is required, and callers that predate this flag send no query.
+    // https://learn.microsoft.com/en-us/aspnet/core/fundamentals/minimal-apis/parameter-binding#optional-parameters
+    private sealed record LoginStartQuery(bool? Supersede, bool? Replace, string? BrowserTarget);
 
     private static async Task<IResult> StartAsync(
         HttpRequest httpRequest,
         string email,
-        LoginStartOptions options,
-        LoginServices services,
+        [AsParameters] LoginStartQuery query,
+        [AsParameters] LoginServices services,
         CancellationToken cancellationToken)
     {
-        Result<BrowserTarget, string> targetBrowser = await ResolveBrowserTargetAsync(httpRequest, options.BrowserTarget, cancellationToken);
+        Result<BrowserTarget, string> targetBrowser = await ResolveBrowserTargetAsync(httpRequest, query.BrowserTarget, cancellationToken);
         if (targetBrowser.IsFailure)
         {
             return Results.BadRequest(new { error = targetBrowser.Error });
@@ -124,7 +116,7 @@ internal static class LoginEndpoints
 
         if (slot is { State: SlotState.HeldElsewhere, Record: HolderRecord held })
         {
-            if (await SupersedeRefusalAsync(held, options.Supersede, services, httpRequest.HttpContext.RequestServices, cancellationToken) is IResult refused)
+            if (await SupersedeRefusalAsync(held, query.Supersede == true, services, httpRequest.HttpContext.RequestServices, cancellationToken) is IResult refused)
             {
                 return refused;
             }
@@ -132,7 +124,7 @@ internal static class LoginEndpoints
             await services.Slots.SupersedeAsync(folder.FolderPath, held with { Since = services.Clock.GetUtcNow() }, cancellationToken);
         }
 
-        Result<LoginSession, string> started = await services.Runner.StartAsync(target, folder.FolderPath, options.Replace, cancellationToken);
+        Result<LoginSession, string> started = await services.Runner.StartAsync(target, folder.FolderPath, query.Replace == true, cancellationToken);
         if (started.IsFailure)
         {
             string refusalCode = ClaudeCliLoginSessionRunner.IsAlreadyRunningError(started.Error)

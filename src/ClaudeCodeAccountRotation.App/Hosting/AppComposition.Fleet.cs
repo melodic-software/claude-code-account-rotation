@@ -107,6 +107,7 @@ internal static partial class AppComposition
         });
         services.AddSingleton<PeerMesh>();
         services.AddSingleton<PeerSyncStores>();
+        services.AddSingleton<PeerSyncObservers>();
         services.AddSingleton<PeerSynchronizer>();
         services.AddSingleton<PeerSyncDelay>(static (interval, cancellationToken) => Task.Delay(interval, cancellationToken));
         services.AddHostedService<PeerSyncWorker>();

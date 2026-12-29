@@ -18,15 +18,13 @@ using Microsoft.Extensions.Logging;
 namespace ClaudeCodeAccountRotation.App.Dashboard;
 
 internal sealed partial class DashboardAssembler(
-    ICredentialPairStore pairs,
     AccountFiles files,
     SwitchGuards guards,
     DashboardFigures figures,
     DashboardSwitches switches,
-    DashboardFleet mesh,
     ILogger<DashboardAssembler> logger)
 {
-    private readonly ICredentialPairStore _pairs = pairs;
+    private readonly ICredentialPairStore _pairs = files.Pairs;
     private readonly ClaudeStateFile _stateFile = files.StateFile;
     private readonly ProfileFolderStore _profiles = files.Profiles;
     private readonly RecoveryFiles _recovery = files.Recovery;
@@ -45,11 +43,11 @@ internal sealed partial class DashboardAssembler(
     private readonly WslSwitch _coordinator = switches.Wsl;
     private readonly IClaudeCliAuthStatus _authStatus = switches.AuthStatus;
     private readonly SubscriptionTierPolicy _tierPolicy = switches.TierPolicy ?? SubscriptionTierPolicy.Default;
-    private readonly ClaudeCodeAccountRotationConfiguration? _configuration = mesh.Configuration;
-    private readonly PeerTelemetryCache? _peerTelemetryCache = mesh.PeerTelemetry;
-    private readonly RemotePeerRegistry? _remotePeerRegistry = mesh.RemotePeers;
-    private readonly FleetRuntimeConfig? _fleetRuntimeConfig = mesh.RuntimeConfig;
-    private readonly SessionFamilyAssembler _sessionFamilyAssembler = new(pairs, files.Slots, files.Recovery, guards.Quota);
+    private readonly ClaudeCodeAccountRotationConfiguration? _configuration = figures.Fleet.Configuration;
+    private readonly PeerTelemetryCache? _peerTelemetryCache = figures.Fleet.PeerTelemetry;
+    private readonly RemotePeerRegistry? _remotePeerRegistry = figures.Fleet.RemotePeers;
+    private readonly FleetRuntimeConfig? _fleetRuntimeConfig = figures.Fleet.RuntimeConfig;
+    private readonly SessionFamilyAssembler _sessionFamilyAssembler = new(files.Pairs, files.Slots, files.Recovery, guards.Quota);
     private readonly LiveOwnerRecord _liveOwner = new(guards.Options.AppDataDirectory, guards.Clock, logger);
     private LiveSeatJudgment? _liveSeatJudgment;
 
@@ -127,7 +125,8 @@ internal sealed partial class DashboardAssembler(
         DateTimeOffset capturedAt = _timeProvider.GetUtcNow();
         IReadOnlyList<WslSideState> sides = await _coordinator.ReadSidesAsync(cancellationToken);
 
-        WindowsHold hold = await WindowsHoldResolver.ResolveAsync(liveAccount, livePair?.Fingerprint, _profiles, _liveOwner, _slots.LocalMachine, cancellationToken);
+        WindowsHold hold = await new WindowsHoldResolver(_profiles, _liveOwner, _slots.LocalMachine)
+            .ResolveAsync(liveAccount, livePair?.Fingerprint, cancellationToken);
         FleetDashboardSnapshot fleet = ReadFleetDashboardSnapshot();
 
         List<string> warnings = [];

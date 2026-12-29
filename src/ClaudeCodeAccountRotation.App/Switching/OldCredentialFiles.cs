@@ -8,8 +8,7 @@ namespace ClaudeCodeAccountRotation.App.Switching;
 internal sealed partial class OldCredentialFiles(
     SwitchOptions options,
     CredentialMutationGate gate,
-    SwitchJournal switchJournal,
-    WslSwitchJournal wslJournal,
+    WslSwitchJournals journals,
     TimeProvider timeProvider,
     ILogger<OldCredentialFiles> logger)
 {
@@ -47,8 +46,8 @@ internal sealed partial class OldCredentialFiles(
             return Result<OldCredentialDeletion, string>.Failure(MutationInProgress);
         }
 
-        if (await switchJournal.ReadOpenAsync(cancellationToken) is not null
-            || await wslJournal.ReadOpenAsync(cancellationToken) is not null)
+        if (await journals.Windows.ReadOpenAsync(cancellationToken) is not null
+            || await journals.HandOff.ReadOpenAsync(cancellationToken) is not null)
         {
             return Result<OldCredentialDeletion, string>.Failure(SwitchInFlight);
         }

@@ -278,10 +278,10 @@ public sealed class CrossOsFleetDecouplingTests
         using HttpClient toMacSide = macSideFollower.CreateDefaultClient(macLink);
 
         await using var mesh = InProcessPeerMesh.Create(
-            laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton(
-                new PeerRegistry([new Peer(new HttpPeerRotationInstance(simulatedMacSide, toMacSide), null, macSideFollower.Roots.Store)]))),
-            laptopFactory: macStyleHost,
-            desktopFactory: SideEndpointTests.LeaderOver(winWslFollower, wslLink));
+            desktopFactory: SideEndpointTests.LeaderOver(winWslFollower, wslLink),
+            laptop: new MeshSide(Overrides: services => services.Replace(ServiceDescriptor.Singleton(
+                new PeerRegistry([new Peer(new HttpPeerRotationInstance(simulatedMacSide, toMacSide), null, macSideFollower.Roots.Store)])))),
+            laptopFactory: macStyleHost);
 
         RemotePeerRegistry desktopPeers = mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>();
         RemotePeerRegistry laptopPeers = mesh.Laptop.Services.GetRequiredService<RemotePeerRegistry>();
@@ -698,12 +698,10 @@ public sealed class CrossOsFleetDecouplingTests
             ApiKeyAutoRotation: null), Token);
 
         DashboardAssembler assembler = new(
-            factory.Services.GetRequiredService<ICredentialPairStore>(),
             factory.Services.GetRequiredService<AccountFiles>(),
             factory.Services.GetRequiredService<SwitchGuards>(),
-            factory.Services.GetRequiredService<DashboardFigures>() with { ApiKeyAutoRotation = null, CiLaneAttribution = null },
+            factory.Services.GetRequiredService<DashboardFigures>() with { ApiKeyAutoRotation = null, CiLaneAttribution = null, Fleet = new DashboardFleet(PeerTelemetry: cache) },
             factory.Services.GetRequiredService<DashboardSwitches>(),
-            new DashboardFleet(PeerTelemetry: cache),
             NullLogger<DashboardAssembler>.Instance);
 
         DashboardView view = await assembler.AssembleAsync(Token);

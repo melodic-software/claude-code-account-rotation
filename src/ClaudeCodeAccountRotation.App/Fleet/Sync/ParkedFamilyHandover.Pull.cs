@@ -158,11 +158,11 @@ internal sealed partial class ParkedFamilyHandover
                 return Result<string, string>.Failure(familyCheck.Error);
             }
 
-            Result<string, string> staged = await StagePulledPairAsync(
-                ticket.HandoffId, email, plaintext, expected, offer.Account, cancellationToken);
+            HandoffTicket verified = ticket with { Fingerprint = expected.Sha256Hex };
+            Result<string, string> staged = await StagePulledPairAsync(verified, email, plaintext, offer.Account, cancellationToken);
             return staged.IsFailure
                 ? staged
-                : await RecordUnconfirmedAckAsync(ticket with { Fingerprint = expected.Sha256Hex }, staged.Value);
+                : await RecordUnconfirmedAckAsync(verified, staged.Value);
         }
         finally
         {

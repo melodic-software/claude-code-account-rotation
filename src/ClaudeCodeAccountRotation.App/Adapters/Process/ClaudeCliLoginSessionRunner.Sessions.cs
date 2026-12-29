@@ -78,13 +78,11 @@ internal sealed partial class ClaudeCliLoginSessionRunner
             }
 
             session = new Session(
-                id,
                 email,
-                new LoginFolder(stagingFolder),
+                new LoginFolder(id, stagingFolder),
                 child.Value,
                 _clock,
-                sessionFamily: targetFamily,
-                destinationSlotFolder: destinationSlot);
+                new FamilySlotDestination(targetFamily, destinationSlot));
             Launch(session);
         }
 
@@ -180,20 +178,20 @@ internal sealed partial class ClaudeCliLoginSessionRunner
         return Result<LoginSession, string>.Success(Snapshot(session));
     }
 
-    private sealed record LoginFolder(string Path, byte[]? CredentialFileAtStart = null, OAuthAccountBlock? AccountAtStart = null);
+    private sealed record LoginFolder(LoginSessionId SessionId, string Path, byte[]? CredentialFileAtStart = null, OAuthAccountBlock? AccountAtStart = null);
+
+    private sealed record FamilySlotDestination(SessionFamilyId Family, string SlotFolder);
 
     private sealed class Session : IDisposable
     {
         public Session(
-            LoginSessionId id,
             AccountEmail email,
             LoginFolder folder,
             ILoginChild child,
             TimeProvider clock,
-            SessionFamilyId? sessionFamily = null,
-            string? destinationSlotFolder = null)
+            FamilySlotDestination? destination = null)
         {
-            Id = id;
+            Id = folder.SessionId;
             Email = email;
             Folder = folder.Path;
             Child = child;
@@ -202,8 +200,8 @@ internal sealed partial class ClaudeCliLoginSessionRunner
             CredentialFileDigestAtStart = Digest(folder.CredentialFileAtStart);
             ExpiresAt = clock.GetUtcNow() + SessionLifetime;
             Lifetime = new CancellationTokenSource(SessionLifetime, clock);
-            SessionFamily = sessionFamily;
-            DestinationSlotFolder = destinationSlotFolder;
+            SessionFamily = destination?.Family;
+            DestinationSlotFolder = destination?.SlotFolder;
         }
 
         public LoginSessionId Id { get; }

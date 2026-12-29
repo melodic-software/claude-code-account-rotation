@@ -154,11 +154,15 @@ internal static partial class SwitchEndpoints
         if (outcome.IsFailure)
         {
             RecordSwitchRefusal(services.Telemetry, services.Diagnostics, outcome.Error, startedTimestamp);
-            IReadOnlyList<string>? holders = outcome.Error == SwitchRefusal.NoFreeSessionFamily
-                ? await SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
-                    target, services.Profiles, services.StateFile, services.Pairs, services.Slots, services.LiveOwner, cancellationToken)
-                : null;
-            return Refused(outcome.Error, holders);
+            if (outcome.Error != SwitchRefusal.NoFreeSessionFamily)
+            {
+                return Refused(outcome.Error);
+            }
+
+            WindowsHold hold = await new WindowsHoldResolver(services.Profiles, services.LiveOwner, services.Slots.LocalMachine)
+                .ReadAsync(services.StateFile, services.Pairs, cancellationToken);
+            return Refused(outcome.Error, await SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
+                target, hold, services.Profiles.FolderPathFor(target), services.Slots, cancellationToken));
         }
 
         services.Telemetry.RecordSwitch("local", succeeded: true, Stopwatch.GetElapsedTime(startedTimestamp).TotalMilliseconds);

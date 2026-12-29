@@ -4,7 +4,6 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Security;
-using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
@@ -19,12 +18,12 @@ internal static partial class AutomationEndpoints
 {
     private static readonly TimeSpan _sseKeepaliveInterval = TimeSpan.FromSeconds(25);
 
+    internal sealed record EventStreamServices(AppEventBus EventBus, TimeProvider Clock, IHostApplicationLifetime Lifetime);
+
     internal static async Task HandleEventsSseAsync(
         HttpContext http,
         int? replay,
-        AppEventBus eventBus,
-        TimeProvider clock,
-        IHostApplicationLifetime lifetime,
+        [AsParameters] EventStreamServices services,
         CancellationToken cancellationToken)
     {
         http.Response.StatusCode = StatusCodes.Status200OK;
@@ -32,14 +31,15 @@ internal static partial class AutomationEndpoints
         http.Response.Headers.CacheControl = "no-cache";
         http.Response.Headers["X-Accel-Buffering"] = "no";
 
-        using var stopCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.ApplicationStopping);
+        using var stopCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, services.Lifetime.ApplicationStopping);
         CancellationToken effectiveToken = stopCts.Token;
 
         string? lastEventIdRaw = http.Request.Headers["Last-Event-ID"].FirstOrDefault();
         LastEvent? lastEvent = TryParseLastEventId(lastEventIdRaw, out string? epoch, out long sequence) ? new LastEvent(epoch, sequence) : null;
 
-        using AppEventBus.EventSubscription subscription = eventBus.Subscribe();
-        if (await ReplayRecentAsync(http.Response, eventBus, clock, subscription.StartSequence, lastEvent, replay, effectiveToken) is not long lastSentSequence)
+        using AppEventBus.EventSubscription subscription = services.EventBus.Subscribe();
+        EventStreamWriter stream = new(http.Response, services.EventBus, services.Clock);
+        if (await stream.ReplayRecentAsync(subscription.StartSequence, lastEvent, replay, effectiveToken) is not long lastSentSequence)
         {
             return;
         }
@@ -55,19 +55,13 @@ internal static partial class AutomationEndpoints
                     break;
                 }
 
-                lastSentSequence = await WriteUnseenEventsAsync(
-                    http.Response,
-                    eventBus,
-                    clock,
-                    subscription,
-                    lastSentSequence,
-                    effectiveToken);
+                lastSentSequence = await stream.WriteUnseenEventsAsync(subscription, lastSentSequence, effectiveToken);
             }
             catch (OperationCanceledException) when (!effectiveToken.IsCancellationRequested)
             {
                 try
                 {
-                    await WriteSseCommentAsync(http.Response, "keepalive", effectiveToken);
+                    await stream.WriteCommentAsync("keepalive", effectiveToken);
                 }
                 catch (OperationCanceledException)
                 {
@@ -81,129 +75,17 @@ internal static partial class AutomationEndpoints
         }
     }
 
-    private static async Task<long> WriteUnseenEventsAsync(
-        HttpResponse response,
-        AppEventBus eventBus,
-        TimeProvider clock,
-        AppEventBus.EventSubscription subscription,
-        long lastSentSequence,
-        CancellationToken cancellationToken)
-    {
-        while (subscription.Reader.TryRead(out AppEvent? evt))
-        {
-            if (evt.Sequence <= lastSentSequence)
-            {
-                continue;
-            }
-
-            if (evt.Sequence > lastSentSequence + 1)
-            {
-                lastSentSequence = await ResumeAfterAsync(response, eventBus, clock, new LastEvent(eventBus.Epoch, lastSentSequence), cancellationToken);
-                if (evt.Sequence <= lastSentSequence)
-                {
-                    continue;
-                }
-            }
-
-            await WriteSseEventAsync(response, eventBus, evt, cancellationToken);
-            lastSentSequence = evt.Sequence;
-        }
-
-        return lastSentSequence;
-    }
-
-    private static async Task<long> ResumeAfterAsync(
-        HttpResponse response,
-        AppEventBus eventBus,
-        TimeProvider clock,
-        LastEvent last,
-        CancellationToken cancellationToken)
-    {
-        AppEventBus.EventReplayResult replayResult = eventBus.Since(last.Sequence, last.Epoch);
-        if (replayResult.ResyncRequired)
-        {
-            await WriteResyncRequiredAsync(response, eventBus, clock, last.Sequence, replayResult, cancellationToken);
-            return replayResult.LatestSequence;
-        }
-
-        long lastSent = last.Sequence;
-        foreach (AppEvent missed in replayResult.Events)
-        {
-            await WriteSseEventAsync(response, eventBus, missed, cancellationToken);
-            lastSent = missed.Sequence;
-        }
-
-        return lastSent;
-    }
-
-    private sealed record LastEvent(string? Epoch, long Sequence);
-
-    private static async Task<long?> ReplayRecentAsync(
-        HttpResponse response,
-        AppEventBus eventBus,
-        TimeProvider clock,
-        long startSequence,
-        LastEvent? lastEvent,
-        int? replay,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            await WriteSseCommentAsync(response, "connected", cancellationToken);
-
-            if (lastEvent is not null)
-            {
-                return await ResumeAfterAsync(response, eventBus, clock, lastEvent, cancellationToken);
-            }
-
-            long lastSent = startSequence;
-            IEnumerable<AppEvent> recent = replay is int count and > 0 ? eventBus.Recent(Math.Min(count, 100)) : [];
-            foreach (AppEvent past in recent)
-            {
-                await WriteSseEventAsync(response, eventBus, past, cancellationToken);
-                lastSent = Math.Max(lastSent, past.Sequence);
-            }
-
-            return lastSent;
-        }
-        catch (OperationCanceledException)
-        {
-            return null;
-        }
-    }
-
-    private static Task WriteResyncRequiredAsync(
-        HttpResponse response,
-        AppEventBus eventBus,
-        TimeProvider clock,
-        long lastEventId,
-        AppEventBus.EventReplayResult replayResult,
-        CancellationToken cancellationToken)
-    {
-        AppEvent resync = new(
-            replayResult.LatestSequence,
-            AppEventTypes.ResyncRequired,
-            clock.GetUtcNow(),
-            new JsonObject
-            {
-                ["lastEventId"] = lastEventId,
-                ["latestSequence"] = replayResult.LatestSequence,
-                ["epoch"] = eventBus.Epoch,
-                ["reason"] = replayResult.Reason,
-            });
-        return WriteSseEventAsync(response, eventBus, resync, cancellationToken);
-    }
-
     internal sealed record MachineRefreshServices(
         FleetRuntimeConfig RuntimeConfig,
         RemotePeerRegistry RemotePeers,
         IPeerTransport PeerTransport,
         TimeProvider Clock);
 
+    internal sealed record MachineRefreshQuery(bool? Wait, string? Email);
+
     private static async Task<IResult> HandleMachineRefreshAsync(
         string machine,
-        bool? wait,
-        string? email,
+        [AsParameters] MachineRefreshQuery query,
         HttpContext http,
         [AsParameters] MachineRefreshServices services,
         CancellationToken cancellationToken)
@@ -213,6 +95,7 @@ internal static partial class AutomationEndpoints
             return refusal;
         }
 
+        (bool wait, string? email) = (query.Wait == true, query.Email);
         if (peer is null)
         {
             if (!string.IsNullOrWhiteSpace(email))
@@ -220,13 +103,13 @@ internal static partial class AutomationEndpoints
                 Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
                 return parsed.IsFailure
                     ? Results.BadRequest(new { error = parsed.Error })
-                    : await RefreshEndpoints.RefreshAccountAsync(parsed.Value, http.RequestServices, cancellationToken, wait == true);
+                    : await RefreshEndpoints.RefreshAccountAsync(parsed.Value, http.RequestServices, cancellationToken, wait);
             }
 
-            return await RefreshEndpoints.RefreshAllAsync(http.RequestServices, wait == true, cancellationToken);
+            return await RefreshEndpoints.RefreshAllAsync(http.RequestServices, wait, cancellationToken);
         }
 
-        JsonObject payload = new() { ["wait"] = wait == true };
+        JsonObject payload = new() { ["wait"] = wait };
         if (!string.IsNullOrWhiteSpace(email))
         {
             payload["email"] = email.Trim();
@@ -234,7 +117,7 @@ internal static partial class AutomationEndpoints
 
         byte[] bytes = Encoding.UTF8.GetBytes(payload.ToJsonString());
         Result<PeerTransportResponse, string> response = await services.PeerTransport.SendAsync(
-            new PeerTransportRequest(new TargetId(peer.Machine, PeerV2ImportHandler.LocalSideName), "POST /api/peer/refresh", bytes, services.Clock.GetUtcNow()),
+            RequestTo(peer, "POST /api/peer/refresh", bytes, services.Clock.GetUtcNow()),
             cancellationToken);
         if (response.IsFailure)
         {
@@ -283,22 +166,5 @@ internal static partial class AutomationEndpoints
 
         epoch = epochPart;
         return true;
-    }
-
-    private static async Task WriteSseEventAsync(
-        HttpResponse response,
-        AppEventBus eventBus,
-        AppEvent evt,
-        CancellationToken cancellationToken)
-    {
-        string frame = $"id: {eventBus.FormatEventId(evt.Sequence)}\nevent: {evt.Type}\ndata: {evt.ToJson().ToJsonString()}\n\n";
-        await response.WriteAsync(frame, cancellationToken);
-        await response.Body.FlushAsync(cancellationToken);
-    }
-
-    private static async Task WriteSseCommentAsync(HttpResponse response, string comment, CancellationToken cancellationToken)
-    {
-        await response.WriteAsync(": " + comment + "\n\n", cancellationToken);
-        await response.Body.FlushAsync(cancellationToken);
     }
 }

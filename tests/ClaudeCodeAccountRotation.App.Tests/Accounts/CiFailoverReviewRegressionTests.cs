@@ -318,8 +318,8 @@ public sealed class CiFailoverReviewRegressionTests
         GhActionsRequeuer.MatchLimitIndicator("Upstream returned HTTP 429").ShouldNotBeNull();
         GhActionsRequeuer.MatchLimitIndicator("429 Too Many Requests").ShouldNotBeNull();
 
-        var service = new GhActionsRequeuer(config, reader, rerun, clock, telemetry, NullLogger<GhActionsRequeuer>.Instance);
-        RequeueSummary summary = await service.RequeueLimitFailedRunsAsync(null, null, Token);
+        var service = new GhActionsRequeuer(config, reader, rerun, telemetry, NullLogger<GhActionsRequeuer>.Instance);
+        RequeueSummary summary = await service.RequeueLimitFailedRunsAsync(clock.GetUtcNow(), null, Token);
 
         summary.CandidateRuns.ShouldBe(2);
         summary.RequeuedRuns.Count.ShouldBe(1);
@@ -444,16 +444,16 @@ public sealed class CiFailoverReviewRegressionTests
         desktopGh.Respond("orgs/acme-org/actions/secrets/MAIN_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
 
         await using var mesh = InProcessPeerMesh.Create(
-            desktopOverrides: services =>
+            desktop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore));
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(desktopGh));
-            },
-            laptopOverrides: services =>
+            }),
+            laptop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore));
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh not installed")));
-            });
+            }));
 
         AccountEmail alpha = AccountEmail.Parse("alpha@example.com").Value;
         await desktopStore.WriteAsync(SecretKind.CiToken, alpha, _tokenA, Token);

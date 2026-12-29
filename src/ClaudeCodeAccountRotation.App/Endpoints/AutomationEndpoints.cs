@@ -82,11 +82,9 @@ internal static partial class AutomationEndpoints
         if (peer is not null)
         {
             (string? safeJson, IResult? proxyError) = await FetchValidatedPeerJsonAsync(
-                peer,
-                "GET /api/peer/status",
-                "StatusUnsupported",
                 services.PeerTransport,
-                services.Clock,
+                RequestTo(peer, "GET /api/peer/status", ReadOnlyMemory<byte>.Empty, services.Clock.GetUtcNow()),
+                "StatusUnsupported",
                 cancellationToken);
             if (proxyError is not null)
             {
@@ -329,30 +327,33 @@ internal static partial class AutomationEndpoints
         IReadOnlyList<object> Stale,
         IReadOnlyList<object> RefreshErrors);
 
+    internal sealed record RecommendationServices(
+        FleetRuntimeConfig RuntimeConfig,
+        RosterFile RosterFile,
+        QuotaState Quota,
+        FleetHolderReader HolderReader,
+        CiFailoverRunner Failover,
+        TimeProvider Clock);
+
     private static async Task<IResult> HandleRecommendationsAsync(
-        FleetRuntimeConfig runtimeConfig,
-        RosterFile rosterFile,
-        QuotaState quota,
-        FleetHolderReader holderReader,
-        CiFailoverRunner failover,
-        TimeProvider clock,
+        [AsParameters] RecommendationServices services,
         CancellationToken cancellationToken)
     {
-        DateTimeOffset now = clock.GetUtcNow();
-        CiAutomationOptions policy = runtimeConfig.CiAutomation;
+        DateTimeOffset now = services.Clock.GetUtcNow();
+        CiAutomationOptions policy = services.RuntimeConfig.CiAutomation;
         var spareRules = CiSpareRules.From(policy);
-        Roster roster = await rosterFile.ReadAsync(cancellationToken);
-        IReadOnlyList<FleetHolder> holders = await holderReader.ReadActiveHoldersAsync(cancellationToken);
+        Roster roster = await services.RosterFile.ReadAsync(cancellationToken);
+        IReadOnlyList<FleetHolder> holders = await services.HolderReader.ReadActiveHoldersAsync(cancellationToken);
 
         List<BurnCandidate> candidates = [];
         int order = 0;
         foreach (RosterEntry entry in roster.Entries)
         {
-            candidates.Add(BurnCandidate.From(entry, quota.MergedLimitsFor(entry.Email), now, rosterOrder: order++));
+            candidates.Add(BurnCandidate.From(entry, services.Quota.MergedLimitsFor(entry.Email), now, rosterOrder: order++));
         }
 
         IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(candidates, holders, now, spareRules.Burn);
-        LocalAutomationOptions local = runtimeConfig.LocalAutomation;
+        LocalAutomationOptions local = services.RuntimeConfig.LocalAutomation;
         AccountEmail? localPick = ProactiveRotationPolicy.SelectLocalTarget(new LocalSelectionRequest(
             candidates,
             holders,
@@ -364,8 +365,8 @@ internal static partial class AutomationEndpoints
         HashSet<AccountEmail> excludeLocal = localPick is AccountEmail selected ? [selected] : [];
 
         CiAccountSearch search = new(roster, now) { ActiveHolders = holders, ConflictPolicy = spareRules.Conflict };
-        AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(search with { Excluded = excludeLocal }, cancellationToken)
-            ?? (localPick is null ? null : await failover.SelectNextCiAccountAsync(search, cancellationToken))
+        AccountEmail? nextCiPick = await services.Failover.SelectNextCiAccountAsync(search with { Excluded = excludeLocal }, cancellationToken)
+            ?? (localPick is null ? null : await services.Failover.SelectNextCiAccountAsync(search, cancellationToken))
             ?? BurnOrderPlanner.SelectNextCiAccount([.. candidates.Where(candidate => !excludeLocal.Contains(candidate.Email))], holders, now, spareRules)
             ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, now, spareRules);
 
@@ -414,11 +415,9 @@ internal static partial class AutomationEndpoints
                 ? "GET /api/peer/diagnostics?limit=" + requested.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 : "GET /api/peer/diagnostics";
             (string? safeJson, IResult? proxyError) = await FetchValidatedPeerJsonAsync(
-                peer,
-                operation,
-                "DiagnosticsUnsupported",
                 services.PeerTransport,
-                services.Clock,
+                RequestTo(peer, operation, ReadOnlyMemory<byte>.Empty, services.Clock.GetUtcNow()),
+                "DiagnosticsUnsupported",
                 cancellationToken);
             return proxyError ?? Results.Content(safeJson!, "application/json; charset=utf-8", Encoding.UTF8);
         }
@@ -532,21 +531,20 @@ internal static partial class AutomationEndpoints
             : null;
     }
 
-    private static async Task<(string? SafeJson, IResult? ErrorResult)> FetchValidatedPeerJsonAsync(
+    private static PeerTransportRequest RequestTo(
         RemotePeerConfiguration peer,
         string operation,
-        string unsupportedRefusal,
+        ReadOnlyMemory<byte> payload,
+        DateTimeOffset sentAt) =>
+        new(new TargetId(peer.Machine, PeerV2ImportHandler.LocalSideName), operation, payload, sentAt);
+
+    private static async Task<(string? SafeJson, IResult? ErrorResult)> FetchValidatedPeerJsonAsync(
         IPeerTransport peerTransport,
-        TimeProvider clock,
+        PeerTransportRequest request,
+        string unsupportedRefusal,
         CancellationToken cancellationToken)
     {
-        Result<PeerTransportResponse, string> response = await peerTransport.SendAsync(
-            new PeerTransportRequest(
-                new TargetId(peer.Machine, PeerV2ImportHandler.LocalSideName),
-                operation,
-                ReadOnlyMemory<byte>.Empty,
-                clock.GetUtcNow()),
-            cancellationToken);
+        Result<PeerTransportResponse, string> response = await peerTransport.SendAsync(request, cancellationToken);
         if (response.IsFailure)
         {
             return (null, Refused("PeerUnreachable", PeerPayloadSanitizer.SanitizeErrorMessage(response.Error) ?? "peer unreachable"));

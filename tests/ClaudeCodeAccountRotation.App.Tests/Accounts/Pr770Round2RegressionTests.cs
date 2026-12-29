@@ -238,8 +238,8 @@ public sealed class Pr770Round2RegressionTests
             }),
         });
 
-        var noCatalogService = new GhActionsRequeuer(config, reader, rerun, clock, telemetry, NullLogger<GhActionsRequeuer>.Instance);
-        RequeueSummary noCatSummary = await noCatalogService.RequeueLimitFailedRunsAsync(null, null, Token);
+        var noCatalogService = new GhActionsRequeuer(config, reader, rerun, telemetry, NullLogger<GhActionsRequeuer>.Instance);
+        RequeueSummary noCatSummary = await noCatalogService.RequeueLimitFailedRunsAsync(clock.GetUtcNow(), null, Token);
         noCatSummary.RequeuedRuns.Select(static r => r.RunId).ShouldBe([202L]);
 
         ClaudeCodeAccountRotationConfiguration catConfig = config with
@@ -251,8 +251,8 @@ public sealed class Pr770Round2RegressionTests
         (await catalogStore.RefreshAsync(Token)).IsSuccess.ShouldBeTrue();
 
         var rerunWithCatalog = new RecordingRerunClient();
-        var catService = new GhActionsRequeuer(catConfig, reader, rerunWithCatalog, clock, telemetry, NullLogger<GhActionsRequeuer>.Instance, catalogStore);
-        RequeueSummary catSummary = await catService.RequeueLimitFailedRunsAsync(null, null, Token);
+        var catService = new GhActionsRequeuer(catConfig, reader, rerunWithCatalog, telemetry, NullLogger<GhActionsRequeuer>.Instance);
+        RequeueSummary catSummary = await catService.RequeueLimitFailedRunsAsync(clock.GetUtcNow(), catalogStore.Snapshot.Catalog, Token);
         catSummary.RequeuedRuns.ShouldBeEmpty();
     }
 
@@ -315,9 +315,7 @@ public sealed class Pr770Round2RegressionTests
             mesh.Desktop.Services.GetRequiredService<ICiSecretWriter>(),
             mesh.Desktop.Services.GetRequiredService<IGhApiReader>());
         Task<IResult?> DelegateDryRunAsync() => delegation.TryDelegateSingleAssignAsync(
-            acct,
-            wantToken: true,
-            wantKey: false,
+            (acct, WantToken: true, WantKey: false),
             new JsonObject { ["dryRun"] = true, ["halves"] = "token", ["role"] = new JsonObject { ["prefix"] = "REVIEWS", ["organization"] = "octo" } },
             localAccess,
             Token);

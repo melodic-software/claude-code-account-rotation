@@ -73,21 +73,19 @@ internal sealed partial class QuotaRefresh
     private readonly FleetHolderReader _holderReader;
 
     public QuotaRefresh(
-        ICredentialPairStore pairs,
         AccountFiles files,
         RefreshCalls calls,
         RefreshRecords records,
         RefreshGate gate,
-        RefreshPeers peers,
         ILogger<QuotaRefresh> logger)
     {
         ArgumentNullException.ThrowIfNull(files);
         ArgumentNullException.ThrowIfNull(calls);
         ArgumentNullException.ThrowIfNull(records);
         ArgumentNullException.ThrowIfNull(gate);
-        ArgumentNullException.ThrowIfNull(peers);
         ArgumentNullException.ThrowIfNull(logger);
-        _pairs = pairs;
+        FleetPeers peers = calls.Peers ?? new FleetPeers();
+        _pairs = files.Pairs;
         _profiles = files.Profiles;
         _stateFile = files.StateFile;
         _slots = files.Slots;
@@ -385,7 +383,7 @@ internal sealed partial class QuotaRefresh
         GatedRefresh refreshed = await RefreshUnderGateAsync(candidate.Email, candidate.FolderPath!, expired);
         if (refreshed.Outcome is not RefreshOutcome refused)
         {
-            return await ReadAsync(candidate, refreshed.Pair!, sentRead, retried: true, stopping, reserved: true);
+            return await ReadAsync(candidate, refreshed.Pair!, sentRead, retried: true, stopping);
         }
 
         if (refused.Kind == RefreshOutcomeKind.Skipped)
@@ -396,17 +394,17 @@ internal sealed partial class QuotaRefresh
         return new Turn(refused, refreshed.EndsPass);
     }
 
-    private async Task<Turn> ReadAsync(Candidate candidate, CredentialPair pair, bool sentRead, bool retried, CancellationToken stopping, bool reserved = false)
+    private async Task<Turn> ReadAsync(Candidate candidate, CredentialPair pair, bool sentRead, bool retried, CancellationToken stopping)
     {
         stopping.ThrowIfCancellationRequested();
-        if (!reserved && !_budget.TryReserve(candidate.Email))
+        if (!retried && !_budget.TryReserve(candidate.Email))
         {
             return new Turn(BudgetRefused(candidate.Email));
         }
 
         if (sentRead)
         {
-            await PaceReadAsync(candidate.Email, releaseOnCancel: !reserved, stopping);
+            await PaceReadAsync(candidate.Email, releaseOnCancel: !retried, stopping);
         }
 
         LiveRead? live = candidate.IsLive
@@ -493,7 +491,7 @@ internal sealed partial class QuotaRefresh
                     GatedRefresh refreshed = await RefreshUnderGateAsync(candidate.Email, candidate.FolderPath!, current);
                     return refreshed.Outcome is RefreshOutcome refused
                         ? new Turn(refused, refreshed.EndsPass, SentRead: true)
-                        : await ReadAsync(candidate, refreshed.Pair!, sentRead: false, retried: true, stopping, reserved: true);
+                        : await ReadAsync(candidate, refreshed.Pair!, sentRead: false, retried: true, stopping);
                 }
 
             case UsageReadFailureKind.Unauthorized:

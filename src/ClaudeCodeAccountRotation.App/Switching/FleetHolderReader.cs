@@ -14,14 +14,11 @@ internal sealed partial class FleetHolderReader(
     ClaudeCodeAccountRotationConfiguration configuration,
     ClaudeStateFile stateFile,
     ILogger<FleetHolderReader> logger,
-    FleetRuntimeConfig? runtimeConfig = null,
-    PeerRegistry? localPeers = null,
-    RemotePeerRegistry? remotePeers = null,
-    PeerTelemetryCache? peerTelemetry = null)
+    FleetPeers? peers = null)
 {
     public async Task<IReadOnlyList<FleetHolder>> ReadActiveHoldersAsync(CancellationToken cancellationToken)
     {
-        MachineConfiguration localMachine = runtimeConfig?.Machine ?? configuration.Machine ?? MachineConfiguration.Default;
+        MachineConfiguration localMachine = peers?.RuntimeConfig?.Machine ?? configuration.Machine ?? MachineConfiguration.Default;
         string localId = localMachine.Id.Value;
         List<FleetHolder> holders = [];
         if (await ReadLocalLiveAsync(cancellationToken) is AccountEmail live)
@@ -29,7 +26,7 @@ internal sealed partial class FleetHolderReader(
             holders.Add(new FleetHolder(live, localId, PeerV2ImportHandler.LocalSideName.Value, Online: true, IsLocal: true));
         }
 
-        foreach (Peer side in localPeers?.All ?? [])
+        foreach (Peer side in peers?.Local?.All ?? [])
         {
             Result<Core.Peers.PeerDashboard, string> dashboard = await side.Instance.ReadDashboardAsync(cancellationToken);
             if (dashboard.IsSuccess && dashboard.Value.LiveAccount is AccountEmail sideLive)
@@ -38,7 +35,7 @@ internal sealed partial class FleetHolderReader(
             }
         }
 
-        if (remotePeers is not null && peerTelemetry is not null)
+        if (peers is { Remote: RemotePeerRegistry remotePeers, Telemetry: PeerTelemetryCache peerTelemetry })
         {
             holders.AddRange(remotePeers.All
                 .Where(static peer => !peer.Paused)

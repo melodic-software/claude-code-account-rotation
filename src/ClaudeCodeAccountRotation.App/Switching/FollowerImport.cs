@@ -17,6 +17,8 @@ internal sealed record FollowerFiles(
     ImportJournal Journal,
     ClaudeStateFile StateFile);
 
+internal sealed record FollowerGuards(CredentialMutationGate Gate, SwitchOptions Options, TimeProvider Clock);
+
 internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
 {
     private readonly SwitchOptions _options;
@@ -25,7 +27,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
     private readonly ImportReconciler _reconciler;
     private readonly ClaudeStateFile _stateFile;
     private readonly CredentialMutationGate _gate;
-    private readonly FollowerFiles _files;
+    private readonly ImportFinisher _finisher;
     private readonly OAuthRefreshLock _refreshLock;
     private readonly string _refreshLockDirectory;
     private readonly string _liveOwnerPath;
@@ -41,21 +43,17 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
     private ImportReconciliation? _atStart;
 
     public FollowerImport(
-        SwitchOptions options,
         FollowerFiles files,
+        FollowerGuards guards,
         ImportReconciler reconciler,
-        CredentialMutationGate gate,
-        TimeProvider timeProvider,
         ILogger<FollowerImport> logger)
     {
-        ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(guards);
         ArgumentNullException.ThrowIfNull(reconciler);
-        ArgumentNullException.ThrowIfNull(gate);
-        ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
+        (CredentialMutationGate gate, SwitchOptions options, TimeProvider timeProvider) = guards;
         _options = options;
-        _files = files;
         _pairs = files.Pairs;
         _journal = files.Journal;
         _reconciler = reconciler;
@@ -66,13 +64,15 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         _liveOwnerPath = LiveOwnerRecord.PathUnder(options.AppDataDirectory);
         _timeProvider = timeProvider;
         _logger = logger;
+        _finisher = new ImportFinisher(files, _liveOwnerPath, timeProvider);
         _repair = new StaleIdentityRepair(
             gate,
             files.StateFile,
             new LiveOwnerRecord(options.AppDataDirectory, timeProvider, logger),
-            async cancellationToken => (await files.Pairs.ReadLiveAsync(cancellationToken))?.Fingerprint,
-            StoredBlockAsync,
-            async cancellationToken => await files.Journal.ReadOpenAsync(cancellationToken) is not null,
+            new LiveIdentityReads(
+                async cancellationToken => (await files.Pairs.ReadLiveAsync(cancellationToken))?.Fingerprint,
+                StoredBlockAsync,
+                async cancellationToken => await files.Journal.ReadOpenAsync(cancellationToken) is not null),
             logger);
     }
 
@@ -525,7 +525,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
                 await _journal.ClearLastImportAsync(cancellationToken);
             }
 
-            await JournalAsync(_journal, entry, _options.FailAfterStep, cancellationToken);
+            await ImportFinisher.JournalAsync(_journal, entry, _options.FailAfterStep, cancellationToken);
 
             Result<Unit, string> moved = await MoveFamiliesAsync(request, entry, cancellationToken);
             if (moved.IsFailure)
@@ -573,7 +573,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             }
         }
 
-        await JournalAsync(_journal, entry with { StepReached = ImportStep.Staged }, _options.FailAfterStep, cancellationToken);
+        await ImportFinisher.JournalAsync(_journal, entry with { StepReached = ImportStep.Staged }, _options.FailAfterStep, cancellationToken);
 
         if (entry.OutgoingFingerprint is RefreshTokenFingerprint outgoing)
         {
@@ -584,7 +584,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             }
         }
 
-        await JournalAsync(_journal, entry with { StepReached = ImportStep.Exported }, _options.FailAfterStep, cancellationToken);
+        await ImportFinisher.JournalAsync(_journal, entry with { StepReached = ImportStep.Exported }, _options.FailAfterStep, cancellationToken);
         return Result<Unit, string>.Success(Unit.Value);
     }
 
@@ -618,81 +618,12 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
             return Result<ImportResult, string>.Failure(swapped.Error);
         }
 
-        await JournalAsync(_journal, entry with { StepReached = ImportStep.Swapped }, _options.FailAfterStep, CancellationToken.None);
+        await ImportFinisher.JournalAsync(_journal, entry with { StepReached = ImportStep.Swapped }, _options.FailAfterStep, CancellationToken.None);
 
-        ImportResult result = await FinishAsync(entry, _files, _liveOwnerPath, _options.FailAfterStep, _timeProvider, ImportStep.Swapped, CancellationToken.None);
+        ImportResult result = await _finisher.FinishAsync(entry, ImportStep.Swapped, _options.FailAfterStep, CancellationToken.None);
         Release(hold);
         LogImported(entry.Subject.Value, entry.Outgoing?.Value ?? "none");
         return Result<ImportResult, string>.Success(result);
-    }
-
-    private static async Task JournalAsync(ImportJournal journal, ImportJournalEntry entry, string? failAfterStep, CancellationToken cancellationToken)
-    {
-        CrashInjection.KillIfConfigured(failAfterStep, entry.StepReached, beforeJournal: true);
-        await journal.WriteAsync(entry, cancellationToken);
-        CrashInjection.KillIfConfigured(failAfterStep, entry.StepReached, beforeJournal: false);
-    }
-
-    internal static async Task<ImportResult> FinishAsync(
-        ImportJournalEntry entry,
-        FollowerFiles files,
-        string liveOwnerPath,
-        string? failAfterStep,
-        TimeProvider timeProvider,
-        ImportStep from,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(entry);
-        ArgumentNullException.ThrowIfNull(files);
-        ArgumentNullException.ThrowIfNull(timeProvider);
-
-        if (from <= ImportStep.Swapped)
-        {
-            if (entry.ClaimedPath is string claimedPath)
-            {
-                StagedImportCredentialPairStore.Release(claimedPath);
-            }
-
-            await JournalAsync(files.Journal, entry with { StepReached = ImportStep.Released }, failAfterStep, cancellationToken);
-        }
-
-        if (from <= ImportStep.Released)
-        {
-            var account = OAuthAccountBlock.FromJson(entry.IncomingAccount ?? []);
-            if (entry.IsRelease)
-            {
-                await files.StateFile.PatchAccountBlockAsync(account, cancellationToken);
-            }
-            else
-            {
-                await files.StateFile.PatchAccountBlockAndOnboardingAsync(account, cancellationToken);
-            }
-            if (entry.Incoming is AccountEmail incoming && entry.IncomingFingerprint is RefreshTokenFingerprint arriving)
-            {
-                await LiveOwnerRecord.At(liveOwnerPath, timeProvider, NullLogger.Instance)
-                    .WriteAsync(arriving, incoming, account.Email == incoming ? account : null, cancellationToken);
-            }
-            else
-            {
-                StagedImportCredentialPairStore.DeleteIfPresent(liveOwnerPath);
-            }
-
-            await JournalAsync(files.Journal, entry with { StepReached = ImportStep.Patched }, failAfterStep, cancellationToken);
-        }
-
-        await files.Journal.WriteLastImportAsync(
-            new LastImportEntry(
-                entry.Incoming,
-                entry.IncomingFingerprint,
-                entry.Outgoing,
-                entry.OutgoingFingerprint,
-                entry.OutgoingAccount,
-                timeProvider.GetUtcNow(),
-                entry.RequestedFingerprint),
-            cancellationToken);
-        await files.Journal.ClearAsync(cancellationToken);
-        files.Pairs.DeleteStaging();
-        return new ImportResult(entry.Outgoing, entry.OutgoingFingerprint, entry.OutgoingAccount, AlreadyImported: false);
     }
 
     private async Task<ImportResult?> UnwindAsync(Hold hold)
@@ -700,7 +631,7 @@ internal sealed partial class FollowerImport : IDisposable, IStaleIdentityRepair
         ImportJournalEntry? entry = await _journal.ReadOpenAsync(CancellationToken.None);
         if (entry is not null && await ImportReconciler.SwapHasHappenedAsync(entry, _pairs, CancellationToken.None))
         {
-            ImportResult finished = await FinishAsync(entry, _files, _liveOwnerPath, failAfterStep: null, _timeProvider, ImportStep.Swapped, CancellationToken.None);
+            ImportResult finished = await _finisher.FinishAsync(entry, ImportStep.Swapped, failAfterStep: null, CancellationToken.None);
             Release(hold);
             LogFinishedInsteadOfUnwound(hold.Request.Email.Value);
             return finished;

@@ -17,7 +17,7 @@ internal sealed partial class QuotaRefresh
         OAuthAccountBlock? liveAccount,
         RefreshTokenFingerprint? liveFingerprint,
         CancellationToken cancellationToken) =>
-        WindowsHoldResolver.ResolveAsync(liveAccount, liveFingerprint, _profiles, _liveOwner, _slots.LocalMachine, cancellationToken);
+        new WindowsHoldResolver(_profiles, _liveOwner, _slots.LocalMachine).ResolveAsync(liveAccount, liveFingerprint, cancellationToken);
 
     private async Task<(string SlotPath, CredentialPair Pair)?> FindPausedRetryCandidateAsync(
         AccountEmail account,
@@ -153,13 +153,7 @@ internal sealed partial class QuotaRefresh
             await PaceReadAsync(candidate.Email, releaseOnCancel: true, stopping);
         }
 
-        LiveRead live = await LiveUsageRead.ReadAsync(
-            _liveUsage,
-            _usage(),
-            LiveSeatOf(candidate.Email, pair),
-            _logger,
-            stopping,
-            allowEndpointFallback: false);
+        LiveRead live = await LiveUsageRead.ReadExpiredAsync(_liveUsage, LiveSeatOf(candidate.Email, pair), _logger, stopping);
 
         if (live.Read.IsSuccess)
         {

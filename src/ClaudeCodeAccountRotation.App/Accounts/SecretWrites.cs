@@ -12,15 +12,12 @@ internal static class SecretWrites
         IEnumerable<(TItem Item, SecretTarget Secret, string Value)> writes,
         ICiSecretWriter writer,
         TimeProvider clock,
-        Action<TItem, SecretTarget> onSet,
-        Action<TItem, SecretTarget> onFailed,
+        Action<TItem, SecretTarget, bool>? onAnswered = null,
         Func<Task<Result<Unit, GhApiFailure>>>? maySend = null)
     {
         ArgumentNullException.ThrowIfNull(writes);
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(clock);
-        ArgumentNullException.ThrowIfNull(onSet);
-        ArgumentNullException.ThrowIfNull(onFailed);
 
         List<(TItem Item, SecretTarget Secret, DateTimeOffset SetAt)> sent = [];
         List<string> failed = [];
@@ -37,14 +34,13 @@ internal static class SecretWrites
             Result<Unit, string> set = stop is null
                 ? await writer.SetAsync(secret.Secret, secret.Visibility, secret.Repositories, value, CancellationToken.None)
                 : Result<Unit, string>.Failure(stop);
+            onAnswered?.Invoke(item, secret, set.IsSuccess);
             if (set.IsSuccess)
             {
-                onSet(item, secret);
                 sent.Add((item, secret, clock.GetUtcNow()));
                 continue;
             }
 
-            onFailed(item, secret);
             failed.Add(secret.Secret + ": " + set.Error);
             if (rateLimited || set.Error == ICiSecretWriter.RateLimitMessage)
             {

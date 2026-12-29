@@ -318,13 +318,8 @@ internal sealed partial class PeerV2ImportHandler
     {
         CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, CancellationToken.None);
         OAuthAccountBlock? stateBlock = await _storage.StateFile.ReadAccountBlockAsync(CancellationToken.None);
-        return await WindowsHoldResolver.ResolveAsync(
-            stateBlock,
-            livePair?.Fingerprint,
-            profileStore,
-            _liveOwner,
-            LocalMachineId,
-            CancellationToken.None);
+        return await new WindowsHoldResolver(profileStore, _liveOwner, LocalMachineId)
+            .ResolveAsync(stateBlock, livePair?.Fingerprint, CancellationToken.None);
     }
 
     private async Task<bool> IsSlotFreeForImportAsync(

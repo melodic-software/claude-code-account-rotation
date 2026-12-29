@@ -37,12 +37,10 @@ internal static class SideEndpoints
         mutations.MapPost("/sides/{side}/release", static async (
             string side,
             bool? quarantineForeignFamily,
-            WslSwitch coordinator,
-            DashboardState state,
-            PeerSyncTrigger syncTrigger,
-            AppEventBus eventBus,
+            [AsParameters] SideReleaseServices services,
             CancellationToken cancellationToken) =>
         {
+            (WslSwitch coordinator, DashboardState state, PeerSyncTrigger syncTrigger, AppEventBus eventBus) = services;
             SideName named = new(side);
             Result<WslSwitchOutcome, SwitchRefusal> outcome =
                 await coordinator.ReleaseAsync(named, quarantineForeignFamily == true, cancellationToken);
@@ -127,6 +125,14 @@ internal static class SideEndpoints
         });
     }
 
+    internal sealed record SideReleaseServices(
+        WslSwitch Coordinator,
+        DashboardState State,
+        PeerSyncTrigger SyncTrigger,
+        AppEventBus EventBus);
+
+    internal sealed record SideSwitchRequest(SideName Side, AccountEmail Account, bool QuarantineForeignFamily, SideSwitchPlan? Plan = null);
+
     internal sealed record SideSwitchServices(
         WslSwitch Coordinator,
         QuotaRefreshWorker Worker,
@@ -157,13 +163,14 @@ internal static class SideEndpoints
             return Results.BadRequest(new { error = target.Error });
         }
 
-        return await ExecuteSideAsync(new SideName(side), target.Value, quarantineForeignFamily == true, services, null, cancellationToken);
+        return await ExecuteSideAsync(
+            new SideSwitchRequest(new SideName(side), target.Value, quarantineForeignFamily == true), services, cancellationToken);
     }
 
     internal static async Task<IResult> ExecuteSideAsync(
-        SideName named, AccountEmail email, bool quarantineForeignFamily, SideSwitchServices services,
-        SideSwitchPlan? plan, CancellationToken cancellationToken)
+        SideSwitchRequest request, SideSwitchServices services, CancellationToken cancellationToken)
     {
+        (SideName named, AccountEmail email, _, SideSwitchPlan? plan) = request;
         await services.Worker.PrepareForSwitchAsync(plan?.Automatic == true, cancellationToken);
 
         Result<Unit, SwitchRefusal> retried = await services.Refresh.RetryPausedLoginAsync(email, cancellationToken);
@@ -173,8 +180,7 @@ internal static class SideEndpoints
         }
 
         StatuslineSnapshot? before = (await services.Coordinator.ReadSideAsync(named, cancellationToken)).Usage;
-        Result<WslSwitchOutcome, SwitchRefusal> outcome = await SwitchWithFleetPullAsync(
-            services, named, email, quarantineForeignFamily, plan?.PreviousAccount, cancellationToken);
+        Result<WslSwitchOutcome, SwitchRefusal> outcome = await SwitchWithFleetPullAsync(services, request, cancellationToken);
 
         if (outcome.IsSuccess)
         {
@@ -195,8 +201,10 @@ internal static class SideEndpoints
 
         if (outcome.Error == SwitchRefusal.NoFreeSessionFamily)
         {
+            WindowsHold hold = await new WindowsHoldResolver(services.Profiles, services.LiveOwner, services.Slots.LocalMachine)
+                .ReadAsync(services.StateFile, services.Pairs, cancellationToken);
             IReadOnlyList<string> holders = await SessionFamilyEndpoints.ReadActiveHolderLabelsAsync(
-                email, services.Profiles, services.StateFile, services.Pairs, services.Slots, services.LiveOwner, cancellationToken);
+                email, hold, services.Profiles.FolderPathFor(email), services.Slots, cancellationToken);
             return Refused(outcome.Error, holders);
         }
 
@@ -231,12 +239,11 @@ internal static class SideEndpoints
 
     private static async Task<Result<WslSwitchOutcome, SwitchRefusal>> SwitchWithFleetPullAsync(
         SideSwitchServices services,
-        SideName side,
-        AccountEmail target,
-        bool quarantineForeignFamily,
-        AccountEmail? expected,
+        SideSwitchRequest request,
         CancellationToken cancellationToken)
     {
+        (SideName side, AccountEmail target, bool quarantineForeignFamily, SideSwitchPlan? plan) = request;
+        AccountEmail? expected = plan?.PreviousAccount;
         Result<WslSwitchOutcome, SwitchRefusal> outcome =
             await services.Coordinator.SwitchToAsync(side, target, quarantineForeignFamily, expected, cancellationToken);
         if (outcome.IsSuccess
@@ -316,9 +323,10 @@ internal static class SideEndpoints
             return authorized.Error;
         }
 
-        return await ExecuteRemoteAsync(
-            target, parsedEmail.Value, authorized.Value.Policy.Scope == PeerScope.FullOperator,
-            http.RequestServices.GetRequiredService<RemoteSideServices>(), null, cancellationToken);
+        RemoteSideServices services = http.RequestServices.GetRequiredService<RemoteSideServices>();
+        return authorized.Value.Policy.Scope == PeerScope.FullOperator
+            ? await ExecuteRemoteAsync(target, parsedEmail.Value, services, null, cancellationToken)
+            : await HandOffToRemoteAsync(target, parsedEmail.Value, services, null, cancellationToken);
     }
 
     internal sealed record RemoteSideServices(
@@ -326,23 +334,13 @@ internal static class SideEndpoints
         QuotaRefreshWorker Worker, QuotaRefresh Refresh, RemotePeerSwitch Switch);
 
     internal static async Task<IResult> ExecuteRemoteAsync(
-        TargetId target, AccountEmail email, bool fullOperator, RemoteSideServices services,
-        SideSwitchPlan? plan, CancellationToken cancellationToken)
-    {
-        if (fullOperator)
-        {
-            IResult? tokenFreeResult = await TryTokenFreeRemoteSwitchAsync(
-                target,
-                email,
-                services,
-                plan,
-                cancellationToken);
-            if (tokenFreeResult is not null)
-            {
-                return tokenFreeResult;
-            }
-        }
+        TargetId target, AccountEmail email, RemoteSideServices services, SideSwitchPlan? plan, CancellationToken cancellationToken) =>
+        await TryTokenFreeRemoteSwitchAsync(target, email, services, plan, cancellationToken)
+        ?? await HandOffToRemoteAsync(target, email, services, plan, cancellationToken);
 
+    private static async Task<IResult> HandOffToRemoteAsync(
+        TargetId target, AccountEmail email, RemoteSideServices services, SideSwitchPlan? plan, CancellationToken cancellationToken)
+    {
         await services.Worker.PrepareForSwitchAsync(plan?.Automatic == true, cancellationToken);
         Result<Unit, SwitchRefusal> retried = await services.Refresh.RetryPausedLoginAsync(email, cancellationToken);
         if (retried.IsFailure)

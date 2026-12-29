@@ -45,8 +45,6 @@ internal sealed partial class WslSwitch
         (AccountEmail outgoing, string folder, RefreshTokenFingerprint fingerprint) = family;
         await _profiles.EnsureFolderAsync(outgoing, cancellationToken);
 
-        bool slotHoldsPair = ProfileFolderStore.HasCredentials(folder);
-
         string quarantined = QuarantinePathFor(folder, fingerprint);
         if (!File.Exists(_pairs.ExportPathFor(folder, peer.Side)) && File.Exists(quarantined))
         {
@@ -56,7 +54,7 @@ internal sealed partial class WslSwitch
             return Result<WslSwitchOutcome, SwitchRefusal>.Success(Outcome(entry) with { ParkedAs = null, QuarantinedAt = quarantined });
         }
 
-        if (await ForeignFamilyAsync(outgoing, folder, slotHoldsPair, await WindowsHoldAsync(cancellationToken), peer.Side, cancellationToken))
+        if (await ForeignFamilyAsync(outgoing, folder, await WindowsHoldAsync(cancellationToken), peer.Side, cancellationToken))
         {
             return await QuarantineForeignFamilyAsync(peer, entry, family, quarantined, cancellationToken);
         }
@@ -115,10 +113,9 @@ internal sealed partial class WslSwitch
     private async Task<bool> ForeignFamilyAsync(
         AccountEmail account,
         string folderPath,
-        bool slotHoldsPair,
         WindowsHold hold,
         SideName side,
         CancellationToken cancellationToken) =>
-        await _slots.ReadSupersededAsync(account, folderPath, slotHoldsPair, hold, cancellationToken)
+        await _slots.ReadSupersededAsync(account, folderPath, ProfileFolderStore.HasCredentials(folderPath), hold, cancellationToken)
             is { Stale: false } superseded && _slots.IsLocalSideHolder(superseded.Record, side);
 }

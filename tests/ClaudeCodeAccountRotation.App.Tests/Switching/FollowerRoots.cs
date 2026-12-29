@@ -7,6 +7,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
+internal sealed record FollowerTimes(TimeSpan? CommitBudget = null, TimeSpan? IdleTimeout = null, TimeSpan? HeartbeatInterval = null);
+
 internal sealed class FollowerRoots : IDisposable
 {
     public FollowerRoots()
@@ -66,33 +68,27 @@ internal sealed class FollowerRoots : IDisposable
 
     public ImportReconciler Reconciler(SwitchOptions? options = null) => new(
         options ?? Options(),
-        Pairs(),
-        Journal(),
-        StateFile(),
+        new FollowerFiles(Pairs(), Journal(), StateFile()),
         Clock,
         NullLogger<ImportReconciler>.Instance);
 
     public FollowerImport Follower(
         SwitchOptions? options = null,
-        TimeSpan? commitBudget = null,
-        TimeSpan? idleTimeout = null,
-        TimeSpan? heartbeatInterval = null,
+        FollowerTimes? times = null,
         CredentialMutationGate? gate = null,
         ClaudeStateFile? stateFile = null,
         ImportJournal? journal = null)
     {
         SwitchOptions resolved = options ?? Options();
         return new FollowerImport(
-            resolved,
             new FollowerFiles(Pairs(), journal ?? Journal(), stateFile ?? StateFile()),
+            new FollowerGuards(gate ?? Gate, resolved, Clock),
             Reconciler(resolved),
-            gate ?? Gate,
-            Clock,
             NullLogger<FollowerImport>.Instance)
         {
-            CommitBudget = commitBudget ?? TimeSpan.FromSeconds(20),
-            IdleTimeout = idleTimeout ?? TimeSpan.FromSeconds(120),
-            HeartbeatInterval = heartbeatInterval ?? TimeSpan.FromMilliseconds(50),
+            CommitBudget = times?.CommitBudget ?? TimeSpan.FromSeconds(20),
+            IdleTimeout = times?.IdleTimeout ?? TimeSpan.FromSeconds(120),
+            HeartbeatInterval = times?.HeartbeatInterval ?? TimeSpan.FromMilliseconds(50),
         };
     }
 

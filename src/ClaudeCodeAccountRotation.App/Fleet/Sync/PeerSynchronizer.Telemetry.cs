@@ -25,12 +25,8 @@ internal sealed partial class PeerSynchronizer
             ? null
             : await ownerRecord.ResolveAsync(livePair.Fingerprint, stateBlock, cancellationToken);
         AccountEmail? liveEmail = resolvedOwner?.Email ?? stateBlock?.Email;
-        WindowsHold liveHold = await WindowsHoldResolver.WithFamilyAsync(
-            new WindowsHold(stateBlock?.Email, livePair?.Fingerprint),
-            resolvedOwner,
-            _localSources.Profiles,
-            _localSources.Slots.LocalMachine,
-            cancellationToken);
+        WindowsHold liveHold = await new WindowsHoldResolver(_localSources.Profiles, ownerRecord, _localSources.Slots.LocalMachine)
+            .WithFamilyAsync(new WindowsHold(stateBlock?.Email, livePair?.Fingerprint), resolvedOwner, cancellationToken);
 
         List<ChildSideReading> childSides = await ReadChildSidesAsync(cancellationToken);
         SessionFamilySelector.PullContext context = new(

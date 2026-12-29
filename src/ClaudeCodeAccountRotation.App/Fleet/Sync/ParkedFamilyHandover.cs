@@ -65,14 +65,12 @@ internal sealed partial class ParkedFamilyHandover
 
     public ParkedFamilyHandover(
         HandoffChannel channel,
-        ICredentialPairStore pairs,
         SessionFamilyStore sessionFamilies,
         AccountFiles files,
         SwitchGuards guards,
         ILogger<ParkedFamilyHandover> logger)
     {
         ArgumentNullException.ThrowIfNull(channel);
-        ArgumentNullException.ThrowIfNull(pairs);
         ArgumentNullException.ThrowIfNull(sessionFamilies);
         ArgumentNullException.ThrowIfNull(files);
         ArgumentNullException.ThrowIfNull(guards);
@@ -84,7 +82,7 @@ internal sealed partial class ParkedFamilyHandover
         _crypto = channel.Crypto;
         _syncTrigger = channel.SyncTrigger;
         _localPeers = channel.LocalPeers;
-        _pairs = pairs;
+        _pairs = files.Pairs;
         _sessionFamilies = sessionFamilies;
         _profiles = files.Profiles;
         _stateFile = files.StateFile;
@@ -497,23 +495,19 @@ internal sealed partial class ParkedFamilyHandover
         OAuthAccountBlock? stateBlock,
         CredentialPair? livePair,
         CancellationToken cancellationToken) =>
-        WindowsHoldResolver.ResolveAsync(
-            stateBlock,
-            livePair?.Fingerprint,
+        new WindowsHoldResolver(
             _profiles,
             new LiveOwnerRecord(_options.AppDataDirectory, _clock, NullLogger.Instance),
-            _slots.LocalMachine,
-            cancellationToken);
+            _slots.LocalMachine).ResolveAsync(stateBlock, livePair?.Fingerprint, cancellationToken);
 
     private async Task<Result<string, string>> StagePulledPairAsync(
-        string handoffId,
+        HandoffTicket ticket,
         AccountEmail email,
         byte[] plaintext,
-        RefreshTokenFingerprint expectedFingerprint,
         JsonObject? accountBlock,
         CancellationToken cancellationToken)
     {
-        string stagingDir = RequesterStagingDirectory(handoffId);
+        string stagingDir = RequesterStagingDirectory(ticket.HandoffId);
         string stagedCredPath = Path.Combine(stagingDir, FileSystemCredentialPairStore.FileName);
         try
         {
@@ -521,7 +515,7 @@ internal sealed partial class ParkedFamilyHandover
             AtomicBytesFile.WriteOwnerOnly(stagedCredPath, plaintext);
 
             CredentialPair? verified = await StagedImportCredentialPairStore.ReadFreshAsync(stagedCredPath, cancellationToken);
-            if (verified is null || verified.Fingerprint != expectedFingerprint)
+            if (verified is null || verified.Fingerprint != new RefreshTokenFingerprint(ticket.Fingerprint))
             {
                 TryDeleteDirectory(stagingDir);
                 return Result<string, string>.Failure("staged pulled credential failed read-back verification");

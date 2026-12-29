@@ -33,7 +33,7 @@ internal static class TokenFamilySlotReader
         {
             string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
             bool hasCredentials = File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName));
-            SlotSnapshot? snapshot = await slots.ReadAsync(email, slotPath, hasCredentials, live, cancellationToken, familyId);
+            SlotSnapshot? snapshot = await slots.ReadAsync(email, slotPath, hasCredentials, live, cancellationToken);
             (SlotState state, SideName? heldBy, bool returning) = ResolveEffectiveState(email, familyId, hasCredentials, live, snapshot);
             MachineId? heldByMachine = snapshot?.Record is HolderRecord record
                 && state is SlotState.HeldElsewhere or SlotState.InTransit

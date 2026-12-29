@@ -9,16 +9,19 @@ namespace ClaudeCodeAccountRotation.App.Switching;
 
 internal sealed partial class WslSwitch
 {
+    private readonly record struct WslSwitchRequest(AccountEmail? Target, bool QuarantineForeignFamily, AccountEmail? Expected);
+
     private readonly record struct ArrivingFamily(string? SlotPath, RefreshTokenFingerprint? Fingerprint);
+
+    private readonly record struct DepartingFamily(AccountEmail Account, SideName Side, RefreshTokenFingerprint? Fingerprint);
 
     private async Task<Result<WslSwitchJournalEntry, SwitchRefusal>> PlanAsync(
         Peer peer,
         PeerDashboard remote,
-        AccountEmail? target,
-        bool quarantineForeignFamily,
-        AccountEmail? expected,
+        WslSwitchRequest request,
         CancellationToken cancellationToken)
     {
+        (AccountEmail? target, bool quarantineForeignFamily, AccountEmail? expected) = request;
         if (!_slots.Enabled)
         {
             return Refuse(SwitchRefusal.SideOffline);
@@ -53,7 +56,7 @@ internal sealed partial class WslSwitch
 
         AccountEmail? outgoing = loggedOut is null ? remote.LiveAccount : null;
         Result<string?, SwitchRefusal> outgoingFolder = outgoing is AccountEmail leaving
-            ? await PlanDepartureAsync(leaving, peer.Side, remote.LiveFingerprint, hold, quarantineForeignFamily, cancellationToken)
+            ? await PlanDepartureAsync(new DepartingFamily(leaving, peer.Side, remote.LiveFingerprint), hold, quarantineForeignFamily, cancellationToken)
             : Result<string?, SwitchRefusal>.Success(null);
         if (outgoingFolder.IsFailure)
         {
@@ -156,19 +159,18 @@ internal sealed partial class WslSwitch
         Result<ArrivingFamily, SwitchRefusal>.Failure(refusal);
 
     private async Task<Result<string?, SwitchRefusal>> PlanDepartureAsync(
-        AccountEmail outgoing,
-        SideName side,
-        RefreshTokenFingerprint? liveFingerprint,
+        DepartingFamily departing,
         WindowsHold hold,
         bool quarantineForeignFamily,
         CancellationToken cancellationToken)
     {
+        (AccountEmail outgoing, SideName side, RefreshTokenFingerprint? liveFingerprint) = departing;
         string accountFolder = _profiles.FolderPathFor(outgoing);
         string folder = await SessionFamilyStore.FindHeldOrSupersededSlotForSideAsync(accountFolder, side, liveFingerprint, _slots.LocalMachine, cancellationToken)
             ?? accountFolder;
         bool slotHoldsPair = ProfileFolderStore.HasCredentials(folder);
 
-        bool foreign = await ForeignFamilyAsync(outgoing, folder, slotHoldsPair, hold, side, cancellationToken);
+        bool foreign = await ForeignFamilyAsync(outgoing, folder, hold, side, cancellationToken);
         if (foreign && !quarantineForeignFamily)
         {
             return RefuseDeparture(SwitchRefusal.ForeignFamily);

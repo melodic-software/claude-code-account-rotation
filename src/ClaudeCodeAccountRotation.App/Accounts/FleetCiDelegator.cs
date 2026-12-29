@@ -5,7 +5,6 @@ using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
-using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -23,10 +22,7 @@ internal sealed record LocalCiAccess(RosterFile RosterFile, ISecretStore Store, 
 }
 
 internal sealed partial class FleetCiDelegator(
-    IPeerTransport transport,
-    RemotePeerRegistry peers,
-    FleetRuntimeConfig runtimeConfig,
-    PeerTelemetryCache telemetryCache,
+    PeerMesh mesh,
     PeerSynchronizer syncService,
     TimeProvider clock,
     ILogger<FleetCiDelegator>? logger = null)
@@ -35,9 +31,7 @@ internal sealed partial class FleetCiDelegator(
     private readonly ConcurrentDictionary<string, (MachineId Peer, DateTimeOffset CreatedAt)> _delegatedJobs = new(StringComparer.Ordinal);
 
     public async Task<IResult?> TryDelegateSingleAssignAsync(
-        AccountEmail email,
-        bool wantToken,
-        bool wantKey,
+        (AccountEmail Account, bool WantToken, bool WantKey) row,
         JsonObject body,
         LocalCiAccess local,
         CancellationToken cancellationToken)
@@ -45,18 +39,19 @@ internal sealed partial class FleetCiDelegator(
         ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(local);
 
-        if (runtimeConfig.SyncPaused)
+        if (mesh.RuntimeConfig.SyncPaused)
         {
             return null;
         }
 
-        IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows = [(email, wantToken, wantKey)];
+        IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows = [row];
         Roster roster = await local.RosterFile.ReadAsync(cancellationToken);
         if (local.HasGitHub && await LocalHasSecretsForAllAsync(roster, local.Store, rows, cancellationToken))
         {
             return null;
         }
 
+        DelegatedRequest request = new("POST /api/peer/accounts/" + Uri.EscapeDataString(row.Account.Value) + "/assign", body);
         bool isDryRun = IsDryRunBody(body);
         List<(RemotePeerConfiguration Peer, PeerTelemetrySnapshot Snapshot)> withSecrets = FindOnlinePeersWithSecrets(rows);
         if (isDryRun)
@@ -78,18 +73,10 @@ internal sealed partial class FleetCiDelegator(
                     statusCode: StatusCodes.Status409Conflict);
             }
 
-            string dryOp = "POST /api/peer/accounts/" + Uri.EscapeDataString(email.Value) + "/assign";
-            return await ForwardToFirstAsync(dryRunPeers, dryOp, body, trackAssignJob: false, expectDryRun: true, cancellationToken);
+            return await ForwardToFirstAsync(dryRunPeers, request with { ExpectDryRun = true }, cancellationToken);
         }
 
-        string operation = "POST /api/peer/accounts/" + Uri.EscapeDataString(email.Value) + "/assign";
-        return await ForwardToFirstAsync(
-            withSecrets.Select(static online => online.Peer),
-            operation,
-            body,
-            trackAssignJob: false,
-            expectDryRun: false,
-            cancellationToken);
+        return await ForwardToFirstAsync(withSecrets.Select(static online => online.Peer), request, cancellationToken);
     }
 
     public async Task<IResult?> TryDelegateBatchAssignAsync(
@@ -102,7 +89,7 @@ internal sealed partial class FleetCiDelegator(
         ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(local);
 
-        if (runtimeConfig.SyncPaused || rows.Count == 0)
+        if (mesh.RuntimeConfig.SyncPaused || rows.Count == 0)
         {
             return null;
         }
@@ -134,15 +121,13 @@ internal sealed partial class FleetCiDelegator(
                     statusCode: StatusCodes.Status409Conflict);
             }
 
-            return await ForwardToFirstAsync(dryRunPeers, "POST /api/peer/assign", body, trackAssignJob: false, expectDryRun: true, cancellationToken);
+            return await ForwardToFirstAsync(
+                dryRunPeers, new DelegatedRequest("POST /api/peer/assign", body) { ExpectDryRun = true }, cancellationToken);
         }
 
         return await ForwardToFirstAsync(
             withSecrets.Select(static online => online.Peer),
-            "POST /api/peer/assign",
-            body,
-            trackAssignJob: true,
-            expectDryRun: false,
+            new DelegatedRequest("POST /api/peer/assign", body) { TrackAssignJob = true },
             cancellationToken);
     }
 
@@ -155,7 +140,7 @@ internal sealed partial class FleetCiDelegator(
         }
 
         string operation = "GET /api/peer/assign/" + Uri.EscapeDataString(jobId);
-        Result<PeerTransportResponse, string> response = await transport.SendAsync(
+        Result<PeerTransportResponse, string> response = await mesh.Transport.SendAsync(
             new PeerTransportRequest(new TargetId(tracked.Peer, SideName.Windows), operation, ReadOnlyMemory<byte>.Empty, clock.GetUtcNow()),
             cancellationToken);
         if (response.IsFailure)
@@ -186,13 +171,13 @@ internal sealed partial class FleetCiDelegator(
         IGhApiReader reader,
         CancellationToken cancellationToken)
     {
-        if (runtimeConfig.SyncPaused || reader.IsAvailable)
+        if (mesh.RuntimeConfig.SyncPaused || reader.IsAvailable)
         {
             return null;
         }
 
         IEnumerable<RemotePeerConfiguration> targets = OnlineFullOperatorPeers().Select(static online => online.Peer);
-        return await ForwardToFirstAsync(targets, "POST /api/peer/roles/check", body ?? [], trackAssignJob: false, expectDryRun: false, cancellationToken);
+        return await ForwardToFirstAsync(targets, new DelegatedRequest("POST /api/peer/roles/check", body ?? []), cancellationToken);
     }
 
     public async Task<IResult?> TryDelegateKillSwitchAsync(
@@ -201,27 +186,31 @@ internal sealed partial class FleetCiDelegator(
         IGhVariableWriter writer,
         CancellationToken cancellationToken)
     {
-        if (runtimeConfig.SyncPaused
+        if (mesh.RuntimeConfig.SyncPaused
             || (reader.IsAvailable && writer.IsAvailable))
         {
             return null;
         }
 
         IEnumerable<RemotePeerConfiguration> targets = OnlineFullOperatorPeers().Select(static online => online.Peer);
-        return await ForwardToFirstAsync(targets, "POST /api/peer/kill-switches", body ?? [], trackAssignJob: false, expectDryRun: false, cancellationToken);
+        return await ForwardToFirstAsync(targets, new DelegatedRequest("POST /api/peer/kill-switches", body ?? []), cancellationToken);
+    }
+
+    private sealed record DelegatedRequest(string Operation, JsonObject Body)
+    {
+        public bool TrackAssignJob { get; init; }
+
+        public bool ExpectDryRun { get; init; }
     }
 
     private async Task<IResult?> ForwardToFirstAsync(
         IEnumerable<RemotePeerConfiguration> targets,
-        string operation,
-        JsonObject body,
-        bool trackAssignJob,
-        bool expectDryRun,
+        DelegatedRequest request,
         CancellationToken cancellationToken)
     {
         foreach (RemotePeerConfiguration target in targets)
         {
-            if (await ForwardAndSyncAsync(target.Machine, operation, body, trackAssignJob, expectDryRun, cancellationToken) is IResult forwarded)
+            if (await ForwardAndSyncAsync(target.Machine, request, cancellationToken) is IResult forwarded)
             {
                 return forwarded;
             }
@@ -232,14 +221,12 @@ internal sealed partial class FleetCiDelegator(
 
     private async Task<IResult?> ForwardAndSyncAsync(
         MachineId peerMachine,
-        string operation,
-        JsonObject body,
-        bool trackAssignJob,
-        bool expectDryRun,
+        DelegatedRequest request,
         CancellationToken cancellationToken)
     {
-        byte[] payload = Encoding.UTF8.GetBytes(body.ToJsonString());
-        Result<PeerTransportResponse, string> response = await transport.SendAsync(
+        string operation = request.Operation;
+        byte[] payload = Encoding.UTF8.GetBytes(request.Body.ToJsonString());
+        Result<PeerTransportResponse, string> response = await mesh.Transport.SendAsync(
             new PeerTransportRequest(new TargetId(peerMachine, SideName.Windows), operation, payload, clock.GetUtcNow()),
             cancellationToken);
         if (response.IsFailure)
@@ -263,14 +250,14 @@ internal sealed partial class FleetCiDelegator(
 
         JsonNode? parsed = payloadCheck.Value;
         bool succeeded = statusCode is >= 200 and < 300;
-        if (expectDryRun && succeeded && !ConfirmsDryRun(parsed))
+        if (request.ExpectDryRun && succeeded && !ConfirmsDryRun(parsed))
         {
             return Results.Json(
                 new { error = "delegated peer did not confirm dryRun: true" },
                 statusCode: StatusCodes.Status502BadGateway);
         }
 
-        string? acceptedJobId = trackAssignJob && statusCode == StatusCodes.Status202Accepted && parsed is JsonObject accepted
+        string? acceptedJobId = request.TrackAssignJob && statusCode == StatusCodes.Status202Accepted && parsed is JsonObject accepted
             ? PeerSyncJson.Text(accepted, "id")
             : null;
         if (acceptedJobId is not null)
@@ -356,11 +343,11 @@ internal sealed partial class FleetCiDelegator(
     private List<(RemotePeerConfiguration Peer, PeerTelemetrySnapshot Snapshot)> OnlineFullOperatorPeers()
     {
         List<(RemotePeerConfiguration, PeerTelemetrySnapshot)> matches = [];
-        foreach (RemotePeerConfiguration peer in peers.All)
+        foreach (RemotePeerConfiguration peer in mesh.Peers.All)
         {
             if (!peer.Paused
                 && PeerScopePolicy.CanMutateControlPlane(peer.Policy.Scope)
-                && telemetryCache.TryGet(peer.Machine) is { Online: true } snapshot)
+                && mesh.Telemetry.TryGet(peer.Machine) is { Online: true } snapshot)
             {
                 matches.Add((peer, snapshot));
             }

@@ -26,10 +26,8 @@ internal static class ShutdownEndpoints
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
         mutations.MapPost("/shutdown", static (
             HttpContext http,
-            CredentialMutationGate gate,
-            ClaudeCodeAccountRotationConfiguration configuration,
-            IHostApplicationLifetime lifetime,
-            CancellationToken cancellationToken) => StopAsync(http, gate, configuration, lifetime, peers: null, cancellationToken));
+            [AsParameters] StopServices services,
+            CancellationToken cancellationToken) => StopAsync(http, services, peers: null, cancellationToken));
     }
 
     public static void MapStop(IEndpointRouteBuilder routes)
@@ -38,26 +36,25 @@ internal static class ShutdownEndpoints
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
         mutations.MapPost("/stop", static (
             HttpContext http,
-            CredentialMutationGate gate,
-            ClaudeCodeAccountRotationConfiguration configuration,
-            IHostApplicationLifetime lifetime,
+            [AsParameters] StopServices services,
             PeerRegistry peers,
-            CancellationToken cancellationToken) => StopAsync(http, gate, configuration, lifetime, peers.All, cancellationToken));
+            CancellationToken cancellationToken) => StopAsync(http, services, peers.All, cancellationToken));
     }
+
+    internal sealed record StopServices(
+        CredentialMutationGate Gate,
+        ClaudeCodeAccountRotationConfiguration Configuration,
+        IHostApplicationLifetime Lifetime);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Reliability", "CA2000:Dispose objects before losing scope", Justification = "The permit is held across the response: OnCompleted stops the host and then releases it, so a new mutation cannot acquire the gate first. A refusal disposes it in this handler.")]
     private static async Task<IResult> StopAsync(
         HttpContext http,
-        CredentialMutationGate gate,
-        ClaudeCodeAccountRotationConfiguration configuration,
-        IHostApplicationLifetime lifetime,
+        StopServices services,
         IReadOnlyList<Peer>? peers,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
-        ArgumentNullException.ThrowIfNull(gate);
-        ArgumentNullException.ThrowIfNull(configuration);
-        ArgumentNullException.ThrowIfNull(lifetime);
+        (CredentialMutationGate gate, ClaudeCodeAccountRotationConfiguration configuration, IHostApplicationLifetime lifetime) = services;
 
         IDisposable? permit = await gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
         if (permit is null)

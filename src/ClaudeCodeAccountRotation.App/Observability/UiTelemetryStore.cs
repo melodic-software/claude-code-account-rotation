@@ -347,7 +347,12 @@ internal sealed class UiTelemetryStore
             attributes.Add(new("ui.target", evt.Target));
         }
 
-        exporter.EnqueueLog(level, "UiTelemetry", message, evt.Timestamp, evt.TraceId, evt.SpanId, attributes);
+        exporter.EnqueueLog(new OtlpLogRecord(level, "UiTelemetry", message, evt.Timestamp)
+        {
+            TraceId = evt.TraceId,
+            SpanId = evt.SpanId,
+            Attributes = attributes,
+        });
     }
 
     private static LogLevel ResolveLogLevel(string kind, string? level)

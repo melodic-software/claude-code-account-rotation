@@ -18,12 +18,10 @@ internal static partial class LiveUsageRead
         IUsageEndpointClient endpoint,
         LiveUsageSeat seat,
         ILogger logger,
-        CancellationToken cancellationToken,
-        bool allowEndpointFallback = true)
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(endpoint);
         ArgumentNullException.ThrowIfNull(seat);
-        string? cliReason = null;
         if (cli is not null)
         {
             Result<LiveRead, string> read = await ReadThroughCliAsync(cli, seat, cancellationToken);
@@ -32,26 +30,35 @@ internal static partial class LiveUsageRead
                 return read.Value;
             }
 
-            cliReason = read.Error;
-            if (allowEndpointFallback)
-            {
-                LogFellBack(logger, seat.Expected.Value, cliReason);
-            }
-            else
-            {
-                LogCliDeclinedNoFallback(logger, seat.Expected.Value, cliReason);
-            }
-        }
-
-        if (!allowEndpointFallback)
-        {
-            string detail = cliReason ?? "no CLI usage reader is available to refresh the expired live token";
-            return new LiveRead(
-                Result<JsonDocument, UsageReadFailure>.Failure(new UsageReadFailure(UsageReadFailureKind.Unauthorized, detail)),
-                CapturedAt: null);
+            LogFellBack(logger, seat.Expected.Value, read.Error);
         }
 
         return new LiveRead(await endpoint.ReadUsageAsync(seat.AccessToken, cancellationToken), CapturedAt: null);
+    }
+
+    public static async Task<LiveRead> ReadExpiredAsync(
+        ILiveUsageReader? cli,
+        LiveUsageSeat seat,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(seat);
+        string reason = "no CLI usage reader is available to refresh the expired live token";
+        if (cli is not null)
+        {
+            Result<LiveRead, string> read = await ReadThroughCliAsync(cli, seat, cancellationToken);
+            if (read.IsSuccess)
+            {
+                return read.Value;
+            }
+
+            reason = read.Error;
+            LogCliDeclinedNoFallback(logger, seat.Expected.Value, reason);
+        }
+
+        return new LiveRead(
+            Result<JsonDocument, UsageReadFailure>.Failure(new UsageReadFailure(UsageReadFailureKind.Unauthorized, reason)),
+            CapturedAt: null);
     }
 
     private static async Task<Result<LiveRead, string>> ReadThroughCliAsync(

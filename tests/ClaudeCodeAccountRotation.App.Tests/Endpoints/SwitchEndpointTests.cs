@@ -46,12 +46,11 @@ public sealed class SwitchEndpointTests
                 script.RunAsync,
                 script.RunAsync,
                 _ => Task.FromResult(Result<IReadOnlyList<ProcessEntry>, string>.Success(table)),
-                killer.KillAsync),
+                killer.KillAsync)
+            { ExpandEnvironment = ScheduledTaskRemoteControlTests.Expand },
             TimeProvider.System,
-            TimeSpan.FromSeconds(5),
-            TimeSpan.FromMilliseconds(1),
-            NullLogger<ScheduledTaskRemoteControl>.Instance,
-            ScheduledTaskRemoteControlTests.Expand)));
+            new ScheduledTaskStopWait(TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(1)),
+            NullLogger<ScheduledTaskRemoteControl>.Instance)));
 
     private static Task<HttpResponseMessage> SwitchToBAsync(HttpClient client) =>
         client.PostAsync(SwitchUri("b@example.com"), content: null, TestContext.Current.CancellationToken);
