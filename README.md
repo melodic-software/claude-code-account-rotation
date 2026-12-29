@@ -910,33 +910,11 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
 
 ### Proactive rotation
 
-Configure one leader for the fleet in **Theme & policy studio**. Statusline snapshots (see
+Configure one leader for the fleet in **Theme & policy studio**. See
+[docs/proactive-rotation.md](docs/proactive-rotation.md) for local and CI rotation rules, hysteresis
+ceilings, scheduled active reads, and dry-run previews, and
 [docs/statusline-usage-state.md](docs/statusline-usage-state.md) for the versioned `usageStateDirectory`
-format, defaults, legacy transition, and real-time follower push) can start an evaluation without an API
-call when `account.email` is present.
-
-- **Local sides** (`localAutomation.enabled`): either open window at or above its exit threshold (by
-  default 88% of the 5-hour and 94% of the 7-day window) can start a switch. Optional admission ceilings
-  (`admitFiveHourMaxPercent` / `admitSevenDayMaxPercent`) separate exit from spare admission. The leader
-  picks a usable parked login in burn order (preferring fresh spares over stale ones, excluding online
-  sides, active CI OAuth token holders, paused/on-hold/canceled subscriptions, and failed quota reads).
-  Escalation alerts latch per window and refusal while switches keep retrying after `cooldownMinutes`. A
-  paired side also needs `includeRemotePeers` and an online, unpaused `FullOperator` peer.
-- **Scheduled reads:** local rotation reads online sides without a fresh figure. Only
-  `ciAutomation.activeRefreshEnabled` reads CI role holders, which can refresh parked logins. With both on,
-  the shorter `activeRefreshIntervalMinutes` applies. Reads share the manual budget and stop at a 429.
-- **CI roles** (`ciAutomation`): a write needs `oauthCiAutoRotationEnabled` or
-  `apiKeyAutoRotationEnabled`, and an evaluation on a statusline change needs
-  `statuslineFailoverEnabled`. Unset window thresholds inherit `rotateThresholdPercent`. Failover first
-  looks for a spare that no local side holds, below both limits. With `allowOverlapFallback` it may take
-  the account with the most headroom below `overlapMaxUsedPercent`, if its highest usage is at least
-  five percentage points lower than the current one's. Each role moved that way then waits
-  `localAutomation.cooldownMinutes`. When no account qualifies, the leader reports it once, until the
-  refusal, the role assignment or the window changes, or a rotation succeeds.
-
-`switch --dry-run` previews what automatic switching would choose. `rotate-ci --dry-run` previews a
-manual rotation: it ignores the grants, the cooldown, the overlap fallback and the
-`METERED_API_KEYS_ENABLED` check, and avoids accounts an online side holds unless `--allow-overlap` is set.
+statusline contract and real-time follower push.
 
 ## Build
 
