@@ -4,9 +4,9 @@ namespace ClaudeCodeAccountRotation.Core.Tests.Accounts;
 
 public sealed class LaneCatalogTests
 {
-    private static string Fixture => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "lane-funding.json"));
-
-    private static LaneCatalog Catalog => LaneCatalog.Parse(Fixture).Value;
+    private static LaneCatalog Catalog => LaneCatalog.Parse(Minimal(
+        Role("INTAKE") + "," + Role("PR_VERIFY", keyed: "false", currentSecrets: "\"PR_VERIFY_CLAUDE_API_KEY\"") + "," + Role("REVIEWS", keyed: "false"),
+        org: "\"melodic-software\"")).Value;
 
     private static CiRole Org(string prefix, string organization = "melodic-software") => new(prefix, CiSecretScope.Organization, organization);
 
@@ -24,16 +24,43 @@ public sealed class LaneCatalogTests
 
     [Theory]
     [InlineData("INTAKE", true)]
-    [InlineData("PR_UNBLOCK", true)]
     [InlineData("pr_verify", true)]
-    [InlineData("AUTOMATIONS", true)]
     [InlineData("REVIEWS", false)]
-    [InlineData("REVIEWS_SECURITY", false)]
-    [InlineData("ISSUE_LANE", false)]
     [InlineData("", false)]
     [InlineData("NOT_IN_CATALOG", false)]
     public void ARoleIsKeyedWhenTheCatalogSaysSoOrALaneStillReadsItsKey(string prefix, bool keyed) =>
         Catalog.IsKeyed(Org(prefix)).ShouldBe(keyed);
+
+    [Fact]
+    public void ARoleAndFieldsThisReleaseDoesNotKnowAreAccepted()
+    {
+        string json = """
+            {
+              "version": 1,
+              "org": "octo",
+              "updated": "2030-01-01",
+              "roles": [
+                {
+                  "id": "new-role",
+                  "secretPrefix": "NEW_ROLE",
+                  "tokenSecret": "NEW_ROLE_CLAUDE_CODE_OAUTH_TOKEN",
+                  "keySecret": "NEW_ROLE_CLAUDE_API_KEY",
+                  "keyed": false,
+                  "category": "new-category",
+                  "owner": "octocat",
+                  "lanes": [
+                    { "id": "new-lane", "workflow": "new.yml", "launcher": "new-launcher", "triggers": ["schedule", "workflow_dispatch"], "currentSecrets": ["NEW_ROLE_CLAUDE_API_KEY"] }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        LaneCatalog catalog = LaneCatalog.Parse(json).Value;
+
+        catalog.Lists(Org("NEW_ROLE", "octo")).ShouldBeTrue();
+        catalog.IsKeyed(Org("NEW_ROLE", "octo")).ShouldBe(true);
+    }
 
     [Fact]
     public void ARoleNoLaneReadsTheKeyOfIsNotKeyedWhenTheCatalogSaysSo()
