@@ -63,14 +63,11 @@ internal static class ObservabilityEndpoints
         });
     }
 
-    private static IResult HandleRecentLogs(
-        int? limit,
-        string? level,
-        string? minLevel,
-        string? traceId,
-        string? category,
-        RollingJsonLogProvider logProvider)
+    private sealed record RecentLogsQuery(int? Limit, string? Level, string? MinLevel, string? TraceId, string? Category);
+
+    private static IResult HandleRecentLogs([AsParameters] RecentLogsQuery query, RollingJsonLogProvider logProvider)
     {
+        (int? limit, string? level, string? minLevel, string? traceId, string? category) = query;
         if (!RollingJsonLogProvider.TryNormalizeFilterLevel(level, out string? normalizedLevel))
         {
             return Results.BadRequest(new { error = "unrecognized level '" + level + "'; expected trace, debug, info, warning, error, or critical" });

@@ -16,7 +16,6 @@ using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.DependencyInjection;
 using static ClaudeCodeAccountRotation.App.Endpoints.EndpointRefusals;
 
 namespace ClaudeCodeAccountRotation.App.Endpoints;
@@ -194,18 +193,20 @@ internal static partial class PeerV2Endpoints
             return RemoteSwitchRefusal(retried.Error);
         }
 
+        RemoteSwitchRequest request = new(parsedEmail.Value, expected, caller);
         return targetSide == PeerV2ImportHandler.LocalSideName
-            ? await SwitchLocalSideAsync(parsedEmail.Value, expected, caller, services, cancellationToken)
-            : await SwitchWslSideAsync(targetSide, parsedEmail.Value, expected, caller, services, cancellationToken);
+            ? await SwitchLocalSideAsync(request, services, cancellationToken)
+            : await SwitchWslSideAsync(targetSide, request, services, cancellationToken);
     }
 
+    private sealed record RemoteSwitchRequest(AccountEmail Account, AccountEmail? ExpectedCurrentAccount, AuthenticatedPeerContext OriginatingPeer);
+
     private static async Task<IResult> SwitchLocalSideAsync(
-        AccountEmail email,
-        AccountEmail? expected,
-        AuthenticatedPeerContext caller,
+        RemoteSwitchRequest request,
         RemoteSwitchServices services,
         CancellationToken cancellationToken)
     {
+        (AccountEmail email, AccountEmail? expected, _) = request;
         if (!services.RestartLock.TryEnter())
         {
             return RemoteSwitchRefusal(SwitchRefusal.MutationInProgress);
@@ -217,7 +218,7 @@ internal static partial class PeerV2Endpoints
             StatuslineSnapshot? before = await services.Tee.ReadAsync(cancellationToken);
 
             Result<SwitchOutcome, SwitchRefusal> outcome = await services.LiveSwitch.SwitchToAsync(email, expected, cancellationToken);
-            if (outcome.IsFailure && await PullFamilyAsync(outcome.Error, email, caller, services, cancellationToken))
+            if (outcome.IsFailure && await PullFamilyAsync(outcome.Error, request, services, cancellationToken))
             {
                 outcome = await services.LiveSwitch.SwitchToAsync(email, expected, cancellationToken);
             }
@@ -259,12 +260,11 @@ internal static partial class PeerV2Endpoints
 
     private static async Task<IResult> SwitchWslSideAsync(
         SideName side,
-        AccountEmail email,
-        AccountEmail? expected,
-        AuthenticatedPeerContext caller,
+        RemoteSwitchRequest request,
         RemoteSwitchServices services,
         CancellationToken cancellationToken)
     {
+        (AccountEmail email, AccountEmail? expected, _) = request;
         if (services.LocalPeers.For(side) is null)
         {
             return Results.BadRequest(new { error = "unknown side '" + side.Value + "' on this machine" });
@@ -273,7 +273,7 @@ internal static partial class PeerV2Endpoints
         StatuslineSnapshot? before = (await services.WslSwitch.ReadSideAsync(side, cancellationToken)).Usage;
         Result<WslSwitchOutcome, SwitchRefusal> outcome = await services.WslSwitch.SwitchToAsync(
             side, email, quarantineForeignFamily: false, expected, cancellationToken);
-        if (outcome.IsFailure && await PullFamilyAsync(outcome.Error, email, caller, services, cancellationToken))
+        if (outcome.IsFailure && await PullFamilyAsync(outcome.Error, request, services, cancellationToken))
         {
             outcome = await services.WslSwitch.SwitchToAsync(side, email, quarantineForeignFamily: false, expected, cancellationToken);
         }
@@ -300,11 +300,11 @@ internal static partial class PeerV2Endpoints
 
     private static async Task<bool> PullFamilyAsync(
         SwitchRefusal refusal,
-        AccountEmail email,
-        AuthenticatedPeerContext caller,
+        RemoteSwitchRequest request,
         RemoteSwitchServices services,
         CancellationToken cancellationToken)
     {
+        (AccountEmail email, _, AuthenticatedPeerContext caller) = request;
         if (!NeedsCredentials(refusal) || (await services.RosterFile.ReadAsync(cancellationToken)).Find(email) is null)
         {
             return false;
@@ -320,15 +320,11 @@ internal static partial class PeerV2Endpoints
 
     private static async Task<IResult> RemoteReleaseAsync(
         HttpContext http,
-        FleetRuntimeConfig runtimeConfig,
-        WslSwitch wslSwitch,
-        PeerRegistry localPeers,
-        QuotaRefreshWorker worker,
-        PeerSyncTrigger syncTrigger,
+        [AsParameters] RemoteSwitchServices services,
         CancellationToken cancellationToken)
     {
         AuthenticatedPeerContext caller = Caller(http);
-        if (RefusalIfPaused(runtimeConfig, caller) is IResult pausedRefusal)
+        if (RefusalIfPaused(services.RuntimeConfig, caller) is IResult pausedRefusal)
         {
             return pausedRefusal;
         }
@@ -362,25 +358,25 @@ internal static partial class PeerV2Endpoints
                 statusCode: StatusCodes.Status409Conflict);
         }
 
-        if (localPeers.For(targetSide) is null)
+        if (services.LocalPeers.For(targetSide) is null)
         {
             return Results.BadRequest(new { error = "unknown side '" + targetSide.Value + "' on this machine" });
         }
 
-        await worker.YieldAsync(cancellationToken);
+        await services.Worker.YieldAsync(cancellationToken);
         Result<WslSwitchOutcome, SwitchRefusal> releaseOutcome =
-            await wslSwitch.ReleaseAsync(targetSide, quarantineForeignFamily: false, cancellationToken);
+            await services.WslSwitch.ReleaseAsync(targetSide, quarantineForeignFamily: false, cancellationToken);
         if (releaseOutcome.IsFailure)
         {
             return RemoteSwitchRefusal(releaseOutcome.Error);
         }
 
-        syncTrigger.NotifyLocalMutation();
+        services.SyncTrigger.NotifyLocalMutation();
         SideEndpoints.PublishSideRelease(
-            http.RequestServices.GetRequiredService<AppEventBus>(), targetSide, releaseOutcome.Value.ParkedAs?.Value);
+            services.EventBus, targetSide, releaseOutcome.Value.ParkedAs?.Value);
         return Results.Ok(new
         {
-            machine = runtimeConfig.Machine.Id.Value,
+            machine = services.RuntimeConfig.Machine.Id.Value,
             side = targetSide.Value,
             now = (string?)null,
             parkedAs = releaseOutcome.Value.ParkedAs?.Value,

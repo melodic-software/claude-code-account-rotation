@@ -45,18 +45,18 @@ internal static partial class AutomationEndpoints
         mutations.MapPut("/settings/automation", SaveAutomationAsync);
     }
 
+    internal sealed record AutomationSettingsServices(FleetRuntimeConfig RuntimeConfig, AppEventBus EventBus, DiagnosticsRingBuffer Diagnostics);
+
     private static async Task<IResult> SaveAutomationAsync(
         HttpRequest request,
         JsonObject body,
-        FleetRuntimeConfig runtimeConfig,
-        AppEventBus eventBus,
-        DiagnosticsRingBuffer diagnostics,
+        [AsParameters] AutomationSettingsServices services,
         CancellationToken cancellationToken)
     {
         bool isMcp = AppHeaders.IsMcp(request);
         const string key = "apiKeyAutoRotationEnabled";
         bool updateLegacy = body.ContainsKey(key) || (body["ciAutomation"] as JsonObject)?.ContainsKey(key) == true;
-        Result<AutomationSettings, (int StatusCode, string Error)> saved = await runtimeConfig.UpdateAutomationAsync(
+        Result<AutomationSettings, (int StatusCode, string Error)> saved = await services.RuntimeConfig.UpdateAutomationAsync(
             current => ParseAutomationPatch(current, body, isMcp),
             updateLegacy,
             cancellationToken);
@@ -66,15 +66,15 @@ internal static partial class AutomationEndpoints
             if (status == StatusCodes.Status403Forbidden)
             {
                 const string refusal = "McpPolicyUpdatesDisabled";
-                diagnostics.RecordRefusal(nameof(AutomationEndpoints), refusal, message, status);
+                services.Diagnostics.RecordRefusal(nameof(AutomationEndpoints), refusal, message, status);
                 return Results.Json(new SwitchRefusalView(refusal, message), statusCode: status);
             }
 
             return Results.Json(new { error = message }, statusCode: status);
         }
 
-        _ = eventBus.Publish(AppEventTypes.SettingsChanged, new JsonObject { ["section"] = "automation" });
-        return Results.Ok(AutomationView(saved.Value, eventBus));
+        _ = services.EventBus.Publish(AppEventTypes.SettingsChanged, new JsonObject { ["section"] = "automation" });
+        return Results.Ok(AutomationView(saved.Value, services.EventBus));
     }
 
     private static object UiView(UiPreferencesOptions ui, bool configured) => new

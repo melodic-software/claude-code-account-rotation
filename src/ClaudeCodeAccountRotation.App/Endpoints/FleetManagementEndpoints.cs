@@ -241,15 +241,20 @@ internal static class FleetManagementEndpoints
         return Result<JsonObject, string>.Success(bundle);
     }
 
+    internal sealed record PeerManagementServices(
+        FleetRuntimeConfig RuntimeConfig,
+        RemotePeerRegistry Peers,
+        PeerTelemetryCache TelemetryCache,
+        PeerSyncTrigger SyncTrigger,
+        PeerSyncCursorStore CursorStore);
+
     private static async Task<IResult> HandlePatchPeerAsync(
         string machine,
         JsonObject? body,
-        FleetRuntimeConfig runtimeConfig,
-        RemotePeerRegistry peers,
-        PeerTelemetryCache telemetryCache,
-        PeerSyncTrigger syncTrigger,
+        [AsParameters] PeerManagementServices services,
         CancellationToken cancellationToken)
     {
+        (FleetRuntimeConfig runtimeConfig, RemotePeerRegistry peers, PeerTelemetryCache telemetryCache, PeerSyncTrigger syncTrigger, _) = services;
         if (body is null)
         {
             return Results.BadRequest(new { error = "request body must be a JSON object" });
@@ -369,12 +374,10 @@ internal static class FleetManagementEndpoints
 
     private static async Task<IResult> HandleDeletePeerAsync(
         string machine,
-        FleetRuntimeConfig runtimeConfig,
-        RemotePeerRegistry peers,
-        PeerTelemetryCache telemetryCache,
-        PeerSyncCursorStore cursorStore,
+        [AsParameters] PeerManagementServices services,
         CancellationToken cancellationToken)
     {
+        (FleetRuntimeConfig runtimeConfig, RemotePeerRegistry peers, PeerTelemetryCache telemetryCache, _, PeerSyncCursorStore cursorStore) = services;
         Result<MachineId, string> parsedId = MachineId.Parse(machine);
         if (parsedId.IsFailure)
         {

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Accounts;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Endpoints;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Quota.State;
@@ -529,7 +530,7 @@ public sealed class LiveAlertsAndSseTests
         using (var bus = new AppEventBus(clock, NullLogger<AppEventBus>.Instance, webhookUrlResolver: static () => null))
         {
             const int recoverableBurst = 75;
-            string sseBody = await CaptureSlowSubscriberSseAsync(bus, clock, lifetime, recoverableBurst, recoverableBurst, Token);
+            string sseBody = await CaptureSlowSubscriberSseAsync(new(bus, clock, lifetime), recoverableBurst, recoverableBurst, Token);
             List<long> receivedSequences = ParseSseSequences(sseBody, bus.Epoch);
             receivedSequences.ShouldBe(Enumerable.Range(1, recoverableBurst).Select(static i => (long)i));
         }
@@ -537,7 +538,7 @@ public sealed class LiveAlertsAndSseTests
         using (var overflowBus = new AppEventBus(clock, NullLogger<AppEventBus>.Instance, webhookUrlResolver: static () => null))
         {
             const int overflowBurst = 120;
-            string body = await CaptureSlowSubscriberSseAsync(overflowBus, clock, lifetime, overflowBurst, expectedDataLines: 1, Token);
+            string body = await CaptureSlowSubscriberSseAsync(new(overflowBus, clock, lifetime), overflowBurst, expectedDataLines: 1, Token);
             body.ShouldContain("event: resync_required");
             body.ShouldContain("event_buffer_overflow");
             body.ShouldContain($"id: {overflowBus.Epoch}-{overflowBurst}");
@@ -545,9 +546,7 @@ public sealed class LiveAlertsAndSseTests
     }
 
     private static async Task<string> CaptureSlowSubscriberSseAsync(
-        AppEventBus bus,
-        TimeProvider clock,
-        Microsoft.Extensions.Hosting.IHostApplicationLifetime lifetime,
+        AutomationEndpoints.EventStreamServices services,
         int publishCount,
         int expectedDataLines,
         CancellationToken cancellationToken)
@@ -558,14 +557,8 @@ public sealed class LiveAlertsAndSseTests
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 
         await Task.WhenAll(
-            ClaudeCodeAccountRotation.App.Endpoints.AutomationEndpoints.HandleEventsSseAsync(
-                http,
-                replay: null,
-                bus,
-                clock,
-                lifetime,
-                cts.Token),
-            PublishBurstAndStopAsync(bus, stream, cts, publishCount, cancellationToken));
+            AutomationEndpoints.HandleEventsSseAsync(http, replay: null, services, cts.Token),
+            PublishBurstAndStopAsync(services.EventBus, stream, cts, publishCount, cancellationToken));
 
         return stream.ReadText();
     }

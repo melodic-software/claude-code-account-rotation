@@ -128,8 +128,11 @@ internal static partial class RoleEndpoints
         }
 
         var catalog = RoleCatalog.From(read);
-        RoleCheckView view = View(roster, catalog, RoleSecretCheck.Evaluate(roster, catalog, services.Clock.GetUtcNow(), services.Clock.LocalTimeZone), failures, switches, services.LaneCatalog.IsKeyedNow);
-        return Results.Ok(view with { Released = [.. retired.Select(static role => role.Name + " in org " + role.Owner)] });
+        RoleSecretReport report = RoleSecretCheck.Evaluate(roster, catalog, services.Clock.GetUtcNow(), services.Clock.LocalTimeZone);
+        return Results.Ok(new RoleCheckView(report.CheckedAt, Rows(roster, catalog, report, services.LaneCatalog.IsKeyedNow), failures, switches)
+        {
+            Released = [.. retired.Select(static role => role.Name + " in org " + role.Owner)],
+        });
     }
 
     internal static async Task<IResult> SetKillSwitchAsync(
@@ -243,17 +246,21 @@ internal static partial class RoleEndpoints
         return null;
     }
 
-    private static RoleCheckView View(Roster roster, RoleCatalog catalog, RoleSecretReport report, List<RoleCheckFailureView> failures, List<KillSwitchView> switches, Func<CiRole, bool> keyed)
+    private static IReadOnlyList<RoleCheckRowView> Rows(Roster roster, RoleCatalog catalog, RoleSecretReport report, Func<CiRole, bool> keyed)
     {
         Dictionary<CiRole, RoleCheckRowView> rows = [];
         foreach (RoleSecrets found in report.Unclaimed)
         {
-            rows[found.Role] = Row(found.Role, null, catalog, keyed, found.HasToken ? "unclaimed" : null, found.HasKey && keyed(found.Role) ? "unclaimed" : null);
+            rows[found.Role] = Row(found.Role, null, catalog, keyed) with
+            {
+                Token = found.HasToken ? "unclaimed" : null,
+                Key = found.HasKey && keyed(found.Role) ? "unclaimed" : null,
+            };
         }
 
         foreach (ClaimedHalf half in report.Claimed.Where(half => half.Half == RoleHalf.Token || keyed(half.Role)))
         {
-            RoleCheckRowView row = rows.GetValueOrDefault(half.Role) ?? Row(half.Role, half.Holder.Value, catalog, keyed, null, null);
+            RoleCheckRowView row = rows.GetValueOrDefault(half.Role) ?? Row(half.Role, half.Holder.Value, catalog, keyed);
             rows[half.Role] = half.Half == RoleHalf.Token
                 ? row with { Token = Verdict(half.Verdict), TokenReason = Reason(half.Reason) }
                 : row with { Key = Verdict(half.Verdict), KeyReason = Reason(half.Reason) };
@@ -262,17 +269,13 @@ internal static partial class RoleEndpoints
         foreach (CiRole missing in catalog.Roles.Keys.Where(role => !rows.ContainsKey(role)))
         {
             string? holder = roster.Entries.FirstOrDefault(entry => entry.CiRoles.Any(held => held.Role.Equals(missing)))?.Email.Value;
-            rows[missing] = Row(missing, holder, catalog, keyed, null, null);
+            rows[missing] = Row(missing, holder, catalog, keyed);
         }
 
-        return new RoleCheckView(
-            report.CheckedAt,
-            [.. rows.Values.OrderBy(static row => row.Organization, StringComparer.OrdinalIgnoreCase).ThenBy(static row => row.Prefix, StringComparer.OrdinalIgnoreCase)],
-            failures,
-            switches);
+        return [.. rows.Values.OrderBy(static row => row.Organization, StringComparer.OrdinalIgnoreCase).ThenBy(static row => row.Prefix, StringComparer.OrdinalIgnoreCase)];
     }
 
-    private static RoleCheckRowView Row(CiRole role, string? holder, RoleCatalog catalog, Func<CiRole, bool> keyed, string? token, string? key) => new(
+    private static RoleCheckRowView Row(CiRole role, string? holder, RoleCatalog catalog, Func<CiRole, bool> keyed) => new(
         role.Name,
         role.Prefix,
         role.Owner,
@@ -281,8 +284,8 @@ internal static partial class RoleEndpoints
         catalog.Find(role.Owner, role.TokenSecretName) is not null,
         keyed(role) && role.KeySecretName is string keySecret && catalog.Find(role.Owner, keySecret) is not null,
         holder,
-        token,
-        key);
+        Token: null,
+        Key: null);
 
     private static string? Reason(UnknownReason? reason) => reason switch
     {
