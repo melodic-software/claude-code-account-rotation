@@ -444,16 +444,16 @@ public sealed class CiFailoverReviewRegressionTests
         desktopGh.Respond("orgs/acme-org/actions/secrets/MAIN_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
 
         await using var mesh = InProcessPeerMesh.Create(
-            desktopOverrides: services =>
+            desktop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore));
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(desktopGh));
-            },
-            laptopOverrides: services =>
+            }),
+            laptop: new MeshSide(Overrides: services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore));
                 services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(new UnavailableGhApiReader("gh not installed")));
-            });
+            }));
 
         AccountEmail alpha = AccountEmail.Parse("alpha@example.com").Value;
         await desktopStore.WriteAsync(SecretKind.CiToken, alpha, _tokenA, Token);

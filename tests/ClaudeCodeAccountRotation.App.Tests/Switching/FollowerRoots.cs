@@ -7,6 +7,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Switching;
 
+internal sealed record FollowerTimes(TimeSpan? CommitBudget = null, TimeSpan? IdleTimeout = null, TimeSpan? HeartbeatInterval = null);
+
 internal sealed class FollowerRoots : IDisposable
 {
     public FollowerRoots()
@@ -72,9 +74,7 @@ internal sealed class FollowerRoots : IDisposable
 
     public FollowerImport Follower(
         SwitchOptions? options = null,
-        TimeSpan? commitBudget = null,
-        TimeSpan? idleTimeout = null,
-        TimeSpan? heartbeatInterval = null,
+        FollowerTimes? times = null,
         CredentialMutationGate? gate = null,
         ClaudeStateFile? stateFile = null,
         ImportJournal? journal = null)
@@ -86,9 +86,9 @@ internal sealed class FollowerRoots : IDisposable
             Reconciler(resolved),
             NullLogger<FollowerImport>.Instance)
         {
-            CommitBudget = commitBudget ?? TimeSpan.FromSeconds(20),
-            IdleTimeout = idleTimeout ?? TimeSpan.FromSeconds(120),
-            HeartbeatInterval = heartbeatInterval ?? TimeSpan.FromMilliseconds(50),
+            CommitBudget = times?.CommitBudget ?? TimeSpan.FromSeconds(20),
+            IdleTimeout = times?.IdleTimeout ?? TimeSpan.FromSeconds(120),
+            HeartbeatInterval = times?.HeartbeatInterval ?? TimeSpan.FromMilliseconds(50),
         };
     }
 

@@ -20,16 +20,16 @@ public sealed class RefusalAnswerContractTests
         (await response.Content.ReadFromJsonAsync<JsonObject>(Token))!;
 
     [Theory]
-    [InlineData("switch", 409, "", HttpStatusCode.Conflict, "SideOffline", "remote peer refused switch")]
-    [InlineData("release", 409, "", HttpStatusCode.Conflict, "SideOffline", "remote peer refused release")]
-    [InlineData("switch", 409, """{"refusal":"Busy","error":"from error"}""", HttpStatusCode.Conflict, "Busy", "from error")]
-    [InlineData("release", 409, """{"refusal":"Busy","message":"from message","error":"from error"}""", HttpStatusCode.Conflict, "Busy", "from message")]
-    [InlineData("release", 409, """{"needsCredentials":true}""", HttpStatusCode.Conflict, "SideOffline", "remote peer refused release")]
-    [InlineData("switch", 500, "not json", HttpStatusCode.BadGateway, "SideOffline", "remote peer returned HTTP 500")]
-    [InlineData("release", 500, "[]", HttpStatusCode.BadGateway, "SideOffline", "remote peer returned HTTP 500")]
-    [InlineData("release", 503, """{"error":"from error"}""", HttpStatusCode.BadGateway, "SideOffline", "from error")]
+    [InlineData("switch", 409, "", HttpStatusCode.Conflict, "SideOffline: remote peer refused switch")]
+    [InlineData("release", 409, "", HttpStatusCode.Conflict, "SideOffline: remote peer refused release")]
+    [InlineData("switch", 409, """{"refusal":"Busy","error":"from error"}""", HttpStatusCode.Conflict, "Busy: from error")]
+    [InlineData("release", 409, """{"refusal":"Busy","message":"from message","error":"from error"}""", HttpStatusCode.Conflict, "Busy: from message")]
+    [InlineData("release", 409, """{"needsCredentials":true}""", HttpStatusCode.Conflict, "SideOffline: remote peer refused release")]
+    [InlineData("switch", 500, "not json", HttpStatusCode.BadGateway, "SideOffline: remote peer returned HTTP 500")]
+    [InlineData("release", 500, "[]", HttpStatusCode.BadGateway, "SideOffline: remote peer returned HTTP 500")]
+    [InlineData("release", 503, """{"error":"from error"}""", HttpStatusCode.BadGateway, "SideOffline: from error")]
     public async Task ARemotePeersFailureIsAnsweredWithItsOwnWordsOrTheRoutesDefault(
-        string operation, int peerStatus, string peerBody, HttpStatusCode expected, string refusal, string message)
+        string operation, int peerStatus, string peerBody, HttpStatusCode expected, string refusalAndMessage)
     {
         await using var mesh = InProcessPeerMesh.Create();
         mesh.InterceptOperation = (_, op) => op == "POST /api/peer/remote-" + operation
@@ -42,26 +42,25 @@ public sealed class RefusalAnswerContractTests
 
         response.StatusCode.ShouldBe(expected);
         JsonObject body = await BodyAsync(response);
-        body["refusal"]!.GetValue<string>().ShouldBe(refusal);
-        body["message"]!.GetValue<string>().ShouldBe(message);
+        (body["refusal"]!.GetValue<string>() + ": " + body["message"]!.GetValue<string>()).ShouldBe(refusalAndMessage);
     }
 
     [Theory]
-    [InlineData("bad%20machine", "wsl", "switch", "not-an-email", HttpStatusCode.BadRequest, null)]
-    [InlineData("laptop-01", "bad%20side", "switch", "not-an-email", HttpStatusCode.BadRequest, "invalid side name")]
-    [InlineData("laptop-01", "bad%20side", "release", Account, HttpStatusCode.BadRequest, "invalid side name")]
-    [InlineData("unknown-99", "wsl", "switch", Account, HttpStatusCode.NotFound, "unknown remote peer 'unknown-99'")]
-    [InlineData("unknown-99", "wsl", "release", Account, HttpStatusCode.NotFound, "unknown remote peer 'unknown-99'")]
-    [InlineData("laptop-01", "ubuntu", "switch", Account, HttpStatusCode.BadRequest, "side 'ubuntu' is not configured for remote peer 'laptop-01'")]
-    [InlineData("laptop-01", "ubuntu", "release", Account, HttpStatusCode.BadRequest, "side 'ubuntu' is not configured for remote peer 'laptop-01'")]
+    [InlineData("bad%20machine/sides/wsl/switch", "not-an-email", HttpStatusCode.BadRequest, null)]
+    [InlineData("laptop-01/sides/bad%20side/switch", "not-an-email", HttpStatusCode.BadRequest, "invalid side name")]
+    [InlineData("laptop-01/sides/bad%20side/release", Account, HttpStatusCode.BadRequest, "invalid side name")]
+    [InlineData("unknown-99/sides/wsl/switch", Account, HttpStatusCode.NotFound, "unknown remote peer 'unknown-99'")]
+    [InlineData("unknown-99/sides/wsl/release", Account, HttpStatusCode.NotFound, "unknown remote peer 'unknown-99'")]
+    [InlineData("laptop-01/sides/ubuntu/switch", Account, HttpStatusCode.BadRequest, "side 'ubuntu' is not configured for remote peer 'laptop-01'")]
+    [InlineData("laptop-01/sides/ubuntu/release", Account, HttpStatusCode.BadRequest, "side 'ubuntu' is not configured for remote peer 'laptop-01'")]
     public async Task ARemoteTargetIsCheckedInTheSameOrderAndWordsOnBothRoutes(
-        string machine, string side, string operation, string email, HttpStatusCode expected, string? error)
+        string route, string email, HttpStatusCode expected, string? error)
     {
         await using var mesh = InProcessPeerMesh.Create();
         using HttpClient client = mesh.Desktop.CreateMutatingClient();
 
         using HttpResponseMessage response = await client.PostAsJsonAsync(
-            "/api/machines/" + machine + "/sides/" + side + "/" + operation, new { email }, Token);
+            "/api/machines/" + route, new { email }, Token);
 
         response.StatusCode.ShouldBe(expected);
         (await BodyAsync(response))["error"]!.GetValue<string>().ShouldBe(error ?? MachineId.Parse("bad machine").Error);

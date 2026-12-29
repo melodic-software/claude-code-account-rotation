@@ -278,10 +278,10 @@ public sealed class CrossOsFleetDecouplingTests
         using HttpClient toMacSide = macSideFollower.CreateDefaultClient(macLink);
 
         await using var mesh = InProcessPeerMesh.Create(
-            laptopOverrides: services => services.Replace(ServiceDescriptor.Singleton(
-                new PeerRegistry([new Peer(new HttpPeerRotationInstance(simulatedMacSide, toMacSide), null, macSideFollower.Roots.Store)]))),
-            laptopFactory: macStyleHost,
-            desktopFactory: SideEndpointTests.LeaderOver(winWslFollower, wslLink));
+            desktopFactory: SideEndpointTests.LeaderOver(winWslFollower, wslLink),
+            laptop: new MeshSide(Overrides: services => services.Replace(ServiceDescriptor.Singleton(
+                new PeerRegistry([new Peer(new HttpPeerRotationInstance(simulatedMacSide, toMacSide), null, macSideFollower.Roots.Store)])))),
+            laptopFactory: macStyleHost);
 
         RemotePeerRegistry desktopPeers = mesh.Desktop.Services.GetRequiredService<RemotePeerRegistry>();
         RemotePeerRegistry laptopPeers = mesh.Laptop.Services.GetRequiredService<RemotePeerRegistry>();

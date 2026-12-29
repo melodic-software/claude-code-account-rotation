@@ -129,8 +129,8 @@ public sealed class ParkedLoginSelectionTests
 
     private static async Task<InProcessPeerMesh> CreateMeshAsync(ScriptedLogins desktopLogins)
     {
-        var mesh = InProcessPeerMesh.Create(desktopOverrides: services =>
-            services.Replace(ServiceDescriptor.Singleton<ILoginSessionRunner>(desktopLogins)));
+        var mesh = InProcessPeerMesh.Create(desktop: new MeshSide(Overrides: services =>
+            services.Replace(ServiceDescriptor.Singleton<ILoginSessionRunner>(desktopLogins))));
         await CredentialFiles.WriteAsync(mesh.Desktop.LiveDirectory, "refresh-alpha-desktop", Token);
         await mesh.Desktop.WriteStateFileAsync(AlphaEmail, Token);
         await CredentialFiles.WriteAsync(mesh.Laptop.LiveDirectory, "refresh-alpha-laptop", Token);

@@ -102,14 +102,12 @@ public sealed partial class LiveDirectorySwitchTests : IDisposable
 
     private LiveDirectorySwitch Switch(
         TimeSpan? lockWait = null,
-        TimeSpan? gateTimeout = null,
         ICredentialPairStore? pairs = null,
         ILoginSessionRunner? logins = null,
         bool sharedStore = false,
-        Func<string, long?>? deviceId = null,
-        Func<string, string, int>? rename = null)
+        VolumeCalls? volume = null)
     {
-        SwitchOptions options = new(_liveDirectory, _stateFilePath, _profilesRoot, _appData, lockWait ?? TimeSpan.FromSeconds(2), gateTimeout ?? TimeSpan.FromMilliseconds(200));
+        SwitchOptions options = new(_liveDirectory, _stateFilePath, _profilesRoot, _appData, lockWait ?? TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(200));
         ICredentialPairStore store = pairs ?? new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System);
         ProfileFolderStore folders = new(_profilesRoot, NullLogger<ProfileFolderStore>.Instance);
         ILoginSessionRunner runner = logins ?? new NoLoginsRunning();
@@ -126,8 +124,7 @@ public sealed partial class LiveDirectorySwitchTests : IDisposable
             _cli,
             _log)
         {
-            DeviceId = deviceId ?? SameVolume.DeviceId,
-            Rename = rename,
+            Volume = volume ?? VolumeCalls.Platform,
         };
     }
 
@@ -489,7 +486,7 @@ public sealed partial class LiveDirectorySwitchTests : IDisposable
         string folder = await SeedLiveAndParkedAsync();
         string stranded = await StrandCredentialTemporaryAsync(folder);
 
-        ReconciliationReport report = await Switch(deviceId: static _ => 1L).ReconcileAsync(Token);
+        ReconciliationReport report = await Switch(volume: new VolumeCalls(static _ => 1L)).ReconcileAsync(Token);
 
         File.Exists(stranded).ShouldBeFalse();
         report.Quarantined.ShouldHaveSingleItem();
@@ -504,7 +501,7 @@ public sealed partial class LiveDirectorySwitchTests : IDisposable
         Func<string, long?> deviceId = path =>
             Path.GetFullPath(path).StartsWith(_profilesRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal) ? 1L : 2L;
 
-        ReconciliationReport report = await Switch(deviceId: deviceId).ReconcileAsync(Token);
+        ReconciliationReport report = await Switch(volume: new VolumeCalls(deviceId)).ReconcileAsync(Token);
 
         File.Exists(stranded).ShouldBeTrue();
         report.Quarantined.ShouldBeEmpty();
@@ -521,7 +518,7 @@ public sealed partial class LiveDirectorySwitchTests : IDisposable
         string folder = await SeedLiveAndParkedAsync();
         string stranded = await StrandCredentialTemporaryAsync(folder);
 
-        ReconciliationReport report = await Switch(deviceId: static _ => 1L, rename: static (_, _) => SameVolume.CrossDeviceError)
+        ReconciliationReport report = await Switch(volume: new VolumeCalls(static _ => 1L, static (_, _) => SameVolume.CrossDeviceError))
             .ReconcileAsync(Token);
 
         File.Exists(stranded).ShouldBeTrue();
@@ -759,7 +756,7 @@ public sealed partial class LiveDirectorySwitchTests : IDisposable
                 await release.Task;
             },
         };
-        LiveDirectorySwitch executor = Switch(gateTimeout: TimeSpan.Zero, pairs: pairs);
+        LiveDirectorySwitch executor = Switch(pairs: pairs);
         _cli.AccountAddress = "b@example.com";
         Task<Result<SwitchOutcome, SwitchRefusal>> toB = executor.SwitchToAsync(Email("b@example.com"), Token);
         try

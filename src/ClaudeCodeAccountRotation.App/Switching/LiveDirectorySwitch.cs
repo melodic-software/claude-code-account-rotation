@@ -89,9 +89,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             logger);
     }
 
-    internal Func<string, long?> DeviceId { get; init; } = SameVolume.DeviceId;
-
-    internal Func<string, string, int>? Rename { get; init; }
+    internal VolumeCalls Volume { get; init; } = VolumeCalls.Platform;
 
     public Task<Result<SwitchOutcome, SwitchRefusal>> SwitchToAsync(AccountEmail target, CancellationToken cancellationToken) =>
         SwitchToAsync(target, null, cancellationToken);
@@ -195,7 +193,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
         {
             // Not File.Move: across volumes, which a bind mount can be, it copies and then deletes the source:
             // https://learn.microsoft.com/en-us/dotnet/api/system.io.file.move
-            int renamed = SameVolume.MoveByRename(path, destination, Rename);
+            int renamed = SameVolume.MoveByRename(path, destination, Volume.Rename);
             if (renamed != 0)
             {
                 throw new IOException("Refusing to move " + path + " to " + destination + ": a credential pair moves by rename or not at all.");
@@ -278,7 +276,7 @@ internal sealed partial class LiveDirectorySwitch : IStaleIdentityRepair
             && name[1..^SuffixLength].EndsWith(FileSystemCredentialPairStore.FileName, StringComparison.OrdinalIgnoreCase);
     }
 
-    private bool OnOneVolume(string first, string second) => SameVolume.OnOneVolume(first, second, DeviceId);
+    private bool OnOneVolume(string first, string second) => SameVolume.OnOneVolume(first, second, Volume.DeviceId);
 
     private async Task<IReadOnlyList<string>> QuarantineDuplicateTokenFamiliesAsync(CancellationToken cancellationToken)
     {

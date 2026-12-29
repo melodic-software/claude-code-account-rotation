@@ -211,7 +211,7 @@ public sealed class ParkedFamilyHandoffTests
     public async Task PullIsBlockedForNonFullOperatorScopesAndSkippedWhenSyncPaused()
     {
         await using var mesh = InProcessPeerMesh.Create(
-            desktopPairing: new MeshPairing(Core.Fleet.PeerScope.ReadOnlyTelemetry));
+            desktop: new MeshSide(Pairing: new MeshPairing(Core.Fleet.PeerScope.ReadOnlyTelemetry)));
 
         Core.Ports.IPeerTransport laptopTransport = mesh.Laptop.Services.GetRequiredService<Core.Ports.IPeerTransport>();
         var target = new Core.Fleet.TargetId(InProcessPeerMesh.DesktopId, Core.Fleet.SideName.Windows);
@@ -227,7 +227,7 @@ public sealed class ParkedFamilyHandoffTests
         pullResp.Value.StatusCode.ShouldBe(StatusCodes.Status403Forbidden);
 
         AccountEmail beta = AccountEmail.Parse(BetaEmail).Value;
-        await using var pausedPeerMesh = InProcessPeerMesh.Create(laptopPairing: new MeshPairing(Paused: true));
+        await using var pausedPeerMesh = InProcessPeerMesh.Create(laptop: new MeshSide(Pairing: new MeshPairing(Paused: true)));
         _ = await pausedPeerMesh.Desktop.ParkedProfileAsync(BetaEmail, "refresh-beta-paused-peer", Token);
         await SeedPullableDesktopTelemetryAsync(pausedPeerMesh);
 

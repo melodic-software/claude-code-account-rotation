@@ -250,7 +250,7 @@ public sealed class FollowerImportTests : IDisposable
     public async Task AnAbsentConfirmationNeverSwapsAndLeavesTheOutgoingPairRecoverable()
     {
         (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedAsync();
-        using FollowerImport follower = _roots.Follower(idleTimeout: TimeSpan.FromSeconds(120), heartbeatInterval: TimeSpan.FromMilliseconds(30));
+        using FollowerImport follower = _roots.Follower(times: new FollowerTimes(IdleTimeout: TimeSpan.FromSeconds(120), HeartbeatInterval: TimeSpan.FromMilliseconds(30)));
         await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
 
         _roots.Clock.Advance(TimeSpan.FromSeconds(121));
@@ -268,7 +268,7 @@ public sealed class FollowerImportTests : IDisposable
     public async Task ACommitLaterThanTheBudgetSelfAbortsWithTheLivePairUntouched()
     {
         (RefreshTokenFingerprint fa, RefreshTokenFingerprint fb) = await SeedAsync();
-        using FollowerImport follower = _roots.Follower(commitBudget: TimeSpan.FromSeconds(20));
+        using FollowerImport follower = _roots.Follower(times: new FollowerTimes(CommitBudget: TimeSpan.FromSeconds(20)));
         await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
 
         _roots.Clock.Advance(TimeSpan.FromSeconds(21));
@@ -304,7 +304,7 @@ public sealed class FollowerImportTests : IDisposable
     public async Task TheLockDirectoryMtimeIsRestampedWhileTheHoldLasts()
     {
         (_, RefreshTokenFingerprint fb) = await SeedAsync();
-        using FollowerImport follower = _roots.Follower(heartbeatInterval: TimeSpan.FromMilliseconds(30));
+        using FollowerImport follower = _roots.Follower(times: new FollowerTimes(HeartbeatInterval: TimeSpan.FromMilliseconds(30)));
         await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
 
         Directory.Exists(_roots.RefreshLockDirectory).ShouldBeTrue();
@@ -323,8 +323,7 @@ public sealed class FollowerImportTests : IDisposable
     {
         (_, RefreshTokenFingerprint fb) = await SeedAsync();
         using FollowerImport follower = _roots.Follower(
-            idleTimeout: TimeSpan.FromSeconds(1),
-            heartbeatInterval: TimeSpan.FromMilliseconds(30));
+            times: new FollowerTimes(IdleTimeout: TimeSpan.FromSeconds(1), HeartbeatInterval: TimeSpan.FromMilliseconds(30)));
         await follower.ImportAsync(_roots.Request(IncomingEmail, fb), Token);
         File.Delete(_roots.ExportPath(OutgoingEmail));
         Directory.CreateDirectory(_roots.ExportPath(OutgoingEmail));
