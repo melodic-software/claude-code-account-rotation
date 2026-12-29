@@ -223,7 +223,7 @@ internal static partial class ApiKeyEndpoints
             return Refused("NoConsoleKey", "paste this account's Console key first (Set API key).");
         }
 
-        if (await CostGateAsync(target, CostAnswer(body.Value), services.RosterFile, services.Quota, services.Clock, cancellationToken) is IResult gated)
+        if (await CostGateAsync(target, CostAnswer(body.Value), new(services.RosterFile, services.Quota, services.Clock), cancellationToken) is IResult gated)
         {
             return gated;
         }
@@ -345,23 +345,20 @@ internal static partial class ApiKeyEndpoints
     private static string? Text(JsonObject node, string name) =>
         node[name] is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
+    internal sealed record CostGateServices(RosterFile RosterFile, QuotaState Quota, TimeProvider Clock);
+
     internal static async Task<IResult?> CostGateAsync(
         AccountEmail email,
         CostSettingsAnswer answer,
-        RosterFile rosterFile,
-        QuotaState quota,
-        TimeProvider clock,
+        CostGateServices services,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(answer);
-        ArgumentNullException.ThrowIfNull(rosterFile);
-        ArgumentNullException.ThrowIfNull(quota);
-        ArgumentNullException.ThrowIfNull(clock);
-        CostGateRefusal? refusal = CostGate.Check(email, answer, quota.MergedFor(email)?.Merged.ExtraUsage);
+        CostGateRefusal? refusal = CostGate.Check(email, answer, services.Quota.MergedFor(email)?.Merged.ExtraUsage);
         if (refusal?.Code != CostGate.Unconfirmed)
         {
-            DateOnly? record = refusal is null ? DateOnly.FromDateTime(clock.GetLocalNow().DateTime) : null;
-            await rosterFile.UpdateAsync(
+            DateOnly? record = refusal is null ? DateOnly.FromDateTime(services.Clock.GetLocalNow().DateTime) : null;
+            await services.RosterFile.UpdateAsync(
                 roster => roster.Find(email) is RosterEntry entry ? roster.With(entry with { CostSettingsConfirmedOn = record }) : roster,
                 cancellationToken);
         }
@@ -532,7 +529,8 @@ internal static partial class ApiKeyEndpoints
             return NotOnRoster(target);
         }
 
-        StoredKeyRemoval removal = await DeleteStoredKeysAsync(services.Store, existing, [kind], keepStoredKey ?? false, logger, CancellationToken.None);
+        StoredKeyRemoval removal = await DeleteStoredKeysAsync(
+            services.Store, new StoredKeyRemovalRequest(existing, [kind], keepStoredKey ?? false), logger, CancellationToken.None);
         if (removal.Refusal is string refusal)
         {
             return Refused("StoredKeyKept", refusal);
@@ -599,7 +597,7 @@ internal static partial class ApiKeyEndpoints
     {
         try
         {
-            RosterEntry? updated = await RecordAsync(rosterFile, kind, target, setOn, costSettingsConfirmedOn, CancellationToken.None);
+            RosterEntry? updated = await RecordAsync(rosterFile, kind, target, setOn, costSettingsConfirmedOn);
             return updated is null
                 ? Result<RosterEntry, string>.Failure(target.Value + " is no longer on the roster")
                 : Result<RosterEntry, string>.Success(updated);
@@ -612,15 +610,13 @@ internal static partial class ApiKeyEndpoints
 
     internal static async Task<StoredKeyRemoval> DeleteStoredKeysAsync(
         ISecretStore store,
-        RosterEntry entry,
-        IEnumerable<SecretKind> kinds,
-        bool keepStoredKey,
+        StoredKeyRemovalRequest request,
         ILogger logger,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(entry);
-        ArgumentNullException.ThrowIfNull(kinds);
+        ArgumentNullException.ThrowIfNull(request);
+        (RosterEntry entry, IReadOnlyList<SecretKind> kinds, bool keepStoredKey) = request;
         List<string> left = [];
         bool allDeleted = true;
         foreach (SecretKind kind in kinds)
@@ -660,8 +656,7 @@ internal static partial class ApiKeyEndpoints
         SecretKind kind,
         AccountEmail target,
         DateOnly? setOn,
-        DateOnly? costSettingsConfirmedOn,
-        CancellationToken cancellationToken)
+        DateOnly? costSettingsConfirmedOn)
     {
         RosterEntry? updated = null;
         await rosterFile.UpdateAsync(
@@ -685,7 +680,7 @@ internal static partial class ApiKeyEndpoints
                 };
                 return roster.With(updated);
             },
-            cancellationToken);
+            CancellationToken.None);
         return updated;
     }
 
@@ -722,6 +717,8 @@ internal static partial class ApiKeyEndpoints
     [LoggerMessage(Level = LogLevel.Warning, Message = "API key check for {Account} could not list keys: {Kind}")]
     private static partial void LogCheckFailed(ILogger logger, string account, AdminApiFailureKind kind);
 }
+
+internal sealed record StoredKeyRemovalRequest(RosterEntry Entry, IReadOnlyList<SecretKind> Kinds, bool KeepStoredKey);
 
 internal sealed record StoredKeyRemoval(string? Refusal, string? Warning, bool AllDeleted);
 

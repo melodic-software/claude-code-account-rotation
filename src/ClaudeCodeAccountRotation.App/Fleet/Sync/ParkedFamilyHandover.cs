@@ -497,13 +497,10 @@ internal sealed partial class ParkedFamilyHandover
         OAuthAccountBlock? stateBlock,
         CredentialPair? livePair,
         CancellationToken cancellationToken) =>
-        WindowsHoldResolver.ResolveAsync(
-            stateBlock,
-            livePair?.Fingerprint,
+        new WindowsHoldResolver(
             _profiles,
             new LiveOwnerRecord(_options.AppDataDirectory, _clock, NullLogger.Instance),
-            _slots.LocalMachine,
-            cancellationToken);
+            _slots.LocalMachine).ResolveAsync(stateBlock, livePair?.Fingerprint, cancellationToken);
 
     private async Task<Result<string, string>> StagePulledPairAsync(
         string handoffId,

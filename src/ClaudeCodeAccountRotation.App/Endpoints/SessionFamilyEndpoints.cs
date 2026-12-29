@@ -39,12 +39,12 @@ internal static class SessionFamilyEndpoints
 
     private sealed record FamilySlot(AccountEmail Account, SessionFamilyId Family, string Path);
 
+    private sealed record FamilyLoginServices(RosterFile RosterFile, ISessionFamilyLoginRunner Runner, IBrowserLauncher Browsers);
+
     private static async Task<IResult> LoginAsync(
         string email,
         bool? replace,
-        RosterFile rosterFile,
-        ISessionFamilyLoginRunner runner,
-        IBrowserLauncher browsers,
+        [AsParameters] FamilyLoginServices services,
         CancellationToken cancellationToken)
     {
         Result<AccountEmail, string> parsed = AccountEmail.Parse(email);
@@ -54,13 +54,13 @@ internal static class SessionFamilyEndpoints
         }
 
         AccountEmail target = parsed.Value;
-        RosterEntry? entry = (await rosterFile.ReadAsync(cancellationToken)).Find(target);
+        RosterEntry? entry = (await services.RosterFile.ReadAsync(cancellationToken)).Find(target);
         if (entry is null)
         {
             return EndpointRefusals.NotOnRosterForBrowser(target);
         }
 
-        Result<LoginSession, SessionFamilyLoginError> started = await runner.StartSessionFamilyAsync(
+        Result<LoginSession, SessionFamilyLoginError> started = await services.Runner.StartSessionFamilyAsync(
             target,
             familyId: null,
             replace: replace == true,
@@ -77,7 +77,7 @@ internal static class SessionFamilyEndpoints
         }
 
         LoginSession session = started.Value;
-        return Results.Ok(LoginEndpoints.View(session, LoginEndpoints.OpenSignIn(browsers, entry, session)));
+        return Results.Ok(LoginEndpoints.View(session, LoginEndpoints.OpenSignIn(services.Browsers, entry, session)));
     }
 
     private static async Task<IResult> RemoveAsync(
@@ -135,8 +135,8 @@ internal static class SessionFamilyEndpoints
             return Results.NotFound(new { error = "no session family " + slot.Family.Value + " exists for " + slot.Account.Value });
         }
 
-        WindowsHold hold = await WindowsHoldResolver.ReadAsync(
-            services.StateFile, services.Pairs, services.Profiles, services.LiveOwner, services.Slots.LocalMachine, cancellationToken);
+        WindowsHold hold = await new WindowsHoldResolver(services.Profiles, services.LiveOwner, services.Slots.LocalMachine)
+            .ReadAsync(services.StateFile, services.Pairs, cancellationToken);
         bool hasCredentials = ProfileFolderStore.HasCredentials(slot.Path);
         SlotSnapshot? snapshot = await services.Slots.ReadAsync(slot.Account, slot.Path, hasCredentials, hold, cancellationToken, slot.Family);
         if ((hold.Account == slot.Account && hold.EffectiveSessionFamily == slot.Family)
@@ -193,15 +193,11 @@ internal static class SessionFamilyEndpoints
 
     internal static async Task<IReadOnlyList<string>> ReadActiveHolderLabelsAsync(
         AccountEmail target,
-        ProfileFolderStore profiles,
-        ClaudeStateFile stateFile,
-        ICredentialPairStore pairs,
+        WindowsHold hold,
+        string accountFolder,
         SharedStoreSlots slots,
-        LiveOwnerRecord liveOwner,
         CancellationToken cancellationToken)
     {
-        WindowsHold hold = await WindowsHoldResolver.ReadAsync(stateFile, pairs, profiles, liveOwner, slots.LocalMachine, cancellationToken);
-        string accountFolder = profiles.FolderPathFor(target);
         IReadOnlyList<SessionFamilySlotDetail> familySlots = await TokenFamilySlotReader.ReadSlotsAsync(
             target, accountFolder, hold, slots, cancellationToken);
         List<string> labels = [];

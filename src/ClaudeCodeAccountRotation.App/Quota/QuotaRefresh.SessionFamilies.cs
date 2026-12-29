@@ -17,7 +17,7 @@ internal sealed partial class QuotaRefresh
         OAuthAccountBlock? liveAccount,
         RefreshTokenFingerprint? liveFingerprint,
         CancellationToken cancellationToken) =>
-        WindowsHoldResolver.ResolveAsync(liveAccount, liveFingerprint, _profiles, _liveOwner, _slots.LocalMachine, cancellationToken);
+        new WindowsHoldResolver(_profiles, _liveOwner, _slots.LocalMachine).ResolveAsync(liveAccount, liveFingerprint, cancellationToken);
 
     private async Task<(string SlotPath, CredentialPair Pair)?> FindPausedRetryCandidateAsync(
         AccountEmail account,

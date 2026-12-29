@@ -127,7 +127,8 @@ internal sealed partial class DashboardAssembler(
         DateTimeOffset capturedAt = _timeProvider.GetUtcNow();
         IReadOnlyList<WslSideState> sides = await _coordinator.ReadSidesAsync(cancellationToken);
 
-        WindowsHold hold = await WindowsHoldResolver.ResolveAsync(liveAccount, livePair?.Fingerprint, _profiles, _liveOwner, _slots.LocalMachine, cancellationToken);
+        WindowsHold hold = await new WindowsHoldResolver(_profiles, _liveOwner, _slots.LocalMachine)
+            .ResolveAsync(liveAccount, livePair?.Fingerprint, cancellationToken);
         FleetDashboardSnapshot fleet = ReadFleetDashboardSnapshot();
 
         List<string> warnings = [];

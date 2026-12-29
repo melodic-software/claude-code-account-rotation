@@ -38,9 +38,9 @@ internal static partial class AssignEndpoints
         JsonObject body,
         HttpContext http,
         [AsParameters] Services services,
-        FleetCiDelegator delegation,
-        CancellationToken cancellationToken)
+        FleetCiDelegator delegation)
     {
+        CancellationToken cancellationToken = http.RequestAborted;
         Result<AssignGuardOptions, string> guards = ReadGuardOptions(http.Request, body);
         if (guards.IsFailure)
         {
@@ -406,7 +406,7 @@ internal static partial class AssignEndpoints
             }
 
             if (checks.FirstKeyRowOf(account)
-                && await ApiKeyEndpoints.CostGateAsync(account, checks.CostAnswer(account), services.RosterFile, services.Quota, services.Clock, cancellationToken) is IResult gate)
+                && await ApiKeyEndpoints.CostGateAsync(account, checks.CostAnswer(account), new(services.RosterFile, services.Quota, services.Clock), cancellationToken) is IResult gate)
             {
                 return Refuse(gate);
             }

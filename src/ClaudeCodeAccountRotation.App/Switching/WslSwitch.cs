@@ -863,7 +863,7 @@ internal sealed partial class WslSwitch : IDisposable
     {
         CredentialPair? live = await ReadLiveUnlessLoggedOutAsync(cancellationToken);
         OAuthAccountBlock? account = await _stateFile.ReadAccountBlockAsync(cancellationToken);
-        return await WindowsHoldResolver.ResolveAsync(account, live?.Fingerprint, _profiles, _windowsOwner, _slots.LocalMachine, cancellationToken);
+        return await new WindowsHoldResolver(_profiles, _windowsOwner, _slots.LocalMachine).ResolveAsync(account, live?.Fingerprint, cancellationToken);
     }
 
     private string ExportPathFor(WslSwitchJournalEntry entry, SideName side) =>

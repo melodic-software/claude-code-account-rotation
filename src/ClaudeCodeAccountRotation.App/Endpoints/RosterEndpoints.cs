@@ -33,17 +33,14 @@ internal static partial class RosterEndpoints
 
         routes.MapGet("/api/lane-history", static async (
             HttpContext http,
-            string? since,
-            int? limit,
-            string? cursor,
-            string? order,
+            [AsParameters] LaneHistoryQuery query,
             RosterFile rosterFile,
             CancellationToken cancellationToken) =>
         {
             DateTimeOffset? from = null;
-            if (since is not null)
+            if (query.Since is not null)
             {
-                if (!DateTimeOffset.TryParse(since, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset parsedSince))
+                if (!DateTimeOffset.TryParse(query.Since, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset parsedSince))
                 {
                     return Results.BadRequest(new { error = "since must be a date or an ISO 8601 time" });
                 }
@@ -51,7 +48,7 @@ internal static partial class RosterEndpoints
                 from = parsedSince;
             }
 
-            if (limit is null && cursor is null && string.IsNullOrWhiteSpace(order))
+            if (query is { Limit: null, Cursor: null } && string.IsNullOrWhiteSpace(query.Order))
             {
                 IReadOnlyList<LaneHistoryEntry> entries = await rosterFile.History.ReadAsync(from, cancellationToken);
                 List<(LaneHistoryEntry Entry, string Key)> ordered = DeduplicateAndOrderLaneHistory(entries, descending: false);
@@ -67,7 +64,7 @@ internal static partial class RosterEndpoints
                 return Results.Ok(new JsonArray([.. bounded.Select(static entry => (JsonNode)entry.ToJson())]));
             }
 
-            return await ReadPagedLaneHistoryAsync(from, limit, cursor, order, rosterFile, cancellationToken);
+            return await ReadPagedLaneHistoryAsync(from, query, rosterFile, cancellationToken);
         });
 
         mutations.MapPatch("/accounts/{email}", static (
@@ -283,7 +280,7 @@ internal static partial class RosterEndpoints
 
         RosterEntry entry = (await rosterFile.ReadAsync(committed)).Find(target) ?? new RosterEntry(target);
         StoredKeyRemoval keys = await ApiKeyEndpoints.DeleteStoredKeysAsync(
-            secrets, entry, Enum.GetValues<SecretKind>(), keepStoredKey ?? false, logger, committed);
+            secrets, new StoredKeyRemovalRequest(entry, Enum.GetValues<SecretKind>(), keepStoredKey ?? false), logger, committed);
         if (keys.Refusal is string keyRefusal)
         {
             return Refused("StoredKeyKept", "The account's login and folder were handled, but it stays on the roster. " + keyRefusal);

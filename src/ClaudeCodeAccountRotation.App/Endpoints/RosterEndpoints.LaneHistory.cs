@@ -14,14 +14,15 @@ internal static partial class RosterEndpoints
     private const int MinLaneHistoryPageLimit = 1;
     private const int MaxLaneHistoryPageLimit = 200;
 
+    private sealed record LaneHistoryQuery(string? Since, int? Limit, string? Cursor, string? Order);
+
     private static async Task<IResult> ReadPagedLaneHistoryAsync(
         DateTimeOffset? since,
-        int? limit,
-        string? cursor,
-        string? order,
+        LaneHistoryQuery query,
         RosterFile rosterFile,
         CancellationToken cancellationToken)
     {
+        (_, int? limit, string? cursor, string? order) = query;
         if (limit is int requested && (requested < MinLaneHistoryPageLimit || requested > MaxLaneHistoryPageLimit))
         {
             return Results.BadRequest(new { error = "limit must be between 1 and 200" });
