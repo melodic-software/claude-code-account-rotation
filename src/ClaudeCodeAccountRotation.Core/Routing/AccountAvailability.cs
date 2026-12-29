@@ -1,3 +1,4 @@
+using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
 
@@ -29,7 +30,7 @@ public static class AccountAvailability
         double eligibleSevenDayMaxPercent = 100)
     {
         ArgumentNullException.ThrowIfNull(standing);
-        if (standing.IsPaused)
+        if (standing.IsPaused || standing.SubscriptionStatus != SubscriptionStatus.Active)
         {
             return new AvailabilityKey(AvailabilityStanding.Paused, NextResetAt: null, standing.Email);
         }

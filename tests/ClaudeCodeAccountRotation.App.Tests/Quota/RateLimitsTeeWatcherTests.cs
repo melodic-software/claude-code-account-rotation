@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Configuration;
+using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
 using ClaudeCodeAccountRotation.App.Quota.State;
@@ -18,13 +19,15 @@ public sealed class RateLimitsTeeWatcherTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task LeaderObservesInitialFileAndAtomicReplacementWithoutDashboardPolling()
+    public async Task LeaderObservesInitialFileAndAtomicReplacementWithoutCreatingLiveConfigFolders()
     {
         await using AppFactory factory = new();
+        string usageDir = Path.Combine(Path.GetDirectoryName(factory.LiveDirectory)!, "usage-state");
+        factory.EditConfiguration(config => config["usageStateDirectory"] = usageDir);
         await factory.MakeLiveAsync(Live, Token);
-        string path = ConfigurationDefaults.TeePathFor(factory.LiveDirectory);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, RateLimitsTeeFileReaderTests.Tee(Live), Token);
+
+        Directory.Exists(Path.Combine(factory.LiveDirectory, "rate-limits")).ShouldBeFalse();
+        Directory.Exists(Path.Combine(factory.LiveDirectory, "statusline")).ShouldBeFalse();
 
         AppEventBus bus = factory.Services.GetRequiredService<AppEventBus>();
         QuotaState state = factory.Services.GetRequiredService<QuotaState>();
@@ -40,16 +43,20 @@ public sealed class RateLimitsTeeWatcherTests
 
             return Task.CompletedTask;
         });
-        if (state.ObservedFor(email) is null)
-        {
-            await first.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
-        }
 
-        string alternate = Path.Combine(factory.LiveDirectory, "statusline", "rate-limits.json");
-        string temp = alternate + ".tmp";
-        await File.WriteAllTextAsync(temp, Tee(Live, 70, 1), Token);
-        File.Move(temp, alternate);
+        string instanceDir = Path.Combine(usageDir, "instances", "opaque-01");
+        Directory.CreateDirectory(instanceDir);
+        string versionedPath = Path.Combine(instanceDir, "rate-limits.json");
+        await File.WriteAllTextAsync(versionedPath, VersionedTee(Live, factory.LiveDirectory, 69, 0), Token);
+        await first.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        string temp = versionedPath + ".tmp";
+        await File.WriteAllTextAsync(temp, VersionedTee(Live, factory.LiveDirectory, 70, 1), Token);
+        File.Move(temp, versionedPath, overwrite: true);
         await next.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        Directory.Exists(Path.Combine(factory.LiveDirectory, "rate-limits")).ShouldBeFalse();
+        Directory.Exists(Path.Combine(factory.LiveDirectory, "statusline")).ShouldBeFalse();
 
         UsageSnapshot seen = state.ObservedFor(email).ShouldNotBeNull();
         seen.Source.ShouldBe(QuotaSource.StatuslineSnapshot);
@@ -60,6 +67,43 @@ public sealed class RateLimitsTeeWatcherTests
         updates[1].Payload["source"]!.GetValue<string>().ShouldBe("statusline");
         factory.Outbound.Requests.ShouldBeEmpty();
         factory.LiveUsage.Calls.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task FollowerStatuslinePusherDeliversObservationToLeaderAndHonorsCarryover()
+    {
+        await using AppFactory factory = new();
+        using HttpClient client = factory.CreateAnonymousClient();
+        QuotaState state = factory.Services.GetRequiredService<QuotaState>();
+        DashboardState dashboardState = factory.Services.GetRequiredService<DashboardState>();
+        AccountEmail email = RefreshHarness.Email(Live);
+
+        StatuslineSnapshot initial = new(
+            CapturedAt(0), "sess-1", email,
+            FiveHourPercent: 85, FiveHourResetsAt: DateTimeOffset.FromUnixTimeSeconds(1788800400),
+            SevenDayPercent: 95, SevenDayResetsAt: DateTimeOffset.FromUnixTimeSeconds(1789315200));
+        dashboardState.Publish(current => current.WithSidePreSwitchWindows(Core.Fleet.SideName.Wsl, PreSwitchWindows.From(initial)));
+
+        FollowerStatuslinePusher pusher = new(
+            () => client,
+            () => (client.BaseAddress!.ToString(), factory.Services.GetRequiredService<InstanceLock>().Token),
+            Core.Fleet.SideName.Wsl,
+            NullLogger<FollowerStatuslinePusher>.Instance);
+
+        await pusher.PushAsync(initial, Token);
+        state.ObservedFor(email).ShouldBeNull();
+
+        StatuslineSnapshot fresh = initial with
+        {
+            CapturedAt = CapturedAt(5),
+            FiveHourPercent = 96,
+            FiveHourResetsAt = DateTimeOffset.FromUnixTimeSeconds(1788900400),
+        };
+        await pusher.PushAsync(fresh, Token);
+
+        UsageSnapshot observed = state.ObservedFor(email).ShouldNotBeNull();
+        observed.Source.ShouldBe(QuotaSource.StatuslineSnapshot);
+        observed.Limits[0].Percent.ShouldBe(96);
     }
 
     [Fact]
@@ -128,6 +172,14 @@ public sealed class RateLimitsTeeWatcherTests
         JsonObject tee = JsonNode.Parse(RateLimitsTeeFileReaderTests.Tee(email, reset))!.AsObject();
         tee["captured_at"] = CapturedAt(seconds);
         tee["rate_limits"]!["five_hour"]!["used_percentage"] = percent;
+        return tee.ToJsonString();
+    }
+
+    private static string VersionedTee(string email, string configDirectory, double percent, int seconds, long reset = 1788800400)
+    {
+        JsonObject tee = JsonNode.Parse(Tee(email, percent, seconds, reset))!.AsObject();
+        tee["schema_version"] = 1;
+        tee["config_directory"] = configDirectory;
         return tee.ToJsonString();
     }
 }

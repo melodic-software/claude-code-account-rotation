@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/melodic-software/claude-code-account-rotation/docs/schemas/usage-state.schema.json",
+  "title": "Claude Code Account Rotation Usage State",
+  "description": "Versioned rate-limit usage observation written by a Claude Code status line for a specific Claude configuration directory.",
+  "type": "object",
+  "required": ["schema_version", "config_directory", "captured_at", "rate_limits"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Schema version of this document. Readers ignore and log documents with an unknown schema_version."
+    },
+    "config_directory": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Absolute path to the Claude Code live configuration directory (for example ~/.claude or $CLAUDE_CONFIG_DIR) that produced this observation."
+    },
+    "captured_at": {
+      "oneOf": [{ "type": "string", "format": "date-time" }, { "type": "number" }],
+      "description": "UTC instant when the observation was captured (ISO 8601 string or Unix epoch seconds)."
+    },
+    "session_id": {
+      "type": ["string", "null"],
+      "description": "Optional Claude Code session identifier."
+    },
+    "account": {
+      "type": ["object", "null"],
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email"
+        }
+      },
+      "required": ["email"],
+      "additionalProperties": true
+    },
+    "rate_limits": {
+      "type": "object",
+      "properties": {
+        "five_hour": {
+          "$ref": "#/$defs/window"
+        },
+        "seven_day": {
+          "$ref": "#/$defs/window"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "window": {
+      "type": ["object", "null"],
+      "properties": {
+        "used_percentage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "resets_at": {
+          "oneOf": [
+            { "type": "string", "format": "date-time" },
+            { "type": "number" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "additionalProperties": true
+    }
+  }
+}

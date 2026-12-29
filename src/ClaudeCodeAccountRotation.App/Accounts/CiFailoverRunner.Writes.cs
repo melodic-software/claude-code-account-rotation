@@ -27,10 +27,14 @@ internal sealed partial class CiFailoverRunner
         foreach (RosterEntry entry in search.Roster.Entries)
         {
             IReadOnlyList<UsageLimit> limits = ci.Quota.MergedLimitsFor(entry.Email);
+            RefreshFailureReason refreshFailure = ci.Quota.DisqualifyingFailureFor(entry.Email);
+            DateTimeOffset? capturedAt = ci.Quota.MergedFor(entry.Email)?.Card.CapturedAt;
             candidates.Add(BurnCandidate.From(entry, limits, search.Now, rosterOrder: candidates.Count) with
             {
                 HasStoredCiToken = await HasUsableTokenAsync(entry, search, cancellationToken),
                 HasStoredApiKey = await HasUsableKeyAsync(entry, search, cancellationToken),
+                RefreshFailure = refreshFailure,
+                UsageCapturedAt = capturedAt,
             });
         }
 
@@ -200,6 +204,7 @@ internal sealed partial class CiFailoverRunner
     {
         List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, string Value)> writes = [];
         List<string> skipped = [];
+        int prepareFailures = 0;
         foreach (ResolvedRoleTarget target in plan.Targets)
         {
             Result<List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, string Value)>, GhApiFailure> prepared =
@@ -211,15 +216,19 @@ internal sealed partial class CiFailoverRunner
             }
 
             skipped.Add(target.Role.Prefix);
-            if (prepared is { IsFailure: true, Error.RateLimited: true })
+            if (prepared.IsFailure)
             {
-                return new RotationWriteOutcome([], skipped, 1, RateLimited: true);
+                prepareFailures++;
+                if (prepared.Error.RateLimited)
+                {
+                    return new RotationWriteOutcome([], skipped, prepareFailures, RateLimited: true);
+                }
             }
         }
 
         if (writes.Count == 0)
         {
-            return new RotationWriteOutcome([], skipped, skipped.Count, RateLimited: false);
+            return new RotationWriteOutcome([], skipped, Math.Max(prepareFailures, skipped.Count), RateLimited: false);
         }
 
         SecretWriteBatch<(CiRole Role, bool IsKey)> batch = await SendWritesAsync(context, destination.Account.Email, writes);
@@ -238,7 +247,7 @@ internal sealed partial class CiFailoverRunner
         }
 
         List<string> rotatedRoles = [.. batch.Sent.Select(static sent => sent.Item.Role.Prefix).Distinct(StringComparer.OrdinalIgnoreCase)];
-        return new RotationWriteOutcome(rotatedRoles, skipped, batch.Failed.Count, batch.RateLimited);
+        return new RotationWriteOutcome(rotatedRoles, skipped, batch.Failed.Count + prepareFailures, batch.RateLimited);
     }
 
     private async Task<Result<List<((CiRole Role, bool IsKey) Item, SecretTarget Secret, string Value)>, GhApiFailure>> PrepareRoleWritesAsync(
@@ -409,9 +418,14 @@ internal sealed partial class CiFailoverRunner
         bool WritesToken,
         IReadOnlySet<CiRole> KeyRoles);
 
-    private sealed record RotationChoice(AccountEmail Email, bool UsedOverlapFallback);
+    private sealed record RotationChoice(AccountEmail Email, bool UsedOverlapFallback, string? SelectionReason = null);
 
-    private sealed record RotationDestination(RosterEntry Account, string? Token, string? Key, bool UsedOverlapFallback);
+    private sealed record RotationDestination(
+        RosterEntry Account,
+        string? Token,
+        string? Key,
+        bool UsedOverlapFallback,
+        string? SelectionReason = null);
 
     private sealed record RotationWriteOutcome(
         IReadOnlyList<string> RotatedRoles,

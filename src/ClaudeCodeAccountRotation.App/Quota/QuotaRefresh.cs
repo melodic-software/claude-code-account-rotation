@@ -191,7 +191,7 @@ internal sealed partial class QuotaRefresh
                 break;
             }
 
-            if (request.ActiveAccounts is not null && !ActiveRefreshAllowed(roster, candidate.Email))
+            if (request.ActiveAccounts is not null && !ActiveRefreshAllowed(roster, candidate))
             {
                 continue;
             }
@@ -203,10 +203,23 @@ internal sealed partial class QuotaRefresh
         }
     }
 
-    private bool ActiveRefreshAllowed(Roster roster, AccountEmail account) =>
-        roster.Find(account) is { BacksCiRole: true }
-            ? _fleetRuntimeConfig?.CiAutomation.ActiveRefreshEnabled == true
-            : _fleetRuntimeConfig?.LocalAutomation.Enabled == true;
+    private bool ActiveRefreshAllowed(Roster roster, Candidate candidate)
+    {
+        RosterEntry? entry = roster.Find(candidate.Email);
+        if (entry is { HasTokenHalf: true })
+        {
+            return _fleetRuntimeConfig?.CiAutomation.ActiveRefreshEnabled == true;
+        }
+
+        if (entry is { BacksCiRole: true })
+        {
+            return _fleetRuntimeConfig?.CiAutomation.ActiveRefreshEnabled == true
+                || (_fleetRuntimeConfig?.LocalAutomation.Enabled == true
+                    && (candidate.IsLive || candidate.Remote is not null || candidate.LiveOnly));
+        }
+
+        return _fleetRuntimeConfig?.LocalAutomation.Enabled == true;
+    }
 
     public async Task<Result<Unit, SwitchRefusal>> RetryPausedLoginAsync(AccountEmail account, CancellationToken cancellationToken)
     {
@@ -264,7 +277,11 @@ internal sealed partial class QuotaRefresh
 
     private async Task RecordAlertsAsync(Roster roster, CancellationToken stopping)
     {
-        RosterUsage usage = new(roster, _state.MergedLimitsFor, _timeProvider.GetUtcNow());
+        RosterUsage usage = new(
+            roster,
+            _state.MergedLimitsFor,
+            _timeProvider.GetUtcNow(),
+            _state.DisqualifyingFailureFor);
         IReadOnlyList<UsageAlert> alerts = UsageAlerts.Evaluate(usage);
         IReadOnlyList<UsageAlert>? previous = _state.Alerts?.Alerts;
         _state.RecordAlerts(alerts, usage.Now);

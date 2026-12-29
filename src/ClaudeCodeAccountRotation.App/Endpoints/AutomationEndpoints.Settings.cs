@@ -208,7 +208,9 @@ internal static partial class AutomationEndpoints
                 continue;
             }
 
-            bool nullable = allowCiOverrides && key is "fiveHourThresholdPercent" or "sevenDayThresholdPercent" or "webhookUrl";
+            bool nullable = allowCiOverrides
+                ? key is "fiveHourThresholdPercent" or "sevenDayThresholdPercent" or "webhookUrl"
+                : key is "admitFiveHourMaxPercent" or "admitSevenDayMaxPercent";
             if (value is null && !nullable)
             {
                 return key + " cannot be null.";

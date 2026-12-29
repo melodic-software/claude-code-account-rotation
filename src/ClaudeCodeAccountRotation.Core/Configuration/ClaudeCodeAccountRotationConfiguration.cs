@@ -31,7 +31,8 @@ public sealed record ClaudeCodeAccountRotationConfiguration(
     UiPreferencesOptions? Ui = null,
     IReadOnlyList<string>? TokenOnlyRolePrefixes = null,
     LocalAutomationOptions? LocalAutomation = null,
-    string? LeaderInstanceFile = null)
+    string? LeaderInstanceFile = null,
+    string? UsageStateDirectory = null)
 {
     public ObservabilityOptions EffectiveObservability => Observability ?? ObservabilityOptions.Default;
 

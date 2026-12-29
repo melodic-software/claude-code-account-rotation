@@ -12,6 +12,7 @@ using ClaudeCodeAccountRotation.App.Tests.Quota;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -187,6 +188,104 @@ public sealed class LocalAutoRotatorTests
         await rotation.HandleAsync(sync, Token);
         mesh.SentRequests.ShouldContain(req => req.Operation == "POST /api/peer/remote-switch");
         (await CredentialFiles.FingerprintAsync(mesh.Laptop.LiveDirectory, Token)).ShouldBe(CredentialFiles.Pair("refresh-spare").Fingerprint);
+    }
+
+    [Fact]
+    public async Task ExhaustedFleetLatchesEscalationsAcrossCooldownsUntilRefusalOrWindowChanges()
+    {
+        await using var factory = new AppFactory();
+        await factory.MakeLiveAsync(_hot.Value, Token);
+        await factory.ParkedProfileAsync(_spare.Value, "refresh-spare", Token);
+        await SeedAsync(factory);
+        Record(factory, _spare, 96);
+        await EnableAsync(factory);
+        AppEventBus events = factory.Services.GetRequiredService<AppEventBus>();
+        LocalAutoRotator rotation = factory.Services.GetRequiredService<LocalAutoRotator>();
+
+        await rotation.HandleAsync(Update(factory, _hot), Token);
+        factory.Clock.Advance(TimeSpan.FromMinutes(6));
+        await rotation.HandleAsync(Update(factory, _hot), Token);
+        factory.Clock.Advance(TimeSpan.FromMinutes(6));
+        await rotation.HandleAsync(Update(factory, _hot), Token);
+
+        events.Recent().Count(evt => evt.Type == AppEventTypes.LocalThresholdHit).ShouldBe(1);
+        events.Recent().Count(evt => evt.Type == AppEventTypes.FleetExhausted).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task KeyOnlyCiHolderIsEligibleForLocalRotationWhileTokenHolderIsReserved()
+    {
+        await using var factory = new AppFactory();
+        AccountEmail keyOnly = new("key-only@example.com");
+        AccountEmail tokenBacked = new("token-backed@example.com");
+        await factory.MakeLiveAsync(_hot.Value, Token);
+        await factory.ParkedProfileAsync(keyOnly.Value, "refresh-key-only", Token);
+        await factory.ParkedProfileAsync(tokenBacked.Value, "refresh-token-backed", Token);
+        factory.Cli.Email = keyOnly.Value;
+
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        CiRole evals = new("EVALS", CiSecretScope.Organization, "octo");
+        CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            roster => roster
+                .With(new RosterEntry(_hot))
+                .With(new RosterEntry(tokenBacked).ClaimingToken(reviews, today, now))
+                .With(new RosterEntry(keyOnly).ClaimingKey(evals, today, now)),
+            Token);
+        Record(factory, _hot, 96);
+        Record(factory, tokenBacked, 5);
+        Record(factory, keyOnly, 25);
+        await EnableAsync(factory);
+
+        await factory.Services.GetRequiredService<LocalAutoRotator>().HandleAsync(Update(factory, _hot), Token);
+        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-key-only").Fingerprint);
+    }
+
+    [Fact]
+    public async Task StaleFallbackTriggersBackgroundRefreshAndHysteresisSkipsNearLimitSpare()
+    {
+        List<AccountEmail> refreshed = [];
+        await using var factory = new AppFactory();
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<RefreshAccountTrigger>(email =>
+        {
+            refreshed.Add(email);
+            return true;
+        }));
+        AccountEmail nearCeiling = new("near-ceiling@example.com");
+        await factory.MakeLiveAsync(_hot.Value, Token);
+        await factory.ParkedProfileAsync(nearCeiling.Value, "refresh-near", Token);
+        await factory.ParkedProfileAsync(_spare.Value, "refresh-spare", Token);
+        factory.Cli.Email = _spare.Value;
+
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            roster => roster
+                .With(new RosterEntry(_hot))
+                .With(new RosterEntry(nearCeiling))
+                .With(new RosterEntry(_spare)),
+            Token);
+
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        quota.RecordSnapshot(WeeklySnapshot(_hot, now, 98, now.AddDays(1)));
+        quota.RecordSnapshot(WeeklySnapshot(nearCeiling, now, 95, now.AddHours(6)));
+        quota.RecordSnapshot(WeeklySnapshot(_spare, now.AddMinutes(-45), 30, now.AddDays(2)));
+
+        FleetRuntimeConfig runtime = factory.Services.GetRequiredService<FleetRuntimeConfig>();
+        (await runtime.UpdateLocalAutomationAsync(runtime.LocalAutomation with
+        {
+            Enabled = true,
+            FiveHourThresholdPercent = 95,
+            SevenDayThresholdPercent = 98,
+            AdmitFiveHourMaxPercent = 88,
+            AdmitSevenDayMaxPercent = 92,
+        }, Token)).IsSuccess.ShouldBeTrue();
+
+        await factory.Services.GetRequiredService<LocalAutoRotator>().HandleAsync(Update(factory, _hot), Token);
+        (await CredentialFiles.FingerprintAsync(factory.LiveDirectory, Token))
+            .ShouldBe(CredentialFiles.Pair("refresh-spare").Fingerprint);
+        refreshed.ShouldBe([_spare]);
     }
 
     private static AppEvent Update(AppFactory factory, AccountEmail account) =>

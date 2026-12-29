@@ -1,3 +1,4 @@
+using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
 
@@ -10,4 +11,5 @@ public sealed record AccountStanding(
     bool HasCredentials,
     UsageSnapshot? Latest = null,
     DateTimeOffset? LoginExpiresAt = null,
-    bool HeldElsewhere = false);
+    bool HeldElsewhere = false,
+    SubscriptionStatus SubscriptionStatus = SubscriptionStatus.Active);

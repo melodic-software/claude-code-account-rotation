@@ -20,6 +20,15 @@ public enum RefreshFailureReason
 
 public static class RefreshFailureReasons
 {
+    public static bool DisqualifiesRotation(RefreshFailureReason reason) => reason is
+        RefreshFailureReason.ReadFailed
+        or RefreshFailureReason.LoginDead
+        or RefreshFailureReason.LoginPresumedDead
+        or RefreshFailureReason.Stranded
+        or RefreshFailureReason.Lost
+        or RefreshFailureReason.TokenRefreshFailed
+        or RefreshFailureReason.NeedsLogin;
+
     public static string? ToWireCode(RefreshFailureReason reason) => reason switch
     {
         RefreshFailureReason.None => null,

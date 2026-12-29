@@ -552,13 +552,23 @@ internal sealed partial class CiFailoverRunner(
 
         if (plan.KeyRoles.Count == 0)
         {
-            return Result<RotationDestination, SmartRotateResult>.Success(new RotationDestination(account, token, null, chosen.Value.UsedOverlapFallback));
+            return Result<RotationDestination, SmartRotateResult>.Success(new RotationDestination(
+                account,
+                token,
+                null,
+                chosen.Value.UsedOverlapFallback,
+                chosen.Value.SelectionReason));
         }
 
         Result<string, SmartRotateResult> key = await ReadSendableKeyAsync(context, plan, account, cancellationToken);
         return key.IsFailure
             ? Result<RotationDestination, SmartRotateResult>.Failure(key.Error)
-            : Result<RotationDestination, SmartRotateResult>.Success(new RotationDestination(account, token, key.Value, chosen.Value.UsedOverlapFallback));
+            : Result<RotationDestination, SmartRotateResult>.Success(new RotationDestination(
+                account,
+                token,
+                key.Value,
+                chosen.Value.UsedOverlapFallback,
+                chosen.Value.SelectionReason));
     }
 
     private async Task<Result<RotationChoice, SmartRotateResult>> ChooseAccountAsync(
@@ -591,19 +601,9 @@ internal sealed partial class CiFailoverRunner(
             allowOverlapFallback: context.IsAutoFailover && context.Request.AllowLiveOverlap,
             context.Request.SourceWorstUsedPercent,
             cancellationToken);
-        if (selection.UsedOverlapFallback)
-        {
-            _ = signals.EventBus.Publish(AppEventTypes.OverlapFallbackUsed, new JsonObject
-            {
-                ["account"] = context.Request.SourceAccount?.Value,
-                ["targetAccount"] = selection.TargetAccount?.Value,
-                ["trigger"] = context.Trigger,
-                ["reason"] = selection.Reason,
-            });
-        }
 
         return selection.TargetAccount is AccountEmail found
-            ? Result<RotationChoice, SmartRotateResult>.Success(new RotationChoice(found, selection.UsedOverlapFallback))
+            ? Result<RotationChoice, SmartRotateResult>.Success(new RotationChoice(found, selection.UsedOverlapFallback, selection.Reason))
             : Result<RotationChoice, SmartRotateResult>.Failure(Refuse(
                 context.Request,
                 NoEligibleCiAccount,
@@ -681,6 +681,17 @@ internal sealed partial class CiFailoverRunner(
         string message = "No CI roles were rotated.";
         if (outcome.RotatedRoles.Count > 0)
         {
+            if (destination.UsedOverlapFallback)
+            {
+                _ = signals.EventBus.Publish(AppEventTypes.OverlapFallbackUsed, new JsonObject
+                {
+                    ["account"] = context.Request.SourceAccount?.Value,
+                    ["targetAccount"] = account.Value,
+                    ["trigger"] = context.Trigger,
+                    ["reason"] = destination.SelectionReason,
+                });
+            }
+
             message = $"Rotated {outcome.RotatedRoles.Count} role(s) to {account.Value}"
                 + (requeuedRuns > 0 ? $" and requeued {requeuedRuns} failed run(s)." : ".");
             _ = signals.EventBus.Publish(AppEventTypes.CiRotated, new JsonObject

@@ -9,13 +9,18 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Routing;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
+internal delegate bool RefreshAccountTrigger(AccountEmail account);
+
 internal sealed record SideSwitchPlan(TargetId Target, AccountEmail Account, AccountEmail? PreviousAccount, string Trigger)
 {
     public bool Automatic => Trigger == LocalAutoRotator.AutoTrigger;
+
+    public bool UsedStaleFallback { get; init; }
 }
 
 internal sealed record SideSwitchFailure(string Refusal, string Message);
@@ -32,7 +37,10 @@ internal sealed record RotationFleet(
     RosterFile Roster,
     RemotePeerRegistry Peers,
     PeerTelemetryCache Telemetry,
-    FleetRuntimeConfig Runtime);
+    FleetRuntimeConfig Runtime)
+{
+    public RefreshAccountTrigger? RefreshAccount { get; init; }
+}
 
 internal sealed class LocalAutoRotator(
     RotationFleet fleet,
@@ -47,6 +55,8 @@ internal sealed class LocalAutoRotator(
     private const string Exhausted = "NoEligibleLocalAccount";
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly Dictionary<TargetId, DateTimeOffset> _cooldowns = [];
+    private readonly Dictionary<ThresholdLatchKey, DateTimeOffset?> _thresholdLatches = [];
+    private readonly Dictionary<ThresholdLatchKey, (DateTimeOffset? ResetsAt, string Refusal)> _failureLatches = [];
 
     public async Task HandleAsync(AppEvent evt, CancellationToken cancellationToken)
     {
@@ -115,16 +125,23 @@ internal sealed class LocalAutoRotator(
             }
 
             _cooldowns[target] = clock.GetUtcNow().AddMinutes(policy.CooldownMinutes);
-            _ = events.Publish(AppEventTypes.LocalThresholdHit, new JsonObject
+            PruneExpiredLatches(clock.GetUtcNow());
+            ThresholdLatchKey latchKey = new(target, holder.Account, breach.WindowLabel);
+            if (!_thresholdLatches.TryGetValue(latchKey, out DateTimeOffset? latchedReset) || latchedReset != breach.ResetsAt)
             {
-                ["machine"] = target.Machine.Value,
-                ["side"] = target.Side.Value,
-                ["account"] = holder.Account.Value,
-                ["window"] = breach.WindowLabel,
-                ["percent"] = breach.Percent,
-                ["threshold"] = breach.ThresholdPercent,
-                ["resetsAt"] = breach.ResetsAt,
-            });
+                _thresholdLatches[latchKey] = breach.ResetsAt;
+                _ = events.Publish(AppEventTypes.LocalThresholdHit, new JsonObject
+                {
+                    ["machine"] = target.Machine.Value,
+                    ["side"] = target.Side.Value,
+                    ["account"] = holder.Account.Value,
+                    ["window"] = breach.WindowLabel,
+                    ["percent"] = breach.Percent,
+                    ["threshold"] = breach.ThresholdPercent,
+                    ["resetsAt"] = breach.ResetsAt,
+                });
+            }
+
             Result<SideSwitchPlan, SideSwitchFailure> planned = await PlanAsync(
                 target, null, holder.Account, AutoTrigger, cancellationToken);
             SideSwitchFailure? failure = planned.IsFailure
@@ -132,7 +149,16 @@ internal sealed class LocalAutoRotator(
                 : await ApplyPlanAsync(planned.Value, holder.Account, cancellationToken);
             if (failure is not null)
             {
-                PublishFailure(target, holder.Account, failure.Refusal);
+                if (!_failureLatches.TryGetValue(latchKey, out (DateTimeOffset? ResetsAt, string Refusal) priorFailure)
+                    || priorFailure != (breach.ResetsAt, failure.Refusal))
+                {
+                    _failureLatches[latchKey] = (breach.ResetsAt, failure.Refusal);
+                    PublishFailure(target, holder.Account, failure.Refusal);
+                }
+            }
+            else
+            {
+                ClearTargetLatches(target);
             }
         }
         finally
@@ -211,29 +237,36 @@ internal sealed class LocalAutoRotator(
             return Refuse(Exhausted, selection.Reason);
         }
 
-        return Result<SideSwitchPlan, SideSwitchFailure>.Success(new SideSwitchPlan(target, account, previous, trigger));
+        return Result<SideSwitchPlan, SideSwitchFailure>.Success(
+            new SideSwitchPlan(target, account, previous, trigger) { UsedStaleFallback = selection.UsedStaleFallback });
     }
 
-    private Task<SideSwitchFailure?> ApplyPlanAsync(SideSwitchPlan plan, AccountEmail? expected, CancellationToken cancellationToken)
+    private async Task<SideSwitchFailure?> ApplyPlanAsync(SideSwitchPlan plan, AccountEmail? expected, CancellationToken cancellationToken)
     {
         LocalAutomationOptions policy = fleet.Runtime.LocalAutomation;
         if (plan.Trigger == McpTrigger && !policy.AllowMcpLocalSwitch)
         {
-            return Task.FromResult<SideSwitchFailure?>(new(McpDisabled, "MCP switching was disabled before the switch could run."));
+            return new SideSwitchFailure(McpDisabled, "MCP switching was disabled before the switch could run.");
         }
 
         bool remote = plan.Target.Machine != fleet.Runtime.Machine.Id;
         if (remote && RemoteSide(plan.Target) is null)
         {
-            return Task.FromResult<SideSwitchFailure?>(new("SideOffline", "The side is no longer online or authorized for switching."));
+            return new SideSwitchFailure("SideOffline", "The side is no longer online or authorized for switching.");
         }
 
         if (expected is not null && (!policy.Enabled || (remote && !policy.IncludeRemotePeers) || Breach(expected.Value, policy) is null))
         {
-            return Task.FromResult<SideSwitchFailure?>(new("RotationCancelled", "The account no longer needs automatic rotation."));
+            return new SideSwitchFailure("RotationCancelled", "The account no longer needs automatic rotation.");
         }
 
-        return switches.ApplyAsync(plan, cancellationToken);
+        SideSwitchFailure? failure = await switches.ApplyAsync(plan, cancellationToken);
+        if (failure is null && plan.UsedStaleFallback)
+        {
+            _ = fleet.RefreshAccount?.Invoke(plan.Account);
+        }
+
+        return failure;
     }
 
     private ProactiveSelectionResult SelectTarget(
@@ -247,16 +280,63 @@ internal sealed class LocalAutoRotator(
         List<BurnCandidate> candidates = [];
         foreach (RosterEntry entry in roster.Entries)
         {
-            if ((!requested.HasValue || entry.Email == requested) && !entry.BacksCiRole && available.Contains(entry.Email.Value))
+            if ((!requested.HasValue || entry.Email == requested) && !entry.HasTokenHalf && available.Contains(entry.Email.Value))
             {
-                candidates.Add(BurnCandidate.From(entry, quota.MergedLimitsFor(entry.Email), now, candidates.Count));
+                RefreshFailureReason refreshFailure = quota.DisqualifyingFailureFor(entry.Email);
+                DateTimeOffset? capturedAt = quota.MergedFor(entry.Email)?.Card.CapturedAt;
+                candidates.Add(BurnCandidate.From(entry, quota.MergedLimitsFor(entry.Email), now, candidates.Count) with
+                {
+                    RefreshFailure = refreshFailure,
+                    UsageCapturedAt = capturedAt,
+                });
             }
         }
 
         return ProactiveRotationPolicy.SelectLocalTarget(new LocalSelectionRequest(
-            candidates, holders, now, policy.FiveHourThresholdPercent, policy.SevenDayThresholdPercent,
-            BurnPolicy: new BurnPolicy(BurnNowWindowHours: fleet.Runtime.CiAutomation.BurnNowWindowHours)));
+            candidates,
+            holders,
+            now,
+            policy.FiveHourThresholdPercent,
+            policy.SevenDayThresholdPercent,
+            BurnPolicy: new BurnPolicy(BurnNowWindowHours: fleet.Runtime.CiAutomation.BurnNowWindowHours),
+            AdmitFiveHourMaxPercent: policy.EffectiveAdmitFiveHourMaxPercent,
+            AdmitSevenDayMaxPercent: policy.EffectiveAdmitSevenDayMaxPercent,
+            StaleThreshold: TimeSpan.FromMinutes(fleet.Runtime.CiAutomation.StaleThresholdMinutes)));
     }
+
+    private void ClearTargetLatches(TargetId target)
+    {
+        foreach (ThresholdLatchKey key in _thresholdLatches.Keys.Where(k => k.Target == target).ToList())
+        {
+            _ = _thresholdLatches.Remove(key);
+        }
+
+        foreach (ThresholdLatchKey key in _failureLatches.Keys.Where(k => k.Target == target).ToList())
+        {
+            _ = _failureLatches.Remove(key);
+        }
+    }
+
+    private void PruneExpiredLatches(DateTimeOffset now)
+    {
+        foreach (ThresholdLatchKey key in _thresholdLatches
+            .Where(pair => pair.Value is DateTimeOffset resetsAt && resetsAt < now)
+            .Select(static pair => pair.Key)
+            .ToList())
+        {
+            _ = _thresholdLatches.Remove(key);
+        }
+
+        foreach (ThresholdLatchKey key in _failureLatches
+            .Where(pair => pair.Value.ResetsAt is DateTimeOffset resetsAt && resetsAt < now)
+            .Select(static pair => pair.Key)
+            .ToList())
+        {
+            _ = _failureLatches.Remove(key);
+        }
+    }
+
+    private readonly record struct ThresholdLatchKey(TargetId Target, AccountEmail Account, string Window);
 
     private HashSet<string> AvailableAccounts(PeerTelemetrySnapshot local, TargetId target, bool here)
     {

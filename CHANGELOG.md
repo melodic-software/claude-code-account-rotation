@@ -6,8 +6,42 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Added
+
+- **Versioned XDG statusline usage directory (`usageStateDirectory`):** defined
+  `docs/schemas/usage-state.schema.json` (`schema_version: 1` + `config_directory`), added pure
+  `UsageStateDirectoryResolver` (`config.json` -> absolute `$XDG_STATE_HOME/claude-statusline` ->
+  `%LOCALAPPDATA%\claude-statusline\state` on Windows or `~/.local/state/claude-statusline` on
+  Linux/WSL/macOS), stopped creating `rate-limits/` or `statusline/` folders inside
+  `liveConfigDirectory`, and kept reading existing legacy files by newest `captured_at` during the
+  transition (#928).
+- **Event-driven follower statusline push:** followers now watch their statusline usage files and push
+  observations in real time to the leader's `POST /api/sides/{side}/usage-observation` endpoint so WSL
+  quota breaches trigger evaluation immediately instead of waiting for periodic refresh ticks.
+- **Account subscription lifecycle status (`active`, `on_hold`, `canceled`):** persisted on `RosterEntry`
+  with backward-compatible `active` default, CRDT-synced across peers, editable via API and UI, and
+  excluded from burn-order recommendations, rotation, and active refresh loops (#924).
+- **Local rotation hysteresis, stale-spare preference, and key-only CI eligibility:** added optional
+  `localAutomation.admitFiveHourMaxPercent` and `localAutomation.admitSevenDayMaxPercent` admission
+  ceilings, preferred fresh spares over stale spares (falling back to stale + background refresh when no
+  fresh spare exists), and allowed key-only CI accounts (`!HasTokenHalf`) to participate in local
+  subscription rotation.
+
 ### Fixed
 
+- **Failed quota read disqualification:** accounts with `read_failed`, `login_dead`,
+  `login_presumed_dead`, `stranded`, `lost`, `token_refresh_failed`, or `needs_login` are disqualified
+  from burn-order selection, local/CI rotation, and `bestSpare` recommendations until a subsequent
+  refresh succeeds (#923).
+- **Automation reliability:** latched `LocalAutoRotator` escalation events per breach window/refusal
+  while preserving post-cooldown switch retries, gated `overlap_fallback_used` on an actual written role
+  secret, counted skipped `ReadAccessAsync` failures in `CiFailoverRunner` so partial preparation
+  failures emit `ci_rotation_failed`, allowed flat-100% statusline heartbeats to re-enter CI failover
+  after `AutoRetryBackoff`, and fixed `ActiveUsageRefreshLoop` boundary skew so active sides are not
+  skipped on alternate ticks (#925).
+- **Peer authentication middleware (`CodeQL` `cs/user-controlled-bypass`):** removed the duplicate
+  pre-auth `ContentLength` check and `EnableBuffering` call from `LoopbackTokenMiddleware` so peer body
+  size enforcement runs in `PeerRequestAuthenticator` after header/key/timestamp validation (#926).
 - **Security headers on every refusal of a wrong `Host`:** the `400` from ASP.NET's host filter now carries
   `Content-Security-Policy` and `X-Content-Type-Options` like every other answer.
 - **README:** a leader stopped with `POST /api/shutdown` also ends the follower it started. The README said

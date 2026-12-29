@@ -8,7 +8,9 @@ public sealed record LocalAutomationOptions(
     int CooldownMinutes = LocalAutomationOptions.DefaultCooldownMinutes,
     bool IncludeRemotePeers = false,
     bool AllowMcpLocalSwitch = false,
-    bool AllowMcpPolicyUpdates = false)
+    bool AllowMcpPolicyUpdates = false,
+    int? AdmitFiveHourMaxPercent = null,
+    int? AdmitSevenDayMaxPercent = null)
 {
     public const int DefaultFiveHourThresholdPercent = 88;
 
@@ -17,6 +19,8 @@ public sealed record LocalAutomationOptions(
     public const int MinThresholdPercent = 70;
 
     public const int MaxThresholdPercent = 99;
+
+    public const int MinAdmitPercent = 50;
 
     public const int DefaultActiveRefreshIntervalMinutes = 5;
 
@@ -29,6 +33,10 @@ public sealed record LocalAutomationOptions(
     public const int MinCooldownMinutes = 1;
 
     public const int MaxCooldownMinutes = 60;
+
+    public int EffectiveAdmitFiveHourMaxPercent => AdmitFiveHourMaxPercent ?? FiveHourThresholdPercent;
+
+    public int EffectiveAdmitSevenDayMaxPercent => AdmitSevenDayMaxPercent ?? SevenDayThresholdPercent;
 
     public static LocalAutomationOptions Default { get; } = new();
 }

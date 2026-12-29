@@ -65,8 +65,15 @@ public sealed record BurnCandidate(
     bool HasStoredApiKey = false,
     bool ApiCreditExhausted = false,
     int RosterOrder = 0,
-    bool InUse = false)
+    bool InUse = false,
+    SubscriptionStatus SubscriptionStatus = SubscriptionStatus.Active,
+    RefreshFailureReason RefreshFailure = RefreshFailureReason.None,
+    DateTimeOffset? UsageCapturedAt = null)
 {
+    public bool IsSubscriptionActive => SubscriptionStatus == SubscriptionStatus.Active;
+
+    public bool HasDisqualifyingRefreshFailure => RefreshFailureReasons.DisqualifiesRotation(RefreshFailure);
+
     public static BurnCandidate From(
         RosterEntry entry,
         IReadOnlyList<UsageLimit> limits,
@@ -82,7 +89,8 @@ public sealed record BurnCandidate(
             HasStoredCiToken: entry.CiTokenStoredOn is not null,
             HasStoredApiKey: entry.ConsoleApiKeySetOn is not null,
             ApiCreditExhausted: ApiCreditPool.IsExhausted(entry, now),
-            RosterOrder: rosterOrder);
+            RosterOrder: rosterOrder,
+            SubscriptionStatus: entry.SubscriptionStatus);
     }
 }
 
@@ -219,6 +227,8 @@ public static class BurnOrderPlanner
 
     private static bool CanBackCi(BurnCandidate candidate, CiSecretNeeds needs) =>
         !candidate.IsPaused
+        && candidate.IsSubscriptionActive
+        && !candidate.HasDisqualifyingRefreshFailure
         && (!needs.CiToken || candidate.HasStoredCiToken)
         && (!needs.ApiKey || (candidate.HasStoredApiKey && !candidate.ApiCreditExhausted));
 
@@ -250,7 +260,8 @@ public static class BurnOrderPlanner
                 ? new UsageSnapshot(candidate.Email, now, QuotaSource.Cached, candidate.Limits, ExtraUsage: null)
                 : null,
             LoginExpiresAt: null,
-            HeldElsewhere: inUse);
+            HeldElsewhere: inUse,
+            SubscriptionStatus: candidate.SubscriptionStatus);
 
         AvailabilityKey key = AccountAvailability.KeyFor(
             standing,
@@ -261,6 +272,7 @@ public static class BurnOrderPlanner
         bool burnNow = key.Standing == AvailabilityStanding.Usable
             && candidate.HasCredentials
             && !candidate.CliLoggedOut
+            && !candidate.HasDisqualifyingRefreshFailure
             && !heldOnline
             && IsBurnNow(candidate.Limits, now, policy);
 

@@ -333,7 +333,9 @@ internal static partial class AppComposition
             configuration.ProfilesRoot,
             provider.GetRequiredService<ILogger<ProfileFolderStore>>()));
         services.AddSingleton(new SessionFamilyStore(configuration.ProfilesRoot));
-        services.AddSingleton(ConfigurationDefaults.CreateTeeReader(configuration));
+        services.AddSingleton(provider => ConfigurationDefaults.CreateTeeReader(
+            configuration,
+            provider.GetRequiredService<ILogger<RateLimitsTeeFileReader>>()));
         services.AddSingleton<PeerSyncTrigger>();
         services.AddSingleton(provider =>
         {
@@ -475,6 +477,11 @@ internal static partial class AppComposition
         services.AddHostedService(static provider => provider.GetRequiredService<SideSupervisor>());
         services.AddHostedService<StateFileWatcher>();
         services.AddSingleton<QuotaRefreshWorker>();
+        services.AddSingleton<RefreshAccountTrigger>(static provider =>
+        {
+            QuotaRefreshWorker worker = provider.GetRequiredService<QuotaRefreshWorker>();
+            return email => worker.TryStart(RefreshRequest.One(email));
+        });
         services.AddHostedService(static provider => provider.GetRequiredService<QuotaRefreshWorker>());
         services.AddSingleton<StatuslineCarryover>(static provider =>
         {
@@ -712,7 +719,19 @@ internal static partial class AppComposition
     {
         services.AddSingleton(new ClaudeStateFile(configuration.StateFilePath));
         services.AddSingleton<CredentialMutationGate>();
-        services.AddSingleton(ConfigurationDefaults.CreateTeeReader(configuration));
+        services.AddSingleton(provider => ConfigurationDefaults.CreateTeeReader(
+            configuration,
+            provider.GetRequiredService<ILogger<RateLimitsTeeFileReader>>()));
+        services.AddHttpClient("leader-statusline-push", static client => client.Timeout = TimeSpan.FromSeconds(5));
+        services.AddSingleton(provider => new FollowerStatuslinePusher(
+            () => provider.GetRequiredService<IHttpClientFactory>().CreateClient("leader-statusline-push"),
+            () => InstanceLock.ReadLeader(configuration, Environment.GetEnvironmentVariable),
+            FollowerStatuslinePusher.ResolveSideName(configuration),
+            provider.GetRequiredService<ILogger<FollowerStatuslinePusher>>()));
+        services.AddHostedService(static provider => new RateLimitsTeeWatcher(
+            provider.GetRequiredService<RateLimitsTeeFileReader>(),
+            provider.GetRequiredService<FollowerStatuslinePusher>().PushAsync,
+            provider.GetRequiredService<ILogger<RateLimitsTeeWatcher>>()));
         AddUsageClient(services, AnthropicEndpoints.UserAgent(configuration.UserAgentProductToken, Version));
         AddLiveUsageReader(services, LocateCli(configuration), configuration);
         services.AddSingleton(new ImportJournal(configuration.AppDataDirectory));

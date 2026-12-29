@@ -174,6 +174,7 @@ internal static class ConfigurationFile
         ["ciAutomation"] = configuration.CiAutomation is CiAutomationOptions ci ? ToJson(ci) : null,
         ["localAutomation"] = configuration.LocalAutomation is LocalAutomationOptions local ? ToJson(local) : null,
         ["leaderInstanceFile"] = configuration.LeaderInstanceFile,
+        ["usageStateDirectory"] = configuration.UsageStateDirectory,
         ["ui"] = configuration.Ui is UiPreferencesOptions ui
             ? new JsonObject
             {
@@ -213,6 +214,8 @@ internal static class ConfigurationFile
         ["enabled"] = local.Enabled,
         ["fiveHourThresholdPercent"] = local.FiveHourThresholdPercent,
         ["sevenDayThresholdPercent"] = local.SevenDayThresholdPercent,
+        ["admitFiveHourMaxPercent"] = local.AdmitFiveHourMaxPercent,
+        ["admitSevenDayMaxPercent"] = local.AdmitSevenDayMaxPercent,
         ["activeRefreshIntervalMinutes"] = local.ActiveRefreshIntervalMinutes,
         ["cooldownMinutes"] = local.CooldownMinutes,
         ["includeRemotePeers"] = local.IncludeRemotePeers,
@@ -295,7 +298,8 @@ internal static class ConfigurationFile
             Ui: raw["ui"] is JsonNode uiNode ? ParseUiPreferences(uiNode) : defaults.Ui,
             TokenOnlyRolePrefixes: TrimmedRawStringList(raw, "tokenOnlyRolePrefixes") ?? defaults.TokenOnlyRolePrefixes,
             LocalAutomation: raw["localAutomation"] is JsonNode localNode ? ParseLocalAutomation(localNode) : defaults.LocalAutomation,
-            LeaderInstanceFile: Text(raw, "leaderInstanceFile") ?? defaults.LeaderInstanceFile);
+            LeaderInstanceFile: Text(raw, "leaderInstanceFile") ?? defaults.LeaderInstanceFile,
+            UsageStateDirectory: Text(raw, "usageStateDirectory") ?? defaults.UsageStateDirectory);
     }
 
     private static bool IsStringArray(JsonNode node) =>
@@ -431,6 +435,8 @@ internal static class ConfigurationFile
         if (!TryOptionalBool(settings, "enabled", defaultValue: false, out bool enabled)
             || !TryOptionalInt32(settings, "fiveHourThresholdPercent", LocalAutomationOptions.DefaultFiveHourThresholdPercent, out int fiveHourThreshold)
             || !TryOptionalInt32(settings, "sevenDayThresholdPercent", LocalAutomationOptions.DefaultSevenDayThresholdPercent, out int sevenDayThreshold)
+            || !TryOptionalNullableInt32(settings, "admitFiveHourMaxPercent", defaultValue: null, out int? admitFiveHourMax)
+            || !TryOptionalNullableInt32(settings, "admitSevenDayMaxPercent", defaultValue: null, out int? admitSevenDayMax)
             || !TryOptionalInt32(settings, "activeRefreshIntervalMinutes", LocalAutomationOptions.DefaultActiveRefreshIntervalMinutes, out int activeRefreshMinutes)
             || !TryOptionalInt32(settings, "cooldownMinutes", LocalAutomationOptions.DefaultCooldownMinutes, out int cooldownMinutes)
             || !TryOptionalBool(settings, "includeRemotePeers", LocalAutomationOptions.Default.IncludeRemotePeers, out bool includeRemotePeers)
@@ -448,7 +454,9 @@ internal static class ConfigurationFile
             cooldownMinutes,
             includeRemotePeers,
             allowMcpLocalSwitch,
-            allowMcpPolicyUpdates);
+            allowMcpPolicyUpdates,
+            admitFiveHourMax,
+            admitSevenDayMax);
     }
 
     private static bool TryOptionalNullableInt32(JsonObject obj, string key, int? defaultValue, out int? value)

@@ -1,5 +1,6 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Configuration;
 
@@ -15,12 +16,35 @@ internal static class ConfigurationDefaults
     public static string TeePathFor(string liveConfigDirectory) =>
         Path.Combine(liveConfigDirectory, TeeDirectoryName, TeeFileName);
 
-    public static RateLimitsTeeFileReader CreateTeeReader(ClaudeCodeAccountRotationConfiguration configuration)
+    public static string ResolveUsageStateDirectory(
+        ClaudeCodeAccountRotationConfiguration configuration,
+        Func<string, string?>? environment = null,
+        string? homeDirectory = null,
+        string? localAppDataDirectory = null,
+        bool? isWindows = null)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        return UsageStateDirectoryResolver.Resolve(
+            configuration.UsageStateDirectory,
+            environment ?? Environment.GetEnvironmentVariable,
+            homeDirectory ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            localAppDataDirectory ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            isWindows ?? OperatingSystem.IsWindows());
+    }
+
+    public static RateLimitsTeeFileReader CreateTeeReader(
+        ClaudeCodeAccountRotationConfiguration configuration,
+        ILogger? logger = null,
+        Func<string, string?>? environment = null)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         string path = configuration.StatuslineTeePath;
         string live = configuration.LiveConfigDirectory;
-        return new RateLimitsTeeFileReader(path, path == TeePathFor(live) ? Path.Combine(live, "statusline", TeeFileName) : null);
+        IReadOnlyList<string> legacyPaths = path == TeePathFor(live)
+            ? [path, Path.Combine(live, "statusline", TeeFileName)]
+            : [path];
+        string usageStateDirectory = ResolveUsageStateDirectory(configuration, environment);
+        return new RateLimitsTeeFileReader(usageStateDirectory, live, legacyPaths, logger);
     }
 
     public static readonly TimeSpan DefaultRefreshLockWaitBound = TimeSpan.FromSeconds(10);

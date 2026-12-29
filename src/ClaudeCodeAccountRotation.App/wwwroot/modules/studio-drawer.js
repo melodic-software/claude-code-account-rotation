@@ -267,8 +267,22 @@ const CI_AUTOMATION_SLIDERS = [
   ["activeRefreshIntervalMinutes", "ci-interval", "CI refresh interval", "m"],
 ];
 const LOCAL_SLIDERS = [
-  ["fiveHourThresholdPercent", "local-five-hour", "Local 5-hour threshold", "%"],
-  ["sevenDayThresholdPercent", "local-seven-day", "Local 7-day threshold", "%"],
+  ["fiveHourThresholdPercent", "local-five-hour", "Local 5-hour exit threshold", "%"],
+  ["sevenDayThresholdPercent", "local-seven-day", "Local 7-day exit threshold", "%"],
+  [
+    "admitFiveHourMaxPercent",
+    "local-admit-five-hour",
+    "Local 5-hour spare ceiling",
+    "%",
+    "fiveHourThresholdPercent",
+  ],
+  [
+    "admitSevenDayMaxPercent",
+    "local-admit-seven-day",
+    "Local 7-day spare ceiling",
+    "%",
+    "sevenDayThresholdPercent",
+  ],
   ["activeRefreshIntervalMinutes", "local-interval", "Local refresh interval", "m"],
   ["cooldownMinutes", "local-cooldown", "Cooldown per side", "m"],
 ];
@@ -657,6 +671,42 @@ export function createStudioDrawer(host, options = {}) {
     return appearance;
   }
 
+  function appendPolicySlider(section, spec, context) {
+    const [key, name, label, unit, override] = spec;
+    const { ranges, local, current, change, policySync } = context;
+    const slider = buildRangeControl({
+      id: `studio-${name}`,
+      label,
+      ...ranges[key],
+      unit,
+      onInput: (value) => change(key, value),
+    });
+    section.appendChild(slider.node);
+    const defaultLabel = local ? "Match exit" : "Use CI default";
+    const inheritedLabel = local ? "Matches exit" : "CI default";
+    const reset = override
+      ? actionButton(defaultLabel, "btn quiet sm", () => change(key, null))
+      : null;
+    if (reset) {
+      reset.setAttribute(
+        "aria-label",
+        local ? `Match exit threshold for ${label}` : `Use CI default for ${override} threshold`,
+      );
+      slider.head.appendChild(reset);
+    }
+    policySync.add(() => {
+      const value = current()[key];
+      const fallback = local
+        ? (current()[override] ?? ranges[key].fallback)
+        : policy.rotateThresholdPercent;
+      slider.sync(value ?? fallback);
+      if (reset) {
+        reset.disabled = value == null;
+        reset.textContent = value == null ? inheritedLabel : defaultLabel;
+      }
+    });
+  }
+
   function buildPolicySection(refs, title, sliders, toggles, local = false) {
     const section = el("section", "studio-section");
     section.appendChild(el("h3", "studio-section-title", title));
@@ -664,35 +714,14 @@ export function createStudioDrawer(host, options = {}) {
     const current = () => (local ? policy.localAutomation : policy);
     const change = (key, value) =>
       updatePolicy(local ? { localAutomation: { [key]: value } } : { [key]: value });
-    for (const [key, name, label, unit, override] of sliders) {
-      const slider = buildRangeControl({
-        id: `studio-${name}`,
-        label,
-        ...ranges[key],
-        unit,
-        onInput: (value) => change(key, value),
-      });
-      section.appendChild(slider.node);
-      const reset = override
-        ? actionButton("Use CI default", "btn quiet sm", () => change(key, null))
-        : null;
-      if (reset) {
-        reset.setAttribute("aria-label", `Use CI default for ${override} threshold`);
-        slider.head.appendChild(reset);
-      }
-      refs.policySync.add(() => {
-        const value = current()[key];
-        slider.sync(value ?? policy.rotateThresholdPercent);
-        if (reset) {
-          reset.disabled = value == null;
-          reset.textContent = value == null ? "CI default" : "Use CI default";
-        }
-      });
+    const context = { ranges, local, current, change, policySync: refs.policySync };
+    for (const spec of sliders) {
+      appendPolicySlider(section, spec, context);
     }
-    for (const [key, title, sub] of toggles) {
+    for (const [key, toggleTitle, sub] of toggles) {
       const row = buildSwitchRow({
         id: key,
-        title,
+        title: toggleTitle,
         sub,
         onToggle: () => change(key, !current()[key]),
       });

@@ -173,6 +173,12 @@ function appendStatusBadges(badgeRow, account, at, dashboard, policy) {
   if (account.roster?.paused) {
     badgeRow.appendChild(el("span", "badge paused", "Paused"));
   }
+  const subStatus = account.roster?.subscriptionStatus;
+  if (subStatus === "on_hold") {
+    badgeRow.appendChild(el("span", "badge paused", "On hold"));
+  } else if (subStatus === "canceled") {
+    badgeRow.appendChild(el("span", "badge paused", "Canceled"));
+  }
   const diag = appendStaleAndDiagBadges(badgeRow, account, at, dashboard, policy);
   const chip = stateChip(account, at, dashboard);
   if (chip && !["live", "ready", "paused"].includes(chip)) {
