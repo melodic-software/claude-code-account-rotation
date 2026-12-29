@@ -1,0 +1,220 @@
+name: CI
+
+on:
+  workflow_call:
+    outputs:
+      jobs:
+        description: Result and outputs of every job, as JSON in the shape of the `needs` context.
+        value: ${{ toJSON(jobs) }}
+      results:
+        description: Output `results` of the job `detect-changes`.
+        value: ${{ jobs.detect-changes.outputs.results }}
+
+permissions: {}
+
+jobs:
+  detect-changes:
+    name: Detect Changes
+    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
+    timeout-minutes: 5
+    cache-mode: none
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      run-url: ${{ steps.earlier-pass.outputs.run-url }}
+      results: ${{ steps.detect.outputs.results }}
+    steps:
+      - name: Detect a pass of the same checks on the same files
+        id: earlier-pass
+        if: ${{ vars.QUEUE_REUSE_ENABLED == 'true' && github.event_name == 'merge_group' }}
+        continue-on-error: true
+        uses: melodic-software/ci-workflows/.github/actions/detect-earlier-pass@main
+        with:
+          skippable-jobs: |
+            CI / Build And Test Linux
+            CI / Build Windows
+            CI / Test Windows
+            CI / Check Repository
+
+      - name: Detect relevant jobs
+        id: detect
+        if: ${{ !cancelled() && steps.earlier-pass.outputs.run-url == '' }}
+        uses: melodic-software/ci-workflows/.github/actions/detect-changes@main
+        with:
+          filters: |
+            code:
+              **/*.cs
+              **/*.csproj
+              **/*.slnx
+              Directory.Build.props
+              Directory.Build.targets
+              Directory.Packages.props
+              global.json
+              nuget.config
+              .editorconfig
+              src/**
+              tests/ClaudeCodeAccountRotation.App.Tests/**
+              tests/ClaudeCodeAccountRotation.Core.Tests/**
+              eng/**
+              .github/workflows/pr-require-checks.yml
+              .github/workflows/_ci.yml
+              automation.json
+            repo-checks:
+              eng/**
+              hooks/**
+              src/ClaudeCodeAccountRotation.App/wwwroot/**
+              tests/js/**
+              CHANGELOG.md
+              .node-version
+              package.json
+              .github/workflows/pr-require-checks.yml
+              .github/workflows/_ci.yml
+  build-and-test:
+    name: Build And Test Linux
+    needs: detect-changes
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build
+        uses: melodic-software/ci-workflows/.github/actions/dotnet-build@main
+        with:
+          project: ClaudeCodeAccountRotation.slnx
+          cache: "true"
+      - name: Install the Claude Code CLI for the pseudo-terminal contract test
+        uses: melodic-software/ci-workflows/.github/actions/install-claude-code@main
+      - parallel:
+          - name: Test
+            run: dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-build
+            env:
+              CCAR_REQUIRE_REAL_CLI_TESTS: "1"
+          - name: linux-x64 publish serves the follower dashboard
+            run: bash eng/smoke-linux-publish.sh
+
+  build-windows:
+    name: Build Windows
+    needs: detect-changes
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') }}
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          cache: true
+          cache-dependency-path: "**/packages.lock.json"
+      - name: Build without duplicate analyzers on Windows
+        shell: bash
+        run: dotnet build ClaudeCodeAccountRotation.slnx --configuration Release --nologo -p:RestoreLockedMode=true -p:RunAnalyzers=false
+      - name: Upload Windows test binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-test-bins-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            tests/ClaudeCodeAccountRotation.Core.Tests/bin/Release/net11.0/
+            tests/ClaudeCodeAccountRotation.App.Tests/bin/Release/net11.0/
+          retention-days: 1
+
+  test-windows:
+    name: "Test Windows (${{ matrix.partition }})"
+    needs: [detect-changes, build-windows]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') && needs.build-windows.result == 'success' }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [core-and-adapters, endpoints-and-rest]
+    runs-on: windows-2025
+    timeout-minutes: 15
+    cache-mode: none
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+      - name: Install the Claude Code CLI for the pseudo-terminal contract test
+        uses: melodic-software/ci-workflows/.github/actions/install-claude-code@main
+      - name: Download Windows test binaries
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-test-bins-${{ github.run_id }}-${{ github.run_attempt }}
+          path: tests
+      - name: Run core and adapter test suites
+        if: matrix.partition == 'core-and-adapters'
+        shell: pwsh
+        env:
+          CCAR_REQUIRE_REAL_CLI_TESTS: "1"
+        run: |
+          & tests/ClaudeCodeAccountRotation.Core.Tests/bin/Release/net11.0/ClaudeCodeAccountRotation.Core.Tests.exe -noLogo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & tests/ClaudeCodeAccountRotation.App.Tests/bin/Release/net11.0/ClaudeCodeAccountRotation.App.Tests.exe -noLogo -namespace ClaudeCodeAccountRotation.App.Tests.Adapters -namespace ClaudeCodeAccountRotation.App.Tests.Switching -namespace ClaudeCodeAccountRotation.App.Tests.Fleet -namespace ClaudeCodeAccountRotation.App.Tests.Quota
+      - name: Run remaining app test suites
+        if: matrix.partition == 'endpoints-and-rest'
+        shell: pwsh
+        env:
+          CCAR_REQUIRE_REAL_CLI_TESTS: "1"
+        run: |
+          & tests/ClaudeCodeAccountRotation.App.Tests/bin/Release/net11.0/ClaudeCodeAccountRotation.App.Tests.exe -noLogo -namespace- ClaudeCodeAccountRotation.App.Tests.Adapters -namespace- ClaudeCodeAccountRotation.App.Tests.Switching -namespace- ClaudeCodeAccountRotation.App.Tests.Fleet -namespace- ClaudeCodeAccountRotation.App.Tests.Quota
+
+  check-repository:
+    name: Check Repository
+    needs: detect-changes
+    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"repo-checks":"false"') }}
+    runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
+    timeout-minutes: 10
+    cache-mode: none
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Page script tests
+        run: node --test tests/js/*.test.js
+
+  run-checks:
+    name: Run Checks
+    needs: detect-changes
+    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: melodic-software/ci-workflows/.github/workflows/run-checks.yml@v1
+    with:
+      runner-role: BUILD
+      options-json: '{"managed-files-guard":true}'
+      filters: |
+        tsc:
+          **/*.js
+          **/*.mjs
+          **/*.cjs
+          **/*.d.ts
+          .npmrc
+          package.json
+          package-lock.json
+          tsconfig.json
+          .github/workflows/pr-require-checks.yml
+          .github/workflows/_ci.yml
+          automation.json
