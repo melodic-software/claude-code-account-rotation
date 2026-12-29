@@ -16,7 +16,6 @@ workflows:
     '.github/workflows/on-command-label.yml': []
     '.github/workflows/on-gardening-schedule.yml': []
     '.github/workflows/on-issue-triage.yml': []
-    '.github/workflows/on-preview-deploy.yml': []
     '.github/workflows/on-pull-request-review.yml': []
     '.github/workflows/on-pull-request-unblock.yml': []
     '.github/workflows/on-red-main-recovery.yml': []
@@ -74,7 +73,7 @@ dependencies:
         repo_id: 192625955
     'melodic-software/ci-workflows@main':
         ref: 'main'
-        commit: 'sha1-4f0ff28f89888edf03ab68c89b4150aeb4e1aa19'
+        commit: 'sha1-c7d8844eea205ae39e3145384737888a79ed1332'
         owner_id: 58273638
         repo_id: 1277198087
         uses:
