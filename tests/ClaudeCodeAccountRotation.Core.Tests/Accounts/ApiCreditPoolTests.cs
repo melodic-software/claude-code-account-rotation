@@ -131,4 +131,22 @@ public sealed class ApiCreditPoolTests
             "undated@example.com",
         ]);
     }
+
+    [Fact]
+    public void RankEligibleLeavesOutTheAccountsTheSearchExcludes()
+    {
+        DateTimeOffset now = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+        Roster roster = new([
+            EligibleEntry("first@example.com", resetDay: 8),
+            EligibleEntry("second@example.com", resetDay: 10),
+        ]);
+
+        IReadOnlyList<RosterEntry> ranked = ApiCreditPool.RankEligible(
+            new CiAccountSearch(roster, now) { Excluded = new HashSet<AccountEmail> { roster.Entries[0].Email } },
+            static _ => _extraOff,
+            static _ => true,
+            static _ => true);
+
+        ranked.Select(static entry => entry.Email.Value).ShouldBe(["second@example.com"]);
+    }
 }

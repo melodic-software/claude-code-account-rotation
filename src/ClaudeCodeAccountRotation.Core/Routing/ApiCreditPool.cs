@@ -124,7 +124,8 @@ public static class ApiCreditPool
         [
             .. search.Roster.Entries
                 .Where(entry =>
-                    (onlineHolders is null || !onlineHolders.Contains(entry.Email))
+                    search.Excluded?.Contains(entry.Email) != true
+                    && (onlineHolders is null || !onlineHolders.Contains(entry.Email))
                     && Evaluate(entry, extraUsageOf(entry.Email), hasStoredKey(entry.Email), search).Eligible)
                 .OrderBy(entry => UpcomingResetAt(search.Now, entry.ApiCreditResetDay) ?? DateTimeOffset.MaxValue)
                 .ThenBy(entry => entry.CiRoles.Count(assignment => assignment.HasKey && isKeyed(assignment.Role)))
