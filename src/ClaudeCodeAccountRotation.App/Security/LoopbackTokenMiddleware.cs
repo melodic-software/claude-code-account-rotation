@@ -84,18 +84,6 @@ internal sealed class LoopbackTokenMiddleware(RequestDelegate next)
             return false;
         }
 
-        if (context.Request.ContentLength > PeerRequestAuthenticator.MaxBodyBytes)
-        {
-            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
-            context.Response.Headers.CacheControl = "no-store";
-            await context.Response.WriteAsJsonAsync(new { error = "peer request body exceeds maximum size" }, context.RequestAborted);
-            return false;
-        }
-
-        context.Request.EnableBuffering(
-            bufferThreshold: PeerRequestAuthenticator.MaxBodyBytes,
-            bufferLimit: PeerRequestAuthenticator.MaxBodyBytes + PeerRequestAuthenticator.BufferHeadroomBytes);
-
         Result<AuthenticatedPeerContext, (int StatusCode, string Error)> peerIdentity =
             await peerAuthenticator.AuthenticateIdentityAsync(context, context.RequestAborted);
         if (peerIdentity.IsFailure)

@@ -217,6 +217,7 @@ public static partial class RosterCrDT
             CiRoleHalves: halves.ToImmutable())
         {
             DeletedBefore = deletedBefore,
+            SubscriptionStatus = entry.SubscriptionStatus != SubscriptionStatus.Active ? stamp : FieldStamp.Zero,
         };
     }
 
@@ -267,6 +268,7 @@ public static partial class RosterCrDT
             CiRoleHalves: halfStamps.ToImmutable())
         {
             DeletedBefore = beforeMeta.DeletedBefore,
+            SubscriptionStatus = before.SubscriptionStatus == after.SubscriptionStatus ? beforeMeta.SubscriptionStatus : stamp,
         };
     }
 
@@ -436,6 +438,13 @@ public static partial class RosterCrDT
                 localMeta.ApiCreditExhaustedAt,
                 remote.ApiCreditExhaustedAt,
                 remoteMeta.ApiCreditExhaustedAt);
+        (SubscriptionStatus subscriptionStatus, FieldStamp subscriptionStatusStamp) = rejectedRemote.HasFlag(RejectedRemoteFields.SubscriptionStatus)
+            ? (local.SubscriptionStatus, localMeta.SubscriptionStatus)
+            : MergeSubscriptionStatus(
+                local.SubscriptionStatus,
+                localMeta.SubscriptionStatus,
+                remote.SubscriptionStatus,
+                remoteMeta.SubscriptionStatus);
 
         (Dictionary<CiRoleHalfKey, HalfValue> activeHalves, ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp> halfStamps) =
             MergeCiRoleHalves(local, localMeta, remote, remoteMeta);
@@ -449,6 +458,7 @@ public static partial class RosterCrDT
             CostSettingsConfirmedOn = costConfirmed,
             ApiCreditResetDay = resetDay,
             ApiCreditExhaustedAt = exhaustedAt,
+            SubscriptionStatus = subscriptionStatus,
         };
 
         RosterEntrySyncMetadata mergedMeta = new(
@@ -463,6 +473,7 @@ public static partial class RosterCrDT
             halfStamps)
         {
             DeletedBefore = deletedBefore,
+            SubscriptionStatus = subscriptionStatusStamp,
         };
 
         return new WorkingAccount(mergedEntry, mergedMeta, activeHalves);

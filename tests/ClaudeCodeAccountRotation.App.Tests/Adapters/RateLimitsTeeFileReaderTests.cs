@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core.Quota;
+using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
 
@@ -208,6 +209,94 @@ public sealed class RateLimitsTeeFileReaderTests : IDisposable
         {
             Directory.Delete(_directory, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task ReadsVersionedXdgInstanceMatchingConfigDirectoryAndIgnoresOtherInstances()
+    {
+        string usageRoot = Path.Combine(_directory, "xdg-state");
+        string liveA = Path.Combine(_directory, "claude-a");
+        string liveB = Path.Combine(_directory, "claude-b");
+        string dirA = Path.Combine(usageRoot, "instances", "opaque-key-1");
+        string dirB = Path.Combine(usageRoot, "instances", "opaque-key-2");
+        Directory.CreateDirectory(dirA);
+        Directory.CreateDirectory(dirB);
+        await File.WriteAllTextAsync(
+            Path.Combine(dirA, "rate-limits.json"),
+            VersionedTee("a@example.com", liveA, "2026-09-07T15:40:00Z", 42),
+            TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(
+            Path.Combine(dirB, "rate-limits.json"),
+            VersionedTee("b@example.com", liveB, "2026-09-07T15:45:00Z", 88),
+            TestContext.Current.CancellationToken);
+
+        RateLimitsTeeFileReader readerA = new(usageRoot, liveA, []);
+        RateLimitsTeeFileReader readerB = new(usageRoot, liveB, []);
+
+        StatuslineSnapshot snapA = (await readerA.ReadAsync(TestContext.Current.CancellationToken)).ShouldNotBeNull();
+        StatuslineSnapshot snapB = (await readerB.ReadAsync(TestContext.Current.CancellationToken)).ShouldNotBeNull();
+        snapA.Account!.Value.Value.ShouldBe("a@example.com");
+        snapA.FiveHourPercent.ShouldBe(42);
+        snapB.Account!.Value.Value.ShouldBe("b@example.com");
+        snapB.FiveHourPercent.ShouldBe(88);
+
+        RateLimitsTeeFileReader.MatchesConfigDirectory(@"C:\Users\Alice\.claude", @"c:\users\alice\.claude\", isWindows: true).ShouldBeTrue();
+        RateLimitsTeeFileReader.MatchesConfigDirectory("/home/Alice/.claude", "/home/alice/.claude", isWindows: false).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task IgnoresAndLogsUnknownSchemaVersionAndPicksNewestAcrossVersionedAndLegacyPaths()
+    {
+        string usageRoot = Path.Combine(_directory, "xdg-state");
+        string live = Path.Combine(_directory, "claude-live");
+        string badDir = Path.Combine(usageRoot, "instances", "bad-ver");
+        string goodDir = Path.Combine(usageRoot, "instances", "good-ver");
+        Directory.CreateDirectory(badDir);
+        Directory.CreateDirectory(goodDir);
+
+        await File.WriteAllTextAsync(
+            Path.Combine(badDir, "rate-limits.json"),
+            VersionedTee("future@example.com", live, "2026-09-07T16:00:00Z", 99, schemaVersion: 99),
+            TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(
+            Path.Combine(goodDir, "rate-limits.json"),
+            VersionedTee("xdg@example.com", live, "2026-09-07T15:35:00Z", 55),
+            TestContext.Current.CancellationToken);
+        await WriteAsync(Tee("legacy@example.com"));
+
+        RecordingLogger logger = new();
+        RateLimitsTeeFileReader reader = new(usageRoot, live, [_teePath], logger);
+        StatuslineSnapshot newest = (await reader.ReadAsync(TestContext.Current.CancellationToken)).ShouldNotBeNull();
+
+        newest.Account!.Value.Value.ShouldBe("xdg@example.com");
+        newest.FiveHourPercent.ShouldBe(55);
+        logger.Messages.ShouldContain(m => m.Contains("99", StringComparison.Ordinal));
+    }
+
+    private static string VersionedTee(string email, string configDirectory, string capturedAt, double fiveHourPercent, int schemaVersion = 1) =>
+        new JsonObject
+        {
+            ["schema_version"] = schemaVersion,
+            ["config_directory"] = configDirectory,
+            ["captured_at"] = capturedAt,
+            ["account"] = new JsonObject { ["email"] = email },
+            ["rate_limits"] = new JsonObject
+            {
+                ["five_hour"] = new JsonObject { ["used_percentage"] = fiveHourPercent, ["resets_at"] = 1788800400 },
+                ["seven_day"] = new JsonObject { ["used_percentage"] = 43, ["resets_at"] = 1789315200 },
+            },
+        }.ToJsonString();
+
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Messages.Add(formatter(state, exception));
     }
 
     private Task<StatuslineSnapshot?> ReadAsync() => new RateLimitsTeeFileReader(_teePath).ReadAsync(TestContext.Current.CancellationToken);

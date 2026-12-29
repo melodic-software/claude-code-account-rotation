@@ -273,7 +273,13 @@ internal static partial class AutomationEndpoints
             }
 
             IReadOnlyList<UsageLimit> limits = quota.MergedLimitsFor(parsed.Value);
-            if (card.Roster is not { Paused: true } && BurnOrderPlanner.IsBurnNow(limits, now, burnPolicy))
+            RefreshFailureReason refreshFailure = quota.OutcomeFor(parsed.Value)?.EffectiveFailureReason ?? RefreshFailureReason.None;
+            bool subscriptionActive = card.Roster is null
+                || SubscriptionStatuses.ParseOrDefault(card.Roster.SubscriptionStatus) == SubscriptionStatus.Active;
+            if (card.Roster is not { Paused: true }
+                && subscriptionActive
+                && !RefreshFailureReasons.DisqualifiesRotation(refreshFailure)
+                && BurnOrderPlanner.IsBurnNow(limits, now, burnPolicy))
             {
                 burnNow.Add(BurnNowView(card.Email, limits, now));
             }
@@ -349,7 +355,13 @@ internal static partial class AutomationEndpoints
         int order = 0;
         foreach (RosterEntry entry in roster.Entries)
         {
-            candidates.Add(BurnCandidate.From(entry, services.Quota.MergedLimitsFor(entry.Email), now, rosterOrder: order++));
+            RefreshFailureReason refreshFailure = services.Quota.OutcomeFor(entry.Email)?.EffectiveFailureReason ?? RefreshFailureReason.None;
+            DateTimeOffset? capturedAt = services.Quota.MergedFor(entry.Email)?.Card.CapturedAt;
+            candidates.Add(BurnCandidate.From(entry, services.Quota.MergedLimitsFor(entry.Email), now, rosterOrder: order++) with
+            {
+                RefreshFailure = refreshFailure,
+                UsageCapturedAt = capturedAt,
+            });
         }
 
         IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(candidates, holders, now, spareRules.Burn);
@@ -360,8 +372,11 @@ internal static partial class AutomationEndpoints
             now,
             local.FiveHourThresholdPercent,
             local.SevenDayThresholdPercent,
-            Excluded: roster.Entries.Where(static entry => entry.BacksCiRole).Select(static entry => entry.Email).ToHashSet(),
-            BurnPolicy: spareRules.Burn)).TargetAccount;
+            Excluded: roster.Entries.Where(static entry => entry.HasTokenHalf).Select(static entry => entry.Email).ToHashSet(),
+            BurnPolicy: spareRules.Burn,
+            AdmitFiveHourMaxPercent: local.EffectiveAdmitFiveHourMaxPercent,
+            AdmitSevenDayMaxPercent: local.EffectiveAdmitSevenDayMaxPercent,
+            StaleThreshold: TimeSpan.FromMinutes(policy.StaleThresholdMinutes))).TargetAccount;
         HashSet<AccountEmail> excludeLocal = localPick is AccountEmail selected ? [selected] : [];
 
         CiAccountSearch search = new(roster, now) { ActiveHolders = holders, ConflictPolicy = spareRules.Conflict };

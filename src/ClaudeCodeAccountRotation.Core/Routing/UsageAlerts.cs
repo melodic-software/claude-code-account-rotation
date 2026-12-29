@@ -22,7 +22,11 @@ public sealed record AlertThresholds(decimal WarnAt, decimal CriticalAt)
     public IReadOnlyList<decimal> Ascending => [WarnAt, CriticalAt];
 }
 
-public sealed record RosterUsage(Roster Roster, Func<AccountEmail, IReadOnlyList<UsageLimit>> LimitsOf, DateTimeOffset Now);
+public sealed record RosterUsage(
+    Roster Roster,
+    Func<AccountEmail, IReadOnlyList<UsageLimit>> LimitsOf,
+    DateTimeOffset Now,
+    Func<AccountEmail, RefreshFailureReason>? RefreshFailureOf = null);
 
 public static class UsageAlerts
 {
@@ -68,7 +72,10 @@ public static class UsageAlerts
             RosterEntry entry = entries[index];
             if (entry.Email != except)
             {
-                candidates.Add(BurnCandidate.From(entry, usage.LimitsOf(entry.Email), usage.Now, rosterOrder: index));
+                candidates.Add(BurnCandidate.From(entry, usage.LimitsOf(entry.Email), usage.Now, rosterOrder: index) with
+                {
+                    RefreshFailure = usage.RefreshFailureOf?.Invoke(entry.Email) ?? RefreshFailureReason.None,
+                });
             }
         }
 

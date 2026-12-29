@@ -19,6 +19,7 @@ public static partial class RosterCrDT
         CostSettingsConfirmedOn = 1 << 4,
         ApiCreditResetDay = 1 << 5,
         ApiCreditExhaustedAt = 1 << 6,
+        SubscriptionStatus = 1 << 7,
     }
 
     private static DateTimeOffset MaxAllowedTimestamp(DateTimeOffset now) =>
@@ -82,6 +83,8 @@ public static partial class RosterCrDT
             Screen(remoteEntry.ApiCreditResetDay, remoteMeta.ApiCreditResetDay, RejectedRemoteFields.ApiCreditResetDay, maxAllowed, ref rejected);
         (DateTimeOffset? exhaustedAt, FieldStamp exhaustedStamp) =
             Screen(remoteEntry.ApiCreditExhaustedAt, remoteMeta.ApiCreditExhaustedAt, RejectedRemoteFields.ApiCreditExhaustedAt, maxAllowed, ref rejected);
+        (SubscriptionStatus subscriptionStatus, FieldStamp subscriptionStatusStamp) =
+            Screen(remoteEntry.SubscriptionStatus, remoteMeta.SubscriptionStatus, RejectedRemoteFields.SubscriptionStatus, maxAllowed, ref rejected);
 
         (ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp> retainedHalfStamps, HashSet<CiRoleHalfKey> rejectedHalves) =
             ScreenHalfStamps(remoteMeta.CiRoleHalves, maxAllowed);
@@ -105,6 +108,7 @@ public static partial class RosterCrDT
             CostSettingsConfirmedOn = costConfirmed,
             ApiCreditResetDay = resetDay,
             ApiCreditExhaustedAt = exhaustedAt,
+            SubscriptionStatus = subscriptionStatus,
             CiRoles = sanitizedRoles,
         };
 
@@ -120,6 +124,7 @@ public static partial class RosterCrDT
             CiRoleHalves: retainedHalfStamps)
         {
             DeletedBefore = deletedBefore,
+            SubscriptionStatus = subscriptionStatusStamp,
         };
 
         return (sanitizedEntry, sanitizedMeta, rejected);
@@ -222,6 +227,26 @@ public static partial class RosterCrDT
         }
 
         return (localValue || remoteValue, localStamp);
+    }
+
+    private static (SubscriptionStatus Value, FieldStamp Stamp) MergeSubscriptionStatus(
+        SubscriptionStatus localValue,
+        FieldStamp localStamp,
+        SubscriptionStatus remoteValue,
+        FieldStamp remoteStamp)
+    {
+        int compare = remoteStamp.CompareTo(localStamp);
+        if (compare > 0)
+        {
+            return (remoteValue, remoteStamp);
+        }
+
+        if (compare < 0)
+        {
+            return (localValue, localStamp);
+        }
+
+        return ((SubscriptionStatus)Math.Max((int)localValue, (int)remoteValue), localStamp);
     }
 
     private static (T? Value, FieldStamp Stamp) MergeNullable<T>(

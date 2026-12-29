@@ -11,6 +11,7 @@ using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using static ClaudeCodeAccountRotation.App.Tests.Quota.WeeklyUsage;
@@ -151,13 +152,63 @@ public sealed class SmartSwitchTests
             .ShouldBe(["activeRefreshIntervalMinutes", "burnNowWindowHours", "fiveHourThresholdPercent", "overlapMaxUsedPercent",
                 "rotateThresholdPercent", "sevenDayThresholdPercent", "staleThresholdMinutes"]);
         sections["localAutomation"]!["properties"]!.AsObject().Select(field => field.Key).Order(StringComparer.Ordinal)
-            .ShouldBe(["activeRefreshIntervalMinutes", "cooldownMinutes", "fiveHourThresholdPercent", "sevenDayThresholdPercent"]);
+            .ShouldBe(["activeRefreshIntervalMinutes", "admitFiveHourMaxPercent", "admitSevenDayMaxPercent",
+                "cooldownMinutes", "fiveHourThresholdPercent", "sevenDayThresholdPercent"]);
         JsonObject? invalid = await mcp.HandleLineAsync(
             """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"switch_side","arguments":{"dryRun":"false"}}}""", Token);
         invalid!["error"]!["code"]!.GetValue<int>().ShouldBe(-32602);
         JsonObject? undeclared = await mcp.HandleLineAsync(
             """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"update_automation_policy","arguments":{"ciAutomation":{"webhookUrl":null}}}}""", Token);
         undeclared!["error"]!["code"]!.GetValue<int>().ShouldBe(-32602);
+    }
+
+    [Fact]
+    public async Task SmartSwitchSkipsFailedQuotaReadsAndCanceledSubscriptions()
+    {
+        await using var factory = new AppFactory();
+        AccountEmail live = AccountEmail.Parse("live@example.com").Value;
+        AccountEmail failedRead = AccountEmail.Parse("failed@example.com").Value;
+        AccountEmail canceled = AccountEmail.Parse("canceled@example.com").Value;
+        AccountEmail healthy = AccountEmail.Parse("healthy@example.com").Value;
+        await factory.MakeLiveAsync(live.Value, Token);
+        await factory.ParkedProfileAsync(failedRead.Value, "refresh-failed", Token);
+        await factory.ParkedProfileAsync(canceled.Value, "refresh-canceled", Token);
+        await factory.ParkedProfileAsync(healthy.Value, "refresh-healthy", Token);
+
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            roster => roster
+                .With(new RosterEntry(live))
+                .With(new RosterEntry(failedRead))
+                .With(new RosterEntry(canceled) { SubscriptionStatus = SubscriptionStatus.Canceled })
+                .With(new RosterEntry(healthy)),
+            Token);
+
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        quota.RecordSnapshot(WeeklySnapshot(failedRead, now, 0, now.AddHours(1)));
+        quota.RecordOutcome(failedRead, new RefreshOutcome(RefreshOutcomeKind.ReadFailed, "403", null, now, RefreshFailureReason.ReadFailed));
+        quota.RecordSnapshot(WeeklySnapshot(canceled, now, 0, now.AddHours(2)));
+        quota.RecordSnapshot(WeeklySnapshot(healthy, now, 40, now.AddDays(3)));
+
+        using HttpClient client = factory.CreateMutatingClient();
+        using HttpResponseMessage response = await client.PostAsJsonAsync(_switch, new { dryRun = true }, Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonNode body = JsonNode.Parse(await response.Content.ReadAsStringAsync(Token))!;
+        body["targetAccount"]!.GetValue<string>().ShouldBe(healthy.Value);
+
+        using HttpResponseMessage patch = await client.PatchAsJsonAsync(
+            new Uri("/api/accounts/" + Uri.EscapeDataString(healthy.Value), UriKind.Relative),
+            new { subscriptionStatus = "on_hold" },
+            Token);
+        patch.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonNode patched = JsonNode.Parse(await patch.Content.ReadAsStringAsync(Token))!;
+        patched["subscriptionStatus"]!.GetValue<string>().ShouldBe("on_hold");
+
+        using HttpResponseMessage badPatch = await client.PatchAsJsonAsync(
+            new Uri("/api/accounts/" + Uri.EscapeDataString(healthy.Value), UriKind.Relative),
+            new { subscriptionStatus = "not_a_status" },
+            Token);
+        badPatch.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
     }
 
     private static void AssertSwitchRefusal(AppFactory factory) =>

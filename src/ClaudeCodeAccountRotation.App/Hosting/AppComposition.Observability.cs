@@ -126,7 +126,15 @@ internal static partial class AppComposition
             configuration.AppDataDirectory,
             provider.GetRequiredService<ILogger<CiLaneAttributionStore>>()));
         services.AddSingleton<FleetHolderReader>();
-        services.AddSingleton<RotationFleet>();
+        services.AddSingleton(static provider => new RotationFleet(
+            provider.GetRequiredService<FleetHolderReader>(),
+            provider.GetRequiredService<RosterFile>(),
+            provider.GetRequiredService<RemotePeerRegistry>(),
+            provider.GetRequiredService<PeerTelemetryCache>(),
+            provider.GetRequiredService<FleetRuntimeConfig>())
+        {
+            RefreshAccount = provider.GetService<RefreshAccountTrigger>(),
+        });
         services.AddSingleton<SwitchEndpoints.LocalSwitchServices>();
         services.AddSingleton<SideEndpoints.SideSwitchServices>();
         services.AddSingleton<SideEndpoints.RemoteSideServices>();

@@ -267,8 +267,22 @@ const CI_AUTOMATION_SLIDERS = [
   ["activeRefreshIntervalMinutes", "ci-interval", "CI refresh interval", "m"],
 ];
 const LOCAL_SLIDERS = [
-  ["fiveHourThresholdPercent", "local-five-hour", "Local 5-hour threshold", "%"],
-  ["sevenDayThresholdPercent", "local-seven-day", "Local 7-day threshold", "%"],
+  ["fiveHourThresholdPercent", "local-five-hour", "Local 5-hour exit threshold", "%"],
+  ["sevenDayThresholdPercent", "local-seven-day", "Local 7-day exit threshold", "%"],
+  [
+    "admitFiveHourMaxPercent",
+    "local-admit-five-hour",
+    "Local 5-hour spare ceiling",
+    "%",
+    "fiveHourThresholdPercent",
+  ],
+  [
+    "admitSevenDayMaxPercent",
+    "local-admit-seven-day",
+    "Local 7-day spare ceiling",
+    "%",
+    "sevenDayThresholdPercent",
+  ],
   ["activeRefreshIntervalMinutes", "local-interval", "Local refresh interval", "m"],
   ["cooldownMinutes", "local-cooldown", "Cooldown per side", "m"],
 ];
@@ -673,19 +687,27 @@ export function createStudioDrawer(host, options = {}) {
         onInput: (value) => change(key, value),
       });
       section.appendChild(slider.node);
+      const defaultLabel = local ? "Match exit" : "Use CI default";
+      const inheritedLabel = local ? "Matches exit" : "CI default";
       const reset = override
-        ? actionButton("Use CI default", "btn quiet sm", () => change(key, null))
+        ? actionButton(defaultLabel, "btn quiet sm", () => change(key, null))
         : null;
       if (reset) {
-        reset.setAttribute("aria-label", `Use CI default for ${override} threshold`);
+        reset.setAttribute(
+          "aria-label",
+          local ? `Match exit threshold for ${label}` : `Use CI default for ${override} threshold`,
+        );
         slider.head.appendChild(reset);
       }
       refs.policySync.add(() => {
         const value = current()[key];
-        slider.sync(value ?? policy.rotateThresholdPercent);
+        const fallback = local
+          ? (current()[override] ?? ranges[key].fallback)
+          : policy.rotateThresholdPercent;
+        slider.sync(value ?? fallback);
         if (reset) {
           reset.disabled = value == null;
-          reset.textContent = value == null ? "CI default" : "Use CI default";
+          reset.textContent = value == null ? inheritedLabel : defaultLabel;
         }
       });
     }

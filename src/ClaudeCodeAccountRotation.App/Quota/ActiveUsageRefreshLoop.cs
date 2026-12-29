@@ -19,6 +19,8 @@ internal sealed partial class ActiveUsageRefreshLoop(
     ActiveUsageRefreshDelay delay,
     ILogger<ActiveUsageRefreshLoop> logger) : BackgroundService
 {
+    internal static readonly TimeSpan StaleSkewTolerance = TimeSpan.FromSeconds(30);
+
     private static TimeSpan Interval(AutomationSettings settings)
     {
         int local = settings.Local.ActiveRefreshIntervalMinutes;
@@ -63,7 +65,12 @@ internal sealed partial class ActiveUsageRefreshLoop(
         Roster roster = await records.RosterFile.ReadAsync(cancellationToken);
         DateTimeOffset now = clock.GetUtcNow();
         AutomationSettings settings = runtimeConfig.Automation;
-        IReadOnlySet<AccountEmail> accounts = Candidates(roster, holders, records.State, now - Interval(settings), settings);
+        TimeSpan interval = Interval(settings);
+        TimeSpan tolerance = interval > TimeSpan.FromMinutes(1)
+            ? StaleSkewTolerance
+            : TimeSpan.FromTicks(interval.Ticks / 2);
+        DateTimeOffset staleBefore = now - interval + tolerance;
+        IReadOnlySet<AccountEmail> accounts = Candidates(roster, holders, records.State, staleBefore, settings);
         return accounts.Count > 0 && settings.ActiveRefreshEnabled && records.State.LockedUntil(now) is null
             && worker.TryStart(new RefreshRequest(Account: null, ActiveAccounts: accounts, LiveOnly: !settings.Ci.ActiveRefreshEnabled));
     }
@@ -78,7 +85,9 @@ internal sealed partial class ActiveUsageRefreshLoop(
         HashSet<AccountEmail> accounts = [];
         if (settings.Ci.ActiveRefreshEnabled)
         {
-            accounts.UnionWith(roster.Entries.Where(static entry => entry.BacksCiRole && !entry.Paused).Select(static entry => entry.Email));
+            accounts.UnionWith(roster.Entries
+                .Where(static entry => entry.BacksCiRole && !entry.IsRotationExcluded)
+                .Select(static entry => entry.Email));
         }
 
         if (!settings.Local.Enabled)
@@ -88,7 +97,7 @@ internal sealed partial class ActiveUsageRefreshLoop(
 
         foreach (AccountEmail email in BurnOrderPlanner.OnlineLiveHolderAccounts(holders))
         {
-            if (roster.Find(email) is not ({ Paused: true } or { BacksCiRole: true })
+            if (roster.Find(email) is not ({ IsRotationExcluded: true } or { BacksCiRole: true })
                 && !(state.LatestFor(email)?.CapturedAt >= staleBefore || state.ObservedFor(email)?.CapturedAt >= staleBefore))
             {
                 accounts.Add(email);

@@ -214,7 +214,7 @@ internal sealed partial class RosterFile : IDisposable
         JsonArray accounts = [];
         foreach (RosterEntry entry in snapshot.Roster.Entries)
         {
-            accounts.Add(new JsonObject
+            JsonObject account = new()
             {
                 ["email"] = entry.Email.Value,
                 ["alias"] = entry.Alias,
@@ -226,7 +226,13 @@ internal sealed partial class RosterFile : IDisposable
                 ["apiCreditResetDay"] = entry.ApiCreditResetDay,
                 ["apiCreditExhaustedAt"] = InstantText(entry.ApiCreditExhaustedAt),
                 ["ciRoles"] = new JsonArray([.. entry.CiRoles.Select(RoleToJson)]),
-            });
+            };
+            if (entry.SubscriptionStatus != SubscriptionStatus.Active)
+            {
+                account["subscriptionStatus"] = SubscriptionStatuses.ToWire(entry.SubscriptionStatus);
+            }
+
+            accounts.Add(account);
         }
 
         return Envelope(accounts, snapshot.Metadata);
@@ -273,6 +279,11 @@ internal sealed partial class RosterFile : IDisposable
                 account["acknowledgeSharedBrowserProfile"] = true;
             }
 
+            if (entry.SubscriptionStatus != SubscriptionStatus.Active)
+            {
+                account["subscriptionStatus"] = SubscriptionStatuses.ToWire(entry.SubscriptionStatus);
+            }
+
             accounts.Add(account);
         }
 
@@ -300,6 +311,7 @@ internal sealed partial class RosterFile : IDisposable
             AddStampIfNonZero(entryObj, "deletedBefore", meta.DeletedBefore);
             AddStampIfNonZero(entryObj, "alias", meta.Alias);
             AddStampIfNonZero(entryObj, "paused", meta.Paused);
+            AddStampIfNonZero(entryObj, "subscriptionStatus", meta.SubscriptionStatus);
             AddStampIfNonZero(entryObj, "notes", meta.Notes);
             AddStampIfNonZero(entryObj, "ciTokenGeneratedOn", meta.CiTokenGeneratedOn);
             AddStampIfNonZero(entryObj, "costSettingsConfirmedOn", meta.CostSettingsConfirmedOn);
@@ -466,6 +478,7 @@ internal sealed partial class RosterFile : IDisposable
             CiRoleHalves: halves.ToImmutable())
         {
             DeletedBefore = StampFromJson(obj["deletedBefore"]) ?? FieldStamp.Zero,
+            SubscriptionStatus = StampFromJson(obj["subscriptionStatus"]) ?? FieldStamp.Zero,
         };
     }
 
@@ -588,6 +601,7 @@ internal sealed partial class RosterFile : IDisposable
             CostSettingsConfirmedOn = ParseCiTokenDate(JsonText.NonBlank(entry, "costSettingsConfirmedOn")),
             ApiCreditResetDay = ParseResetDay(entry["apiCreditResetDay"]),
             ApiCreditExhaustedAt = ParseInstant(JsonText.NonBlank(entry, "apiCreditExhaustedAt")),
+            SubscriptionStatus = SubscriptionStatuses.ParseOrDefault(JsonText.NonBlank(entry, "subscriptionStatus")),
         };
     }
 

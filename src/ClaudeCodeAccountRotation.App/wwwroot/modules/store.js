@@ -28,6 +28,8 @@ export const CI_POLICY_RANGES = {
 export const LOCAL_POLICY_RANGES = {
   fiveHourThresholdPercent: { min: 70, max: 99, fallback: 88 },
   sevenDayThresholdPercent: { min: 70, max: 99, fallback: 94 },
+  admitFiveHourMaxPercent: { min: 50, max: 99, fallback: null },
+  admitSevenDayMaxPercent: { min: 50, max: 99, fallback: null },
   activeRefreshIntervalMinutes: ACTIVE_INTERVAL,
   cooldownMinutes: { min: 1, max: 60, fallback: 5 },
 };
@@ -138,6 +140,14 @@ export function parseAutomationPolicy(raw) {
       sevenDayThresholdPercent: policyRange(
         local.sevenDayThresholdPercent,
         LOCAL_POLICY_RANGES.sevenDayThresholdPercent,
+      ),
+      admitFiveHourMaxPercent: policyRange(
+        local.admitFiveHourMaxPercent,
+        LOCAL_POLICY_RANGES.admitFiveHourMaxPercent,
+      ),
+      admitSevenDayMaxPercent: policyRange(
+        local.admitSevenDayMaxPercent,
+        LOCAL_POLICY_RANGES.admitSevenDayMaxPercent,
       ),
       activeRefreshIntervalMinutes: policyRange(
         local.activeRefreshIntervalMinutes,

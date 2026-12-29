@@ -260,7 +260,10 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
                 return;
             }
 
-            advanced = statusline && (held is null || snapshot.Limits.Any(limit => AdvancesWindow(limit, held)));
+            bool exhaustedHeartbeat = held is not null
+                && snapshot.CapturedAt > held.CapturedAt
+                && snapshot.Limits.Any(static limit => limit.Percent >= 100.0);
+            advanced = statusline && (held is null || exhaustedHeartbeat || snapshot.Limits.Any(limit => AdvancesWindow(limit, held)));
             if (held is null || advanced || snapshot.CapturedAt > held.CapturedAt)
             {
                 _observed[snapshot.Account] = snapshot;

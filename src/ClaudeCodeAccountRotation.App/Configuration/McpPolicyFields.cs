@@ -9,7 +9,8 @@ internal static class McpPolicyFields
     public static IReadOnlyList<string> Ci { get; } =
         [.. _shared, "rotateThresholdPercent", "overlapMaxUsedPercent", "staleThresholdMinutes", "burnNowWindowHours"];
 
-    public static IReadOnlyList<string> Local { get; } = [.. _shared, "cooldownMinutes"];
+    public static IReadOnlyList<string> Local { get; } =
+        [.. _shared, "admitFiveHourMaxPercent", "admitSevenDayMaxPercent", "cooldownMinutes"];
 
     public static bool Allows(JsonObject patch) => patch.All(static field => field.Key switch
     {

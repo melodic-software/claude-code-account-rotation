@@ -128,7 +128,7 @@ internal sealed partial class DashboardAssembler
         Dictionary<BurnCandidate, AccountCardView> byCandidate = new(ReferenceEqualityComparer.Instance);
         foreach ((BuiltCard card, AccountCardView shown) in enriched)
         {
-            BurnCandidate candidate = ToBurnCandidate(card, shown, context.CapturedAt, rosterOrder);
+            BurnCandidate candidate = ToBurnCandidate(card, shown, context.CapturedAt, rosterOrder, _quota);
             candidates.Add(candidate);
             byCandidate[candidate] = shown;
         }
@@ -168,7 +168,8 @@ internal sealed partial class DashboardAssembler
         BuiltCard card,
         AccountCardView shown,
         DateTimeOffset capturedAt,
-        Dictionary<AccountEmail, int> rosterOrder)
+        Dictionary<AccountEmail, int> rosterOrder,
+        QuotaState quota)
     {
         bool loginExpired = shown.LoginExpiresAt is DateTimeOffset expiresAt && expiresAt <= capturedAt;
         bool stranded = string.Equals(shown.Refresh.State, Kebab(RefreshOutcomeKind.Stranded), StringComparison.Ordinal);
@@ -177,6 +178,9 @@ internal sealed partial class DashboardAssembler
             && !shown.LoginDead
             && !loginExpired
             && !stranded;
+        RefreshFailureReason refreshFailure = stranded
+            ? RefreshFailureReason.Stranded
+            : quota.OutcomeFor(card.Email)?.EffectiveFailureReason ?? RefreshFailureReason.None;
 
         return new BurnCandidate(
             card.Email,
@@ -190,7 +194,10 @@ internal sealed partial class DashboardAssembler
             HasStoredApiKey: card.Roster?.ConsoleApiKeySetOn is not null,
             ApiCreditExhausted: card.Roster is RosterEntry entry && ApiCreditPool.IsExhausted(entry, capturedAt),
             RosterOrder: rosterOrder.TryGetValue(card.Email, out int order) ? order : int.MaxValue,
-            InUse: shown.IsLive || shown.HeldAway);
+            InUse: shown.IsLive || shown.HeldAway,
+            SubscriptionStatus: card.Roster?.SubscriptionStatus ?? SubscriptionStatus.Active,
+            RefreshFailure: refreshFailure,
+            UsageCapturedAt: shown.Usage.CapturedAt);
     }
 
     private static CiRecommendationsView BuildCiRecommendations(

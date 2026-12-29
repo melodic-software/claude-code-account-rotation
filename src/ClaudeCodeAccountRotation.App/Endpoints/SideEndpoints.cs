@@ -9,6 +9,7 @@ using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.App.Fleet.Sync;
 using ClaudeCodeAccountRotation.App.Observability;
 using ClaudeCodeAccountRotation.App.Quota;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Security;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
@@ -33,6 +34,7 @@ internal static class SideEndpoints
         RouteGroupBuilder mutations = routes.MapGroup("/api").AddEndpointFilter<SameOriginMutationFilter>();
 
         mutations.MapPost("/sides/{side}/accounts/{email}/switch", HandleSideSwitchAsync);
+        mutations.MapPost("/sides/{side}/usage-observation", HandleSideUsageObservation);
 
         mutations.MapPost("/sides/{side}/release", static async (
             string side,
@@ -147,6 +149,79 @@ internal static class SideEndpoints
         ParkedFamilyHandover HandoffService,
         PeerSyncTrigger SyncTrigger,
         AppEventBus EventBus);
+
+    private static IResult HandleSideUsageObservation(
+        string side,
+        JsonElement body,
+        DashboardState state,
+        QuotaState quota)
+    {
+        if (!SideName.IsValidSegment(side))
+        {
+            return Results.BadRequest(new { error = "invalid side name" });
+        }
+
+        if (body.ValueKind != JsonValueKind.Object)
+        {
+            return Results.BadRequest(new { error = "observation body must be a JSON object" });
+        }
+
+        if (JsonInstant.Read(body, "capturedAt") is not DateTimeOffset capturedAt)
+        {
+            return Results.BadRequest(new { error = "capturedAt is required" });
+        }
+
+        string? emailText = ReadText(body, "account");
+        Result<AccountEmail, string> parsedEmail = AccountEmail.Parse(emailText ?? string.Empty);
+        if (parsedEmail.IsFailure)
+        {
+            return Results.BadRequest(new { error = parsedEmail.Error });
+        }
+
+        double? fiveHourPercent = ReadPercent(body, "fiveHourPercent");
+        double? sevenDayPercent = ReadPercent(body, "sevenDayPercent");
+        if (fiveHourPercent is null && sevenDayPercent is null)
+        {
+            return Results.BadRequest(new { error = "at least one usage window percentage is required" });
+        }
+
+        StatuslineSnapshot snapshot = new(
+            capturedAt,
+            ReadText(body, "sessionId"),
+            parsedEmail.Value,
+            fiveHourPercent,
+            JsonInstant.Read(body, "fiveHourResetsAt"),
+            sevenDayPercent,
+            JsonInstant.Read(body, "sevenDayResetsAt"));
+
+        SideName named = new(side);
+        if (state.Read().SidePreSwitchWindows?.GetValueOrDefault(named) is PreSwitchWindows before)
+        {
+            if (before.StillCarriedBy(snapshot))
+            {
+                return Results.Ok(new { accepted = false, reason = "pre_switch_carryover" });
+            }
+
+            state.Publish(current => current.WithoutObservedSidePreSwitchWindows(named, before));
+        }
+
+        quota.RecordObservation(UsageSnapshot.FromStatusline(snapshot, parsedEmail.Value));
+        return Results.Ok(new { accepted = true });
+    }
+
+    private static string? ReadText(JsonElement body, string key) =>
+        body.TryGetProperty(key, out JsonElement element) && element.ValueKind == JsonValueKind.String
+            ? element.GetString()
+            : null;
+
+    private static double? ReadPercent(JsonElement body, string key) =>
+        body.TryGetProperty(key, out JsonElement value)
+        && value.ValueKind == JsonValueKind.Number
+        && value.TryGetDouble(out double parsed)
+        && double.IsFinite(parsed)
+        && parsed is >= 0 and <= 100
+            ? parsed
+            : null;
 
     private static async Task<IResult> HandleSideSwitchAsync(
         string side,

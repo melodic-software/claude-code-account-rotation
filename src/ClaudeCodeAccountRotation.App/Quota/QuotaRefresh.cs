@@ -264,7 +264,11 @@ internal sealed partial class QuotaRefresh
 
     private async Task RecordAlertsAsync(Roster roster, CancellationToken stopping)
     {
-        RosterUsage usage = new(roster, _state.MergedLimitsFor, _timeProvider.GetUtcNow());
+        RosterUsage usage = new(
+            roster,
+            _state.MergedLimitsFor,
+            _timeProvider.GetUtcNow(),
+            email => _state.OutcomeFor(email)?.EffectiveFailureReason ?? RefreshFailureReason.None);
         IReadOnlyList<UsageAlert> alerts = UsageAlerts.Evaluate(usage);
         IReadOnlyList<UsageAlert>? previous = _state.Alerts?.Alerts;
         _state.RecordAlerts(alerts, usage.Now);

@@ -34,6 +34,12 @@ public sealed record RosterEntry(
 
     public DateTimeOffset? ApiCreditExhaustedAt { get; init; }
 
+    public SubscriptionStatus SubscriptionStatus { get; init; } = SubscriptionStatus.Active;
+
+    public bool IsSubscriptionActive => SubscriptionStatus == SubscriptionStatus.Active;
+
+    public bool IsRotationExcluded => Paused || !IsSubscriptionActive;
+
     public CiTokenSecret? CiTokenSecret => CiRoles
         .Where(static assignment => assignment.HasToken)
         .OrderBy(static assignment => assignment.TokenSetOn)
@@ -88,10 +94,12 @@ public sealed record RosterEntry(
             && CostSettingsConfirmedOn == other.CostSettingsConfirmedOn
             && ApiCreditResetDay == other.ApiCreditResetDay
             && ApiCreditExhaustedAt == other.ApiCreditExhaustedAt
+            && SubscriptionStatus == other.SubscriptionStatus
             && CiRoles.SequenceEqual(other.CiRoles));
 
     public override int GetHashCode() =>
         HashCode.Combine(
             HashCode.Combine(Email, Alias, Browser, BrowserProfileDirectory, Paused, Notes, CiTokenGeneratedOn, ConsoleApiKeySetOn),
-            AcknowledgeSharedBrowserProfile);
+            AcknowledgeSharedBrowserProfile,
+            SubscriptionStatus);
 }

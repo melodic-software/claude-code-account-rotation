@@ -90,7 +90,8 @@ internal sealed partial class DashboardAssembler(
             entry.ApiCreditExhaustedAt,
             resetsAt is not null,
             resetsAt,
-            entry.AcknowledgeSharedBrowserProfile);
+            entry.AcknowledgeSharedBrowserProfile,
+            SubscriptionStatuses.ToWire(entry.SubscriptionStatus));
     }
 
     private static CiTokenSecretView? SecretView(CiTokenSecret? secret) => secret?.Scope switch
@@ -171,7 +172,11 @@ internal sealed partial class DashboardAssembler(
             warnings.Add(ExhaustedKeysWarning(autoRotationView.DisabledOrganizations, roster, capturedAt));
         }
 
-        RosterUsage usage = new(roster, _quota.MergedLimitsFor, capturedAt);
+        RosterUsage usage = new(
+            roster,
+            _quota.MergedLimitsFor,
+            capturedAt,
+            email => _quota.OutcomeFor(email)?.EffectiveFailureReason ?? RefreshFailureReason.None);
         IReadOnlyList<UsageAlert> liveAlerts = UsageAlerts.Evaluate(usage);
 
         return new DashboardView(

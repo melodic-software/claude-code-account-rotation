@@ -208,7 +208,8 @@ internal sealed record RosterEntryView(
     DateTimeOffset? ApiCreditExhaustedAt = null,
     bool ApiCreditExhausted = false,
     DateTimeOffset? ApiCreditResetsAt = null,
-    bool AcknowledgeSharedBrowserProfile = false);
+    bool AcknowledgeSharedBrowserProfile = false,
+    string SubscriptionStatus = SubscriptionStatuses.ActiveWire);
 
 internal sealed record CiTokenSecretView(string Name, string? Repository, string? Organization);
 

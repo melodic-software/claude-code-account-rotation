@@ -513,6 +513,18 @@ internal static class ConfigurationValidator
             return $"localAutomation.sevenDayThresholdPercent must be between {LocalAutomationOptions.MinThresholdPercent} and {LocalAutomationOptions.MaxThresholdPercent}";
         }
 
+        if (options.AdmitFiveHourMaxPercent is int admitFiveHour
+            && (admitFiveHour < LocalAutomationOptions.MinAdmitPercent || admitFiveHour > options.FiveHourThresholdPercent))
+        {
+            return $"localAutomation.admitFiveHourMaxPercent must be between {LocalAutomationOptions.MinAdmitPercent} and localAutomation.fiveHourThresholdPercent ({options.FiveHourThresholdPercent})";
+        }
+
+        if (options.AdmitSevenDayMaxPercent is int admitSevenDay
+            && (admitSevenDay < LocalAutomationOptions.MinAdmitPercent || admitSevenDay > options.SevenDayThresholdPercent))
+        {
+            return $"localAutomation.admitSevenDayMaxPercent must be between {LocalAutomationOptions.MinAdmitPercent} and localAutomation.sevenDayThresholdPercent ({options.SevenDayThresholdPercent})";
+        }
+
         if (options.ActiveRefreshIntervalMinutes is < LocalAutomationOptions.MinActiveRefreshIntervalMinutes or > LocalAutomationOptions.MaxActiveRefreshIntervalMinutes)
         {
             return $"localAutomation.activeRefreshIntervalMinutes must be between {LocalAutomationOptions.MinActiveRefreshIntervalMinutes} and {LocalAutomationOptions.MaxActiveRefreshIntervalMinutes}";

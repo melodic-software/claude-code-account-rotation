@@ -23,7 +23,8 @@ public enum RotationSelectionTier
 public sealed record ProactiveSelectionResult(
     AccountEmail? TargetAccount,
     RotationSelectionTier Tier,
-    string Reason)
+    string Reason,
+    bool UsedStaleFallback = false)
 {
     public bool Found => TargetAccount is not null;
 
@@ -37,7 +38,15 @@ public sealed record LocalSelectionRequest(
     int FiveHourThresholdPercent,
     int SevenDayThresholdPercent,
     IReadOnlySet<AccountEmail>? Excluded = null,
-    BurnPolicy? BurnPolicy = null);
+    BurnPolicy? BurnPolicy = null,
+    int? AdmitFiveHourMaxPercent = null,
+    int? AdmitSevenDayMaxPercent = null,
+    TimeSpan? StaleThreshold = null)
+{
+    public int EffectiveAdmitFiveHourMaxPercent => AdmitFiveHourMaxPercent ?? FiveHourThresholdPercent;
+
+    public int EffectiveAdmitSevenDayMaxPercent => AdmitSevenDayMaxPercent ?? SevenDayThresholdPercent;
+}
 
 public sealed record CiSelectionRequest(
     IReadOnlyList<BurnCandidate> Candidates,
@@ -100,10 +109,12 @@ public static class ProactiveRotationPolicy
     public static ProactiveSelectionResult SelectLocalTarget(LocalSelectionRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        int admitFiveHour = request.EffectiveAdmitFiveHourMaxPercent;
+        int admitSevenDay = request.EffectiveAdmitSevenDayMaxPercent;
         BurnPolicy effective = (request.BurnPolicy ?? BurnPolicy.Default) with
         {
-            EligibleFiveHourMaxPercent = request.FiveHourThresholdPercent,
-            EligibleSevenDayMaxPercent = request.SevenDayThresholdPercent,
+            EligibleFiveHourMaxPercent = admitFiveHour,
+            EligibleSevenDayMaxPercent = admitSevenDay,
         };
 
         IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder(
@@ -111,11 +122,14 @@ public static class ProactiveRotationPolicy
             request.ActiveHolders,
             request.Now,
             effective);
+        BurnRankedAccount? staleFallback = null;
         foreach (BurnRankedAccount item in ranked)
         {
             BurnCandidate candidate = item.Candidate;
             if (request.Excluded?.Contains(candidate.Email) == true
                 || candidate.IsPaused
+                || !candidate.IsSubscriptionActive
+                || candidate.HasDisqualifyingRefreshFailure
                 || !candidate.HasCredentials
                 || candidate.CliLoggedOut
                 || item.IsHeldLiveOnOnlineSide
@@ -124,8 +138,14 @@ public static class ProactiveRotationPolicy
                 continue;
             }
 
-            if (EvaluateThreshold(candidate.Limits, request.Now, request.FiveHourThresholdPercent, request.SevenDayThresholdPercent) is not null)
+            if (EvaluateThreshold(candidate.Limits, request.Now, admitFiveHour, admitSevenDay) is not null)
             {
+                continue;
+            }
+
+            if (request.StaleThreshold is TimeSpan staleThreshold && !IsFresh(candidate.UsageCapturedAt, request.Now, staleThreshold))
+            {
+                staleFallback ??= item;
                 continue;
             }
 
@@ -135,11 +155,23 @@ public static class ProactiveRotationPolicy
                 "Selected next disjoint burn-order account below split thresholds.");
         }
 
+        if (staleFallback is not null)
+        {
+            return new ProactiveSelectionResult(
+                staleFallback.Candidate.Email,
+                RotationSelectionTier.DisjointBurnOrder,
+                "Selected next disjoint burn-order stale spare because no fresh spare is available.",
+                UsedStaleFallback: true);
+        }
+
         return new ProactiveSelectionResult(
             TargetAccount: null,
             RotationSelectionTier.None,
             "No eligible disjoint local spare account below configured thresholds is available.");
     }
+
+    private static bool IsFresh(DateTimeOffset? capturedAt, DateTimeOffset now, TimeSpan staleThreshold) =>
+        capturedAt is DateTimeOffset instant && now - instant <= staleThreshold;
 
     public static ProactiveSelectionResult SelectCiTarget(CiSelectionRequest request)
     {
@@ -188,6 +220,8 @@ public static class ProactiveRotationPolicy
             BurnCandidate candidate = item.Candidate;
             if (request.Excluded?.Contains(candidate.Email) == true
                 || candidate.IsPaused
+                || !candidate.IsSubscriptionActive
+                || candidate.HasDisqualifyingRefreshFailure
                 || (request.Needs.CiToken && !candidate.HasStoredCiToken)
                 || (request.Needs.ApiKey && (!candidate.HasStoredApiKey || candidate.ApiCreditExhausted))
                 || item.Standing != AvailabilityStanding.Usable

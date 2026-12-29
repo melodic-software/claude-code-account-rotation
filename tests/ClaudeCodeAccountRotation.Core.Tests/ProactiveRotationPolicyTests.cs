@@ -1,3 +1,4 @@
+using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Routing;
@@ -156,6 +157,149 @@ public sealed class ProactiveRotationPolicyTests
 
         Assert.False(picked.Found);
         Assert.Equal(RotationSelectionTier.None, picked.Tier);
+    }
+
+    [Fact]
+    public void SelectLocalTarget_RespectsHysteresisAdmissionCeilingsBelowExitThresholds()
+    {
+        List<BurnCandidate> candidates =
+        [
+            Candidate("near-exit@example.test", fiveHour: 40, sevenDay: 95, weeklyReset: _now.AddHours(6), order: 0),
+            Candidate("headroom@example.test", fiveHour: 40, sevenDay: 85, weeklyReset: _now.AddHours(24), order: 1),
+        ];
+
+        ProactiveSelectionResult picked = ProactiveRotationPolicy.SelectLocalTarget(
+            new LocalSelectionRequest(
+                candidates,
+                ActiveHolders: [],
+                _now,
+                FiveHourThresholdPercent: 95,
+                SevenDayThresholdPercent: 98,
+                AdmitFiveHourMaxPercent: 88,
+                AdmitSevenDayMaxPercent: 92));
+
+        Assert.True(picked.Found);
+        Assert.Equal(Email("headroom@example.test"), picked.TargetAccount);
+    }
+
+    [Fact]
+    public void SelectLocalTarget_PrefersFreshSpareOverEarlierResetStaleSpareAndFallsBackWhenOnlyStaleExists()
+    {
+        List<BurnCandidate> candidates =
+        [
+            Candidate("stale@example.test", fiveHour: 10, sevenDay: 20, weeklyReset: _now.AddHours(6), order: 0) with
+            {
+                UsageCapturedAt = _now.AddMinutes(-45),
+            },
+            Candidate("fresh@example.test", fiveHour: 10, sevenDay: 20, weeklyReset: _now.AddHours(24), order: 1) with
+            {
+                UsageCapturedAt = _now.AddMinutes(-5),
+            },
+        ];
+
+        ProactiveSelectionResult freshPick = ProactiveRotationPolicy.SelectLocalTarget(
+            new LocalSelectionRequest(
+                candidates,
+                ActiveHolders: [],
+                _now,
+                FiveHourThresholdPercent: 95,
+                SevenDayThresholdPercent: 98,
+                StaleThreshold: TimeSpan.FromMinutes(30)));
+
+        Assert.True(freshPick.Found);
+        Assert.False(freshPick.UsedStaleFallback);
+        Assert.Equal(Email("fresh@example.test"), freshPick.TargetAccount);
+
+        ProactiveSelectionResult staleOnlyPick = ProactiveRotationPolicy.SelectLocalTarget(
+            new LocalSelectionRequest(
+                [candidates[0]],
+                ActiveHolders: [],
+                _now,
+                FiveHourThresholdPercent: 95,
+                SevenDayThresholdPercent: 98,
+                StaleThreshold: TimeSpan.FromMinutes(30)));
+
+        Assert.True(staleOnlyPick.Found);
+        Assert.True(staleOnlyPick.UsedStaleFallback);
+        Assert.Equal(Email("stale@example.test"), staleOnlyPick.TargetAccount);
+    }
+
+    [Fact]
+    public void WeeklyScopedLimitBlocksEntryWithoutTriggeringExit()
+    {
+        UsageLimit scopedFull = new("weekly_scoped", LimitKind.WeeklyScoped, Group: null, 100, "critical", _now.AddDays(2), "Fable", IsActive: true);
+        IReadOnlyList<UsageLimit> limits = [SessionLimit(20), WeeklyLimit(30), scopedFull];
+
+        Assert.Null(ProactiveRotationPolicy.EvaluateThreshold(limits, _now, 95, 98));
+
+        BurnCandidate scopedLimited = new(Email("scoped@example.test"), IsPaused: false, limits, HasCredentials: true);
+        ProactiveSelectionResult picked = ProactiveRotationPolicy.SelectLocalTarget(
+            new LocalSelectionRequest([scopedLimited], ActiveHolders: [], _now, 95, 98));
+
+        Assert.False(picked.Found);
+    }
+
+    [Theory]
+    [InlineData(RefreshFailureReason.ReadFailed)]
+    [InlineData(RefreshFailureReason.LoginDead)]
+    [InlineData(RefreshFailureReason.LoginPresumedDead)]
+    [InlineData(RefreshFailureReason.Stranded)]
+    public void DisqualifyingRefreshFailureExcludesZeroUsageAccountFromLocalCiAndOverlapSelection(RefreshFailureReason failure)
+    {
+        BurnCandidate broken = Candidate("broken@example.test", fiveHour: 0, sevenDay: 0, weeklyReset: _now.AddHours(2), order: 0) with
+        {
+            RefreshFailure = failure,
+        };
+        BurnCandidate healthy = Candidate("healthy@example.test", fiveHour: 40, sevenDay: 50, weeklyReset: _now.AddDays(3), order: 1);
+
+        ProactiveSelectionResult localPick = ProactiveRotationPolicy.SelectLocalTarget(
+            new LocalSelectionRequest([broken, healthy], ActiveHolders: [], _now, 88, 94));
+        Assert.Equal(Email("healthy@example.test"), localPick.TargetAccount);
+
+        ProactiveSelectionResult localExhausted = ProactiveRotationPolicy.SelectLocalTarget(
+            new LocalSelectionRequest([broken], ActiveHolders: [], _now, 88, 94));
+        Assert.False(localExhausted.Found);
+
+        ProactiveSelectionResult ciPick = ProactiveRotationPolicy.SelectCiTarget(
+            new CiSelectionRequest([broken, healthy], ActiveHolders: [], _now, 88, 94, Needs: new CiSecretNeeds(CiToken: true)));
+        Assert.Equal(Email("healthy@example.test"), ciPick.TargetAccount);
+
+        ProactiveSelectionResult overlapExhausted = ProactiveRotationPolicy.SelectCiTarget(
+            new CiSelectionRequest(
+                [broken],
+                ActiveHolders: [new(Email("broken@example.test"), "desk", "wsl", Online: true)],
+                _now,
+                88,
+                94,
+                AvoidLiveHolders: true,
+                AllowOverlapFallback: true,
+                OverlapMaxUsedPercent: 96,
+                Needs: new CiSecretNeeds(CiToken: true),
+                SourceWorstUsedPercent: 100));
+        Assert.False(overlapExhausted.Found);
+    }
+
+    [Theory]
+    [InlineData(SubscriptionStatus.OnHold)]
+    [InlineData(SubscriptionStatus.Canceled)]
+    public void NonActiveSubscriptionStatusIsExcludedFromLocalCiAndBurnNow(SubscriptionStatus status)
+    {
+        BurnCandidate inactive = Candidate("inactive@example.test", fiveHour: 0, sevenDay: 10, weeklyReset: _now.AddHours(2), order: 0) with
+        {
+            SubscriptionStatus = status,
+        };
+        BurnCandidate active = Candidate("active@example.test", fiveHour: 20, sevenDay: 30, weeklyReset: _now.AddDays(3), order: 1);
+
+        IReadOnlyList<BurnRankedAccount> ranked = BurnOrderPlanner.RankBurnOrder([inactive, active], [], _now);
+        Assert.False(ranked.Single(item => item.Candidate.Email == Email("inactive@example.test")).IsBurnNow);
+        Assert.Equal(AvailabilityStanding.Paused, ranked.Single(item => item.Candidate.Email == Email("inactive@example.test")).Standing);
+
+        Assert.Equal(
+            Email("active@example.test"),
+            ProactiveRotationPolicy.SelectLocalTarget(new LocalSelectionRequest([inactive, active], [], _now, 88, 94)).TargetAccount);
+        Assert.Equal(
+            Email("active@example.test"),
+            BurnOrderPlanner.SelectNextCiAccount([inactive, active], [], _now));
     }
 
     [Theory]

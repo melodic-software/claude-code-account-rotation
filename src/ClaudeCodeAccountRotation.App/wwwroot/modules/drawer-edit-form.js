@@ -68,6 +68,19 @@ export function buildEditForm(account, dashboard, api, onSaved, onDirty) {
   });
 
   const NOTES_TEXTAREA_ROWS = 3;
+  const subscriptionStatus = el("select");
+  for (const [value, label] of [
+    ["active", "Active"],
+    ["on_hold", "On hold"],
+    ["canceled", "Canceled"],
+  ]) {
+    const opt = el("option", null, label);
+    opt.value = value;
+    subscriptionStatus.appendChild(opt);
+  }
+  subscriptionStatus.value = account.roster?.subscriptionStatus || "active";
+  labeled(form, "Subscription status", subscriptionStatus);
+
   const notes = el("textarea");
   notes.rows = NOTES_TEXTAREA_ROWS;
   notes.value = account.roster?.notes || "";
@@ -164,6 +177,7 @@ export function buildEditForm(account, dashboard, api, onSaved, onDirty) {
 
   resetBtn = actionButton("Reset", "btn quiet sm", () => {
     fields.reset();
+    subscriptionStatus.value = account.roster?.subscriptionStatus || "active";
     notes.value = account.roster?.notes || "";
     ciToken.value = account.roster?.ciTokenGeneratedOn || "";
     resetDay.value = account.roster?.apiCreditResetDay
@@ -193,6 +207,7 @@ export function buildEditForm(account, dashboard, api, onSaved, onDirty) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const body = fields.read();
+    body.subscriptionStatus = subscriptionStatus.value || "active";
     body.notes = notes.value.trim() || null;
     const date = changedCiTokenDate(account.roster, ciToken.value);
     if (date !== undefined) {

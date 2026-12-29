@@ -123,6 +123,12 @@ internal static partial class RosterEndpoints
             return Results.BadRequest(new { error = acknowledgeSharedBrowserProfile.Error });
         }
 
+        Result<SubscriptionStatus?, string> subscriptionStatus = ParseSubscriptionStatus(body);
+        if (subscriptionStatus.IsFailure)
+        {
+            return Results.BadRequest(new { error = subscriptionStatus.Error });
+        }
+
         (SubscriptionTierVerdict verdict, string? reason) = await JudgeAsync(email, services, cancellationToken);
         if (verdict == SubscriptionTierVerdict.Refused)
         {
@@ -137,7 +143,10 @@ internal static partial class RosterEndpoints
             directory.Value,
             Paused: false,
             Text(body, "notes"),
-            AcknowledgeSharedBrowserProfile: acknowledgeSharedBrowserProfile.Value ?? false);
+            AcknowledgeSharedBrowserProfile: acknowledgeSharedBrowserProfile.Value ?? false)
+        {
+            SubscriptionStatus = subscriptionStatus.Value ?? SubscriptionStatus.Active,
+        };
         bool added = false;
         await services.RosterFile.UpdateAsync(
             roster =>
@@ -442,6 +451,12 @@ internal static partial class RosterEndpoints
             return Results.BadRequest(new { error = acknowledgeSharedBrowserProfile.Error });
         }
 
+        Result<SubscriptionStatus?, string> subscriptionStatus = ParseSubscriptionStatus(body);
+        if (subscriptionStatus.IsFailure)
+        {
+            return Results.BadRequest(new { error = subscriptionStatus.Error });
+        }
+
         RosterEdit edit = new(
             body,
             browser.Value,
@@ -452,7 +467,8 @@ internal static partial class RosterEndpoints
             removeCiRoles.Value,
             apiCreditResetDay.Value,
             apiCreditExhausted.Value,
-            acknowledgeSharedBrowserProfile.Value);
+            acknowledgeSharedBrowserProfile.Value,
+            subscriptionStatus.Value);
         IResult? refusal = null;
         RosterEntry? updated = null;
         DateTimeOffset now = services.Clock.GetUtcNow();
@@ -498,7 +514,8 @@ internal static partial class RosterEndpoints
         IReadOnlyList<CiRole> RemovedCiRoles,
         int? ApiCreditResetDay,
         bool? ApiCreditExhausted,
-        bool? AcknowledgeSharedBrowserProfile)
+        bool? AcknowledgeSharedBrowserProfile,
+        SubscriptionStatus? SubscriptionStatus)
     {
         public bool Names(string property) => Body.ContainsKey(property);
 
@@ -550,6 +567,9 @@ internal static partial class RosterEndpoints
                 ? edit.AcknowledgeSharedBrowserProfile ?? false
                 : existing.AcknowledgeSharedBrowserProfile,
             Paused = Flag(edit.Body, "paused") ?? existing.Paused,
+            SubscriptionStatus = edit.Names("subscriptionStatus")
+                ? edit.SubscriptionStatus ?? SubscriptionStatus.Active
+                : existing.SubscriptionStatus,
             Notes = edit.Names("notes") ? Text(edit.Body, "notes") : existing.Notes,
             CiTokenGeneratedOn = date,
             ApiCreditResetDay = edit.Names("apiCreditResetDay") ? edit.ApiCreditResetDay : existing.ApiCreditResetDay,
@@ -613,6 +633,13 @@ internal static partial class RosterEndpoints
             key,
             "browser must be one of " + string.Join(", ", Enum.GetNames<BrowserFamily>()).ToLowerInvariant(),
             static text => Enum.TryParse(text, ignoreCase: true, out BrowserFamily browser) ? browser : null);
+
+    private static Result<SubscriptionStatus?, string> ParseSubscriptionStatus(JsonObject body) =>
+        ParseOptional<SubscriptionStatus>(
+            body,
+            "subscriptionStatus",
+            "subscriptionStatus must be one of active, on_hold, canceled",
+            SubscriptionStatuses.TryParse);
 
     private static Result<string?, string> ParseProfileDirectory(JsonObject body)
     {

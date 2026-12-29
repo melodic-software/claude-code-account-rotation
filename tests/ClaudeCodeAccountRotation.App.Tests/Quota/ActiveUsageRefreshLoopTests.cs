@@ -88,6 +88,52 @@ public sealed class ActiveUsageRefreshLoopTests
     }
 
     [Fact]
+    public void CandidatesExcludeCanceledAndOnHoldSubscriptionsFromActiveRefresh()
+    {
+        DateTimeOffset now = DateTimeOffset.UnixEpoch.AddDays(1);
+        AccountEmail activeCi = RefreshHarness.Email("active-ci@example.com");
+        AccountEmail canceledCi = RefreshHarness.Email("canceled-ci@example.com");
+        AccountEmail onHoldLive = RefreshHarness.Email("on-hold@example.com");
+        QuotaState state = new();
+        Roster roster = Roster.Empty
+            .With(Role(activeCi, "FIRST", now))
+            .With(Role(canceledCi, "SECOND", now) with { SubscriptionStatus = SubscriptionStatus.Canceled })
+            .With(new RosterEntry(onHoldLive) { SubscriptionStatus = SubscriptionStatus.OnHold });
+
+        IReadOnlySet<AccountEmail> candidates = ActiveUsageRefreshLoop.Candidates(
+            roster,
+            [new FleetHolder(onHoldLive, "a", "wsl")],
+            state,
+            now.AddMinutes(-5),
+            new AutomationSettings(new(ActiveRefreshEnabled: true), new(Enabled: true)));
+
+        candidates.SetEquals([activeCi]).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task BoundarySkewToleranceRefreshesLiveSideCapturedJustAfterPriorTick()
+    {
+        await using var factory = new AppFactory();
+        factory.EditConfiguration(config => config["localAutomation"] = new JsonObject
+        {
+            ["enabled"] = true,
+            ["activeRefreshIntervalMinutes"] = 5,
+        });
+        AccountEmail live = RefreshHarness.Email("live@example.com");
+        await factory.MakeLiveAsync(live.Value, Token);
+        QuotaState state = factory.Services.GetRequiredService<QuotaState>();
+        DateTimeOffset start = factory.Clock.GetUtcNow();
+        state.RecordSnapshot(Observation(live, start.AddSeconds(2)) with { Source = QuotaSource.OnDemandRefresh });
+
+        factory.Clock.Advance(TimeSpan.FromMinutes(5));
+        factory.LiveUsage.Answers.Enqueue(ScriptedLiveUsage.Ok(factory.Clock.GetUtcNow()));
+
+        (await Loop(factory).TryStartAsync(Token)).ShouldBeTrue();
+        await state.CurrentRun.WaitAsync(Token);
+        factory.LiveUsage.Calls.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task LocalOnlyPassExcludesParkedCiRolesEvenWhenTheirLoginIsExpired()
     {
         await using var factory = new AppFactory();

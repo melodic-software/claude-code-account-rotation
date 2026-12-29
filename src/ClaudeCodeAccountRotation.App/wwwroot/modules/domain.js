@@ -355,6 +355,13 @@ function standingSentence(account, chip, at) {
     };
   }
   if (chip === "paused" || account.standing === "paused") {
+    const subStatus = account.roster?.subscriptionStatus;
+    if (subStatus === "canceled") {
+      return { kind: "paused", text: "Canceled" };
+    }
+    if (subStatus === "on_hold") {
+      return { kind: "paused", text: "On hold" };
+    }
     return { kind: "paused", text: "Paused" };
   }
   if (account.standing === "unread") {

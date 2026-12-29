@@ -77,7 +77,7 @@ internal sealed partial class QuotaRefresh
     {
         if (request.ActiveAccounts is { } active)
         {
-            return active.Contains(email) && roster.Find(email) is not { Paused: true };
+            return active.Contains(email) && roster.Find(email) is not { IsRotationExcluded: true };
         }
 
         return request.CiRoles
@@ -110,7 +110,7 @@ internal sealed partial class QuotaRefresh
 
     private Candidate? ClassifyFolderlessAccount(RosterEntry entry, RefreshRequest request, Dictionary<RefreshOutcomeKind, int> summary)
     {
-        if (entry.Paused)
+        if (entry.IsRotationExcluded)
         {
             Record(entry.Email, Outcome(RefreshOutcomeKind.Skipped, RefreshMessages.Paused), summary);
             return null;
@@ -137,7 +137,7 @@ internal sealed partial class QuotaRefresh
         IReadOnlyList<SessionFamilySlotDetail> familySlots = await TokenFamilySlotReader.ReadSlotsAsync(
             profile.Email, profile.FolderPath, hold, _slots, stopping);
         RosterEntry? entry = pass.Roster.Find(profile.Email);
-        bool isPaused = entry is { Paused: true };
+        bool isPaused = entry is { IsRotationExcluded: true };
         bool allowParked = pass.Request.AllowParked(entry is { BacksCiRole: true });
         if (!isPaused && await RefreshableCandidateAsync(profile, familySlots, allowParked, stopping) is Candidate candidate)
         {

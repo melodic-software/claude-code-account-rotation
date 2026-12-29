@@ -235,6 +235,101 @@ public sealed class ProactiveCiFailoverTests
         events.ShouldNotContain(evt => evt.Type == AppEventTypes.FleetExhausted);
     }
 
+    [Fact]
+    public async Task FailedSecretWriteWithOverlapEnabledEmitsZeroOverlapFallbackUsedEvents()
+    {
+        await using var factory = new AppFactory();
+        await ArrangeAsync(factory, allowOverlap: true, sparePercent: 98, livePercent: 40);
+        factory.Secrets.SetError = "write failed";
+
+        SmartRotateResult result = await EvaluateWeeklyAsync(factory);
+        result.Failed.ShouldBe(1);
+        IReadOnlyList<AppEvent> events = factory.Services.GetRequiredService<AppEventBus>().Recent();
+        events.ShouldNotContain(evt => evt.Type == AppEventTypes.OverlapFallbackUsed);
+        events.ShouldContain(evt => evt.Type == AppEventTypes.CiRotationFailed);
+    }
+
+    [Fact]
+    public async Task PartialReadAccessFailureAcrossTwoRolesCountsFailureAndEmitsCiRotationFailed()
+    {
+        await using var factory = new AppFactory();
+        var reader = new ScriptedGhApiReader();
+        InstallCiFakes(factory, reader, new InMemorySecretStore());
+        reader.Respond("orgs/octo/actions/secrets/REVIEWS_CLAUDE_CODE_OAUTH_TOKEN", new JsonObject { ["visibility"] = "all" });
+        using HttpClient client = factory.CreateMutatingClient();
+        await AddAndStoreTokenAsync(client, _current.Value, SetupTokenScript.FakeToken('A', 60));
+        await AddAndStoreTokenAsync(client, _spare.Value, SetupTokenScript.FakeToken('B', 60));
+
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
+        CiRole triage = new("TRIAGE", CiSecretScope.Organization, "octo");
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            roster => roster.With(roster.Find(_current)!.ClaimingToken(reviews, today, now).ClaimingToken(triage, today, now)),
+            Token);
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        quota.RecordSnapshot(WeeklySnapshot(_spare, now, 20, now.AddDays(3)));
+
+        FleetRuntimeConfig runtime = factory.Services.GetRequiredService<FleetRuntimeConfig>();
+        _ = await runtime.UpdateCiAutomationAsync(runtime.CiAutomation with
+        {
+            OAuthCiAutoRotationEnabled = true,
+            RequeueLimitFailedRuns = false,
+            SevenDayThresholdPercent = 94,
+        }, Token);
+
+        SmartRotateResult result = await EvaluateWeeklyAsync(factory);
+        result.RotatedRoles.ShouldBe(["REVIEWS"]);
+        result.SkippedRoles.ShouldContain("TRIAGE");
+        result.Failed.ShouldBe(1);
+        factory.Services.GetRequiredService<AppEventBus>().Recent().ShouldContain(evt =>
+            evt.Type == AppEventTypes.CiRotationFailed && evt.Payload["failed"]!.GetValue<int>() == 1);
+    }
+
+    [Fact]
+    public async Task FlatHundredPercentStatuslineHeartbeatRetriesAfterAutoRetryBackoff()
+    {
+        await using var factory = new AppFactory();
+        await ArrangeAsync(factory, allowOverlap: false, sparePercent: 20, livePercent: 30);
+        FleetRuntimeConfig runtime = factory.Services.GetRequiredService<FleetRuntimeConfig>();
+        (await runtime.UpdateCiAutomationAsync(runtime.CiAutomation with { StatuslineFailoverEnabled = true }, Token)).IsSuccess.ShouldBeTrue();
+
+        QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        DateTimeOffset reset = now.AddDays(1);
+        factory.Secrets.SetError = "transient write error";
+
+        AppEventBus bus = factory.Services.GetRequiredService<AppEventBus>();
+        TaskCompletionSource failedOnce = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource rotated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        bus.RegisterHandler((evt, _) =>
+        {
+            if (evt.Type == AppEventTypes.CiRotationFailed)
+            {
+                failedOnce.TrySetResult();
+            }
+            else if (evt.Type == AppEventTypes.CiRotated)
+            {
+                rotated.TrySetResult();
+            }
+
+            return Task.CompletedTask;
+        });
+
+        UsageSnapshot first = WeeklySnapshot(_current, now, 100, reset) with { Source = QuotaSource.StatuslineSnapshot };
+        quota.RecordObservation(first);
+        await failedOnce.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+
+        factory.Secrets.SetError = null;
+        factory.Clock.Advance(CiFailoverRunner.AutoRetryBackoff + TimeSpan.FromSeconds(2));
+        UsageSnapshot unchangedHeartbeat = WeeklySnapshot(_current, factory.Clock.GetUtcNow(), 100, reset) with { Source = QuotaSource.StatuslineSnapshot };
+        quota.RecordObservation(unchangedHeartbeat);
+
+        await rotated.Task.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        (await factory.Services.GetRequiredService<RosterFile>().ReadAsync(Token)).Find(_spare)!.BacksCiRole.ShouldBeTrue();
+        bus.Recent().Count(evt => evt.Type == AppEventTypes.CiRotated).ShouldBe(1);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

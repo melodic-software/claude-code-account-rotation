@@ -50,6 +50,8 @@ public sealed record RosterEntrySyncMetadata(
 {
     public FieldStamp DeletedBefore { get; init; } = FieldStamp.Zero;
 
+    public FieldStamp SubscriptionStatus { get; init; } = FieldStamp.Zero;
+
     public static RosterEntrySyncMetadata Empty { get; } = new(
         FieldStamp.Zero,
         FieldStamp.Zero,
@@ -66,6 +68,7 @@ public sealed record RosterEntrySyncMetadata(
         || (other is not null
             && CreatedAt == other.CreatedAt
             && DeletedBefore == other.DeletedBefore
+            && SubscriptionStatus == other.SubscriptionStatus
             && Alias == other.Alias
             && Paused == other.Paused
             && Notes == other.Notes
@@ -77,7 +80,7 @@ public sealed record RosterEntrySyncMetadata(
 
     public override int GetHashCode() =>
         HashCode.Combine(
-            HashCode.Combine(CreatedAt, DeletedBefore, Alias, Paused),
+            HashCode.Combine(CreatedAt, DeletedBefore, SubscriptionStatus, Alias, Paused),
             HashCode.Combine(Notes, CiTokenGeneratedOn, CostSettingsConfirmedOn, ApiCreditResetDay, ApiCreditExhaustedAt));
 
     internal static bool DictionaryEquals<TKey, TValue>(
