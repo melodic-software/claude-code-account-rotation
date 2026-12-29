@@ -101,10 +101,9 @@ internal sealed partial class CiFailoverRunner(
             return null;
         }
 
-        string eventType = breach.IsExhausted ? AppEventTypes.CiExhausted : AppEventTypes.CiThresholdHit;
-        if (_latches.TryLatchEvent(account.Value, breach.WindowLabel, breach.ResetsAt, eventType, now))
+        if (_latches.TryLatchEvent(account.Value, breach.WindowLabel, breach.ResetsAt, LimitEventType(breach), now))
         {
-            await PublishLimitEventAsync(eventType, entry, breach, policy, new CiAccountSearch(roster, now), cancellationToken);
+            await PublishLimitEventAsync(entry, breach, policy, new CiAccountSearch(roster, now), cancellationToken);
         }
 
         List<CiRole> autoEligibleRoles = await AutoRotatableRolesAsync(entry, policy, cancellationToken);
@@ -294,8 +293,10 @@ internal sealed partial class CiFailoverRunner(
     private static bool IsRotatableKey(CiRoleAssignment assignment, Func<CiRole, bool> isKeyed) =>
         assignment.HasKey && assignment.Role.KeySecret is not null && isKeyed(assignment.Role);
 
+    private static string LimitEventType(ThresholdBreach limit) =>
+        limit.IsExhausted ? AppEventTypes.CiExhausted : AppEventTypes.CiThresholdHit;
+
     private async Task PublishLimitEventAsync(
-        string eventType,
         RosterEntry entry,
         ThresholdBreach limit,
         CiAutomationOptions policy,
@@ -310,7 +311,7 @@ internal sealed partial class CiFailoverRunner(
                 ConflictPolicy = CiSpareRules.From(policy).Conflict,
             },
             cancellationToken);
-        _ = signals.EventBus.Publish(eventType, new JsonObject
+        _ = signals.EventBus.Publish(LimitEventType(limit), new JsonObject
         {
             ["account"] = entry.Email.Value,
             ["percent"] = limit.Percent,
