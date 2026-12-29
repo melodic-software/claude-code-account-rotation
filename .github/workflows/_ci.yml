@@ -74,7 +74,7 @@ jobs:
   build-and-test:
     name: Build And Test Linux
     needs: detect-changes
-    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') }}
+    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     permissions:
@@ -102,7 +102,7 @@ jobs:
   build-windows:
     name: Build Windows
     needs: detect-changes
-    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') }}
+    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') }}
     runs-on: windows-2025
     timeout-minutes: 15
     permissions:
@@ -132,7 +132,7 @@ jobs:
   test-windows:
     name: "Test Windows (${{ matrix.partition }})"
     needs: [detect-changes, build-windows]
-    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') && needs.build-windows.result == 'success' }}
+    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') && needs.build-windows.result == 'success' }}
     permissions:
       contents: read
     strategy:
