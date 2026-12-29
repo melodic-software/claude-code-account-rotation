@@ -369,10 +369,9 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         LogLoginStarted(session.Email.Value);
     }
 
-    [SuppressMessage("Usage", "VSTHRD003:Avoid awaiting foreign Tasks", Justification = "Awaits the session's Started TaskCompletionSource signaled by the background pump; this host has no SynchronizationContext.")]
     private async Task<Result<LoginSession, string>> SignInSnapshotAsync(ClaudeCliLoginSession session, CancellationToken cancellationToken)
     {
-        await session.Started.Task.WaitForReplyAsync(_replyBudget, _clock, cancellationToken);
+        await LoginChildExtensions.WaitForSignalAsync(session.Started, _replyBudget, _clock, cancellationToken);
         if (session.SignInUrl is null)
         {
             Cancel(session);
@@ -401,7 +400,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
         }
         finally
         {
-            session.Started.TrySetResult();
+            session.MarkStarted();
             session.MarkPumpExited();
         }
     }
@@ -428,7 +427,7 @@ internal sealed partial class ClaudeCliLoginSessionRunner : ILoginSessionRunner,
             if (session.SignInUrl is null && ExtractAuthorizeUrl(seen) is Uri url)
             {
                 session.SignInUrl = SignInUrl.WithLoginHint(url, session.Email);
-                session.Started.TrySetResult();
+                session.MarkStarted();
             }
 
             if (seen.Contains("invalid code", StringComparison.OrdinalIgnoreCase)

@@ -82,7 +82,7 @@ internal sealed class ClaudeCliLoginSession : IDisposable
 
     public string? Message { get; set; }
 
-    public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public CancellationTokenSource Started { get; } = new();
 
     public TaskCompletionSource? Echo { get; set; }
 
@@ -96,6 +96,18 @@ internal sealed class ClaudeCliLoginSession : IDisposable
 
     public static string? Digest(byte[]? credentialFile) =>
         credentialFile is null ? null : Convert.ToHexString(SHA256.HashData(credentialFile));
+
+    public void MarkStarted()
+    {
+        try
+        {
+            Started.Cancel();
+        }
+        catch (ObjectDisposedException exception)
+        {
+            _ = exception;
+        }
+    }
 
     public void MarkPumpExited()
     {
@@ -119,6 +131,7 @@ internal sealed class ClaudeCliLoginSession : IDisposable
         Eviction?.Dispose();
         Child.Dispose();
         Lifetime.Dispose();
+        Started.Dispose();
         PumpExited.Dispose();
     }
 }
