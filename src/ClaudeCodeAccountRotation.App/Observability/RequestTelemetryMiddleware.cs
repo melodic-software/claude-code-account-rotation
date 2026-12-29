@@ -39,7 +39,7 @@ internal sealed partial class RequestTelemetryMiddleware(
         string? actionKey = ReadActionHeader(context.Request);
 
         Activity? priorActivity = Activity.Current;
-        (Activity? activity, bool ownsActivity) = StartRequestActivity(context, method, routePath, rawPath, actionKey, priorActivity);
+        (Activity? activity, bool ownsActivity) = StartRequestActivity(context, routePath, rawPath, actionKey, priorActivity);
 
         bool useMonotonicClock = ReferenceEquals(_clock, TimeProvider.System);
         long startStamp = useMonotonicClock ? Stopwatch.GetTimestamp() : 0L;
@@ -132,12 +132,12 @@ internal sealed partial class RequestTelemetryMiddleware(
 
     private (Activity? Activity, bool OwnsActivity) StartRequestActivity(
         HttpContext context,
-        string method,
         string routePath,
         string rawPath,
         string? actionKey,
         Activity? priorActivity)
     {
+        string method = context.Request.Method;
         string spanName = method + " " + routePath;
         if (IsHttpServerActivity(priorActivity))
         {
