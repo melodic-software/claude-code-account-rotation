@@ -296,8 +296,17 @@ internal sealed partial class CiFailoverRunner
                 [.. group],
                 ci.Writer,
                 ci.Clock,
-                onSet: (item, _) => signals.Telemetry.RecordCiRotation(context.Trigger, item.Role.Prefix),
-                onFailed: (item, _) => LogSmartRotateWriteFailed(item.Role.Prefix, account.Value),
+                onAnswered: (item, _, isSet) =>
+                {
+                    if (isSet)
+                    {
+                        signals.Telemetry.RecordCiRotation(context.Trigger, item.Role.Prefix);
+                    }
+                    else
+                    {
+                        LogSmartRotateWriteFailed(item.Role.Prefix, account.Value);
+                    }
+                },
                 maySend: maySend);
             sent.AddRange(batch.Sent);
             failed.AddRange(batch.Failed);

@@ -318,8 +318,8 @@ public sealed class CiFailoverReviewRegressionTests
         GhActionsRequeuer.MatchLimitIndicator("Upstream returned HTTP 429").ShouldNotBeNull();
         GhActionsRequeuer.MatchLimitIndicator("429 Too Many Requests").ShouldNotBeNull();
 
-        var service = new GhActionsRequeuer(config, reader, rerun, clock, telemetry, NullLogger<GhActionsRequeuer>.Instance);
-        RequeueSummary summary = await service.RequeueLimitFailedRunsAsync(null, null, Token);
+        var service = new GhActionsRequeuer(config, reader, rerun, telemetry, NullLogger<GhActionsRequeuer>.Instance);
+        RequeueSummary summary = await service.RequeueLimitFailedRunsAsync(clock.GetUtcNow(), null, Token);
 
         summary.CandidateRuns.ShouldBe(2);
         summary.RequeuedRuns.Count.ShouldBe(1);

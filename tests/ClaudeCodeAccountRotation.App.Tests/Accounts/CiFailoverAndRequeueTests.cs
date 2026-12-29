@@ -442,8 +442,8 @@ public sealed class CiFailoverAndRequeueTests
         var rerun = new RecordingRerunClient();
         using var telemetry = new AppTelemetry();
 
-        var service = new GhActionsRequeuer(config, reader, rerun, clock, telemetry, NullLogger<GhActionsRequeuer>.Instance);
-        RequeueSummary summary = await service.RequeueLimitFailedRunsAsync(null, null, TestContext.Current.CancellationToken);
+        var service = new GhActionsRequeuer(config, reader, rerun, telemetry, NullLogger<GhActionsRequeuer>.Instance);
+        RequeueSummary summary = await service.RequeueLimitFailedRunsAsync(clock.GetUtcNow(), null, TestContext.Current.CancellationToken);
 
         summary.RateLimited.ShouldBeTrue();
         summary.ScannedRepositories.ShouldBe(1);

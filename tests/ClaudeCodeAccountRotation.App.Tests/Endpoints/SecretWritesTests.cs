@@ -30,8 +30,7 @@ public sealed class SecretWritesTests
             [("first", _first, "v1"), ("second", _second, "v2")],
             writer,
             clock,
-            (item, _) => setLogs.Add(item),
-            (item, _) => failedLogs.Add(item));
+            (item, _, isSet) => (isSet ? setLogs : failedLogs).Add(item));
 
         batch.RateLimited.ShouldBeFalse();
         batch.Sent.Select(static entry => (entry.Item, entry.Secret, entry.SetAt)).ShouldBe([("second", _second, clock.GetUtcNow())]);
@@ -48,14 +47,14 @@ public sealed class SecretWritesTests
     {
         RecordingSecretWriter writer = new() { SetErrorFor = static secret => secret.Name == _second.Secret.Name ? GhSecretWriter.RateLimitMessage : null };
         TestClock clock = new(_now);
+        List<string> setLogs = [];
         List<string> failedLogs = [];
 
         SecretWriteBatch<string> batch = await SecretWrites.SendAsync(
             [("first", _first, "v1"), ("second", _second, "v2"), ("third", _third, "v3")],
             writer,
             clock,
-            static (_, _) => { },
-            (item, _) => failedLogs.Add(item));
+            (item, _, isSet) => (isSet ? setLogs : failedLogs).Add(item));
 
         batch.RateLimited.ShouldBeTrue();
         batch.Sent.Select(static entry => entry.Item).ShouldBe(["first"]);
@@ -65,6 +64,7 @@ public sealed class SecretWritesTests
             "INTAKE_CLAUDE_API_KEY in org octo: " + SecretWrites.RateLimitStop,
         ]);
         writer.Sets.Select(static set => set.Secret.Name).ShouldBe(["PR_UNBLOCK_CLAUDE_API_KEY", "PR_VERIFY_CLAUDE_API_KEY"]);
+        setLogs.ShouldBe(["first"]);
         failedLogs.ShouldBe(["second", "third"]);
     }
 
@@ -77,9 +77,7 @@ public sealed class SecretWritesTests
         SecretWriteBatch<string> batch = await SecretWrites.SendAsync(
             [("first", _first, "v1")],
             writer,
-            clock,
-            static (_, _) => { },
-            static (_, _) => { });
+            clock);
 
         batch.Sent.ShouldBeEmpty();
         SecretWrites.Describe(batch, _account, "Nothing was set.").ShouldBe(

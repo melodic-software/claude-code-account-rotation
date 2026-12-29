@@ -34,8 +34,7 @@ public sealed partial class ApiKeyAutoRotationTests
         ScriptedSecretWriter secretWriter,
         ScriptedVariableWriter variableWriter,
         MemorySecretStore secretStore,
-        TestClock clock,
-        bool withCatalog = false)
+        TestClock clock)
     {
         AppFactory factory = new();
         factory.EditConfiguration(config =>
@@ -47,14 +46,6 @@ public sealed partial class ApiKeyAutoRotationTests
                 ["enabled"] = true,
                 ["pollIntervalMinutes"] = 15,
             };
-            if (withCatalog)
-            {
-                config["laneCatalog"] = new JsonObject
-                {
-                    ["repository"] = "octo/lanes",
-                    ["path"] = "lane-funding.json",
-                };
-            }
         });
         factory.Overrides = services =>
         {
@@ -209,7 +200,12 @@ public sealed partial class ApiKeyAutoRotationTests
         ScriptedVariableWriter variableWriter = new();
         MemorySecretStore secretStore = new();
         TestClock clock = new(new DateTimeOffset(2026, 12, 6, 15, 0, 0, TimeSpan.Zero));
-        await using AppFactory factory = BuildFailClosedFactory(reader, secretWriter, variableWriter, secretStore, clock, withCatalog: true);
+        await using AppFactory factory = BuildFailClosedFactory(reader, secretWriter, variableWriter, secretStore, clock);
+        factory.EditConfiguration(static config => config["laneCatalog"] = new JsonObject
+        {
+            ["repository"] = "octo/lanes",
+            ["path"] = "lane-funding.json",
+        });
         await factory.MakeLiveAsync("live@example.com", Token);
 
         const string catalogJson = """

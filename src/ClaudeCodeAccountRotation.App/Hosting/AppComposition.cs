@@ -393,18 +393,20 @@ internal static partial class AppComposition
         services.AddSingleton(provider => new ApiKeyAutoRotationStateFile(provider.GetRequiredService<SwitchOptions>().AppDataDirectory));
         services.AddSingleton<CiSecretServices>();
         services.AddSingleton<ApiKeyAutoRotationSettings>();
+        services.AddSingleton<ApiKeyAutoRotationMarks>();
         services.AddSingleton<ApiKeyAutoRotator>();
         services.AddSingleton<ICiTokenSessionRunner>(provider => new ClaudeCliSetupTokenRunner(
             setupTokenChild,
-            provider.GetRequiredService<ICiSecretWriter>(),
-            provider.GetRequiredService<RosterFile>(),
+            new CiTokenDelivery(
+                provider.GetRequiredService<ICiSecretWriter>(),
+                provider.GetRequiredService<RosterFile>(),
+                new StoredKeyAccess(
+                    provider.GetRequiredService<ISecretStore>(),
+                    provider.GetRequiredService<CredentialMutationGate>(),
+                    provider.GetRequiredService<KeyCreditMarks>(),
+                    provider.GetRequiredService<SwitchOptions>().MutationGateTimeout)),
             provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<ClaudeCliSetupTokenRunner>>(),
-            storedKeys: new StoredKeyAccess(
-                provider.GetRequiredService<ISecretStore>(),
-                provider.GetRequiredService<CredentialMutationGate>(),
-                provider.GetRequiredService<KeyCreditMarks>(),
-                provider.GetRequiredService<SwitchOptions>().MutationGateTimeout)));
+            provider.GetRequiredService<ILogger<ClaudeCliSetupTokenRunner>>()));
         services.AddSingleton(PlatformSecretStore());
         services.AddSingleton(provider => new LiveOwnerRecord(
             configuration.AppDataDirectory,

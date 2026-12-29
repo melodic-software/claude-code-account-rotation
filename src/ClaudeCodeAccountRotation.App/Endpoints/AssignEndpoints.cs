@@ -51,9 +51,7 @@ internal static partial class AssignEndpoints
         if (parsed.IsSuccess && ParseRow(parsed.Value, body) is { IsSuccess: true } row)
         {
             IResult? delegated = await delegation.TryDelegateSingleAssignAsync(
-                row.Value.Account,
-                row.Value.Token,
-                row.Value.Key,
+                (row.Value.Account, row.Value.Token, row.Value.Key),
                 WithGuardOptions(body, guards.Value),
                 services.LocalAccess,
                 cancellationToken);
@@ -521,8 +519,18 @@ internal static partial class AssignEndpoints
             row.Writes,
             services.Writer,
             services.Clock,
-            (isKey, secret) => LogAssigned(services.Logger, isKey ? "key" : "token", row.Account.Value, secret.Secret.Name),
-            (isKey, secret) => LogAssignFailed(services.Logger, isKey ? "key" : "token", row.Account.Value, secret.Secret.Name));
+            (isKey, secret, isSet) =>
+            {
+                string half = isKey ? "key" : "token";
+                if (isSet)
+                {
+                    LogAssigned(services.Logger, half, row.Account.Value, secret.Secret.Name);
+                }
+                else
+                {
+                    LogAssignFailed(services.Logger, half, row.Account.Value, secret.Secret.Name);
+                }
+            });
 
         return await RecordAsync(row, batch, services);
     }

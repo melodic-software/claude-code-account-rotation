@@ -300,8 +300,17 @@ internal static partial class ApiKeyEndpoints
             writes,
             services.Writer,
             services.Clock,
-            (_, secret) => LogKeyPushed(services.Logger, target.Value, secret.Secret.Name),
-            (_, secret) => LogKeyPushFailed(services.Logger, target.Value, secret.Secret.Name));
+            (_, secret, isSet) =>
+            {
+                if (isSet)
+                {
+                    LogKeyPushed(services.Logger, target.Value, secret.Secret.Name);
+                }
+                else
+                {
+                    LogKeyPushFailed(services.Logger, target.Value, secret.Secret.Name);
+                }
+            });
 
         var today = DateOnly.FromDateTime(services.Clock.GetLocalNow().DateTime);
         string message = SecretWrites.Describe(batch, target, "No key secret was set.");

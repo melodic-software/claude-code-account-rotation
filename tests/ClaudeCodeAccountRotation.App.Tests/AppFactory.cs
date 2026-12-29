@@ -265,14 +265,15 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
             services.Replace(ServiceDescriptor.Singleton<IGhVariableWriter>(Variables));
             services.Replace(ServiceDescriptor.Singleton<ICiTokenSessionRunner>(provider => new ClaudeCliSetupTokenRunner(
                 SetupToken.Start,
-                Secrets,
-                provider.GetRequiredService<RosterFile>(),
+                new CiTokenDelivery(
+                    Secrets,
+                    provider.GetRequiredService<RosterFile>(),
+                    new StoredKeyAccess(
+                        provider.GetRequiredService<ISecretStore>(),
+                        provider.GetRequiredService<CredentialMutationGate>(),
+                        provider.GetRequiredService<KeyCreditMarks>())),
                 Clock,
-                provider.GetRequiredService<ILogger<ClaudeCliSetupTokenRunner>>(),
-                storedKeys: new StoredKeyAccess(
-                    provider.GetRequiredService<ISecretStore>(),
-                    provider.GetRequiredService<CredentialMutationGate>(),
-                    provider.GetRequiredService<KeyCreditMarks>()))));
+                provider.GetRequiredService<ILogger<ClaudeCliSetupTokenRunner>>())));
             Overrides?.Invoke(services);
         });
     }

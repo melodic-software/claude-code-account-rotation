@@ -38,7 +38,7 @@ public sealed class ClaudeCliSetupTokenRunnerRoleTests : IDisposable
             roster => roster.With(new RosterEntry(email) { CiRoles = [new CiRoleAssignment(automations, KeySetOn: keySetOn)] }),
             TestContext.Current.CancellationToken);
         UtcClock clock = new(_now);
-        using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, clock, new RecordingLogger<ClaudeCliSetupTokenRunner>(), TimeSpan.FromSeconds(10));
+        using ClaudeCliSetupTokenRunner runner = new(_script.Start, new CiTokenDelivery(_secrets, _roster), clock, new RecordingLogger<ClaudeCliSetupTokenRunner>(), TimeSpan.FromSeconds(10));
         CiTokenSecret secret = CiTokenSecret.Parse("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", null, "octo").Value;
 
         LoginSession started = (await runner.StartAsync(new CiTokenRequest(email, secret, OrgSecretVisibility.All, []), TestContext.Current.CancellationToken)).Value;
@@ -70,7 +70,7 @@ public sealed class ClaudeCliSetupTokenRunnerRoleTests : IDisposable
                 .With(new RosterEntry(email))
                 .With(new RosterEntry(previous).ClaimingToken(automations, new DateOnly(2026, 1, 1), null).ClaimingToken(reviews, new DateOnly(2026, 1, 1), null)),
             TestContext.Current.CancellationToken);
-        using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, new UtcClock(_now), new RecordingLogger<ClaudeCliSetupTokenRunner>(), TimeSpan.FromSeconds(10));
+        using ClaudeCliSetupTokenRunner runner = new(_script.Start, new CiTokenDelivery(_secrets, _roster), new UtcClock(_now), new RecordingLogger<ClaudeCliSetupTokenRunner>(), TimeSpan.FromSeconds(10));
         CiTokenSecret secret = CiTokenSecret.Parse("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", null, "octo").Value;
 
         LoginSession started = (await runner.StartAsync(new CiTokenRequest(email, secret, OrgSecretVisibility.All, []), TestContext.Current.CancellationToken)).Value;
@@ -92,7 +92,7 @@ public sealed class ClaudeCliSetupTokenRunnerRoleTests : IDisposable
         AccountEmail email = AccountEmail.Parse("ci@example.com").Value;
         await _roster.UpdateAsync(roster => roster.With(new RosterEntry(email)), TestContext.Current.CancellationToken);
         RecordingLogger<ClaudeCliSetupTokenRunner> logger = new();
-        using ClaudeCliSetupTokenRunner runner = new(_script.Start, _secrets, _roster, new UtcClock(_now), logger, TimeSpan.FromSeconds(10));
+        using ClaudeCliSetupTokenRunner runner = new(_script.Start, new CiTokenDelivery(_secrets, _roster), new UtcClock(_now), logger, TimeSpan.FromSeconds(10));
         CiTokenSecret secret = CiTokenSecret.Parse("AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN", null, "octo").Value;
 
         LoginSession started = (await runner.StartAsync(new CiTokenRequest(email, secret, OrgSecretVisibility.All, []), TestContext.Current.CancellationToken)).Value;

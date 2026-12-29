@@ -17,6 +17,8 @@ internal sealed record StoredKeyAccess(
     KeyCreditMarks Marks,
     TimeSpan? GateTimeout = null);
 
+internal sealed record CiTokenDelivery(ICiSecretWriter Secrets, RosterFile Roster, StoredKeyAccess? StoredKeys = null);
+
 internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner, IDisposable
 {
     public static readonly TimeSpan SessionLifetime = TimeSpan.FromMinutes(10);
@@ -62,24 +64,22 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
     public ClaudeCliSetupTokenRunner(
         LoginChildFactory start,
-        ICiSecretWriter secrets,
-        RosterFile roster,
+        CiTokenDelivery delivery,
         TimeProvider clock,
         ILogger<ClaudeCliSetupTokenRunner> logger,
-        TimeSpan? replyBudget = null,
-        StoredKeyAccess? storedKeys = null)
+        TimeSpan? replyBudget = null)
     {
         ArgumentNullException.ThrowIfNull(start);
-        ArgumentNullException.ThrowIfNull(secrets);
-        ArgumentNullException.ThrowIfNull(roster);
+        ArgumentNullException.ThrowIfNull(delivery);
         ArgumentNullException.ThrowIfNull(clock);
         ArgumentNullException.ThrowIfNull(logger);
         _start = start;
-        _secrets = secrets;
-        _roster = roster;
+        _secrets = delivery.Secrets;
+        _roster = delivery.Roster;
         _clock = clock;
         _logger = logger;
         _replyBudget = replyBudget ?? TimeSpan.FromSeconds(30);
+        StoredKeyAccess? storedKeys = delivery.StoredKeys;
         _keys = storedKeys?.Keys ?? new UnavailableSecretStore("no OS store was given to read the key from");
         _gate = storedKeys?.Gate;
         _gateTimeout = storedKeys?.GateTimeout ?? TimeSpan.FromSeconds(10);
@@ -181,7 +181,7 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
                 return Result<Session, string>.Failure(child.Error);
             }
 
-            Session session = new(LoginSessionId.New(), request, configDirectory, child.Value, _clock.GetUtcNow() + SessionLifetime, _clock);
+            Session session = new(LoginSessionId.New(), request, configDirectory, child.Value, _clock);
             _sessions[session.Id.Value] = session;
             session.Pump = Task.Run(() => PumpAsync(session), CancellationToken.None);
             return Result<Session, string>.Success(session);
@@ -679,13 +679,13 @@ internal sealed partial class ClaudeCliSetupTokenRunner : ICiTokenSessionRunner,
 
     private sealed class Session : IDisposable
     {
-        public Session(LoginSessionId id, CiTokenRequest request, string configDirectory, ILoginChild child, DateTimeOffset expiresAt, TimeProvider clock)
+        public Session(LoginSessionId id, CiTokenRequest request, string configDirectory, ILoginChild child, TimeProvider clock)
         {
             Id = id;
             Request = request;
             ConfigDirectory = configDirectory;
             Child = child;
-            ExpiresAt = expiresAt;
+            ExpiresAt = clock.GetUtcNow() + SessionLifetime;
             Lifetime = new CancellationTokenSource(SessionLifetime, clock);
         }
 

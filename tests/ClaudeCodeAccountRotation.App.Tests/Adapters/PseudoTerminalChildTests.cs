@@ -89,7 +89,7 @@ public sealed class PseudoTerminalChildTests : IDisposable
     }
 
     private static ClaudeCliSetupTokenRunner Runner(LoginChildFactory start, RecordingSecretWriter secrets, RosterFile roster, TimeSpan replyBudget) =>
-        new(start, secrets, roster, TimeProvider.System, new RecordingLogger<ClaudeCliSetupTokenRunner>(), replyBudget);
+        new(start, new CiTokenDelivery(secrets, roster), TimeProvider.System, new RecordingLogger<ClaudeCliSetupTokenRunner>(), replyBudget);
 
     private static Task<string> ReadUntilTextAsync(ILoginChild child, string text) =>
         ReadUntilAsync(child, seen => seen.Contains(text, StringComparison.Ordinal), TimeSpan.FromSeconds(30));

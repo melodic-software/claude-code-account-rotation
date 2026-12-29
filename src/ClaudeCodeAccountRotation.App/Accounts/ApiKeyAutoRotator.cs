@@ -1,7 +1,6 @@
 using System.Globalization;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Fleet;
-using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
@@ -32,12 +31,9 @@ internal sealed partial class ApiKeyAutoRotator(
     ApiKeyAutoRotationSettings settings,
     CiSecretServices ci,
     IGhVariableWriter variableWriter,
-    ApiKeyAutoRotationStateFile stateFile,
-    IDesktopNotifier notifier,
-    ILogger<ApiKeyAutoRotator> logger,
-    FleetHolderReader holderReader) : IDisposable
+    ApiKeyAutoRotationMarks marks,
+    ILogger<ApiKeyAutoRotator> logger) : IDisposable
 {
-    private const int FailedStopPassesBeforeNotifying = 2;
     private const string ManualStart = " The tool will not turn API keys back on. Once credit is available, do it by hand.";
 
     private readonly SemaphoreSlim _passGate = new(1, 1);
@@ -54,7 +50,7 @@ internal sealed partial class ApiKeyAutoRotator(
 
     public bool InProgress => _passGate.CurrentCount == 0;
 
-    public ApiKeyAutoRotationSnapshot State => stateFile.Snapshot;
+    public ApiKeyAutoRotationSnapshot State => marks.Snapshot;
 
     public async Task<ApiKeyAutoRotationPassResult> RunPassAsync(CancellationToken cancellationToken)
     {
@@ -240,7 +236,7 @@ internal sealed partial class ApiKeyAutoRotator(
     {
         CiAccountSearch search = new(roster, now)
         {
-            ActiveHolders = await holderReader.ReadActiveHoldersAsync(cancellationToken),
+            ActiveHolders = await ci.Holders.ReadActiveHoldersAsync(cancellationToken),
             ConflictPolicy = CiSpareRules
                 .From(settings.RuntimeConfig?.CiAutomation ?? settings.Configuration.EffectiveCiAutomation)
                 .Conflict,
@@ -330,9 +326,7 @@ internal sealed partial class ApiKeyAutoRotator(
             writes,
             ci.Writer,
             ci.Clock,
-            onSet: static (_, _) => { },
-            onFailed: static (_, _) => { },
-            maySend);
+            maySend: maySend);
         errors.AddRange(batch.Failed);
         if (batch.Sent.Count == 0)
         {
@@ -405,14 +399,14 @@ internal sealed partial class ApiKeyAutoRotator(
             });
         }
 
-        if (now.Value != CostGate.StoppedValueText && stateFile.Snapshot.IsAutoDisabled(organization))
+        if (now.Value != CostGate.StoppedValueText && marks.Snapshot.IsAutoDisabled(organization))
         {
-            await TryUpdateMarksAsync(snapshot => IsUnexpected(now.Value)
+            await marks.TryUpdateAsync(snapshot => IsUnexpected(now.Value)
                 ? snapshot.WithRecordDropped(organization)
                 : snapshot.WithoutAutoDisabled(organization));
         }
 
-        return now.Value == costGate && stateFile.Snapshot.IsAutoDisabled(organization) == ownsDisable
+        return now.Value == costGate && marks.Snapshot.IsAutoDisabled(organization) == ownsDisable
             ? Result<Unit, GhApiFailure>.Success(Unit.Value)
             : Result<Unit, GhApiFailure>.Failure(new GhApiFailure($"{CostGate.Name} was changed during this check.", RateLimited: false));
     }
@@ -457,7 +451,7 @@ internal sealed partial class ApiKeyAutoRotator(
         bool recorded = !running && confirmed;
         if (recorded && !await TrySetAutoDisabledAsync(organization, disabled: true, errors))
         {
-            await TryUpdateMarksAsync(snapshot => snapshot.WithoutAutoDisabled(organization));
+            await marks.TryUpdateAsync(snapshot => snapshot.WithoutAutoDisabled(organization));
             return CostGateWrite.NotWritten;
         }
 
@@ -495,7 +489,7 @@ internal sealed partial class ApiKeyAutoRotator(
         bool disabled,
         List<string> errors)
     {
-        string? failure = await TryUpdateMarksAsync(snapshot => disabled
+        string? failure = await marks.TryUpdateAsync(snapshot => disabled
             ? snapshot.WithAutoDisabled(organization)
             : snapshot.WithoutAutoDisabled(organization));
         if (failure is null)
@@ -505,72 +499,6 @@ internal sealed partial class ApiKeyAutoRotator(
 
         errors.Add($"{organization}: could not persist auto-rotation state ({failure}); {CostGate.Name} was not changed.");
         return false;
-    }
-
-    private async Task NotifyUnexpectedValueOnceAsync(string organization)
-    {
-        if (stateFile.Snapshot.IsUnexpectedValueNotified(organization))
-        {
-            return;
-        }
-
-        await TryUpdateMarksAsync(snapshot => snapshot.WithUnexpectedValueNotified(organization, notified: true));
-        await NotifyBestEffortAsync("API key switch needs fixing", $"{organization}: exhausted keys were not rotated. Set {CostGate.Name} to lowercase true or false.");
-    }
-
-    private async Task CountFailedStopAsync(string organization)
-    {
-        int passes = stateFile.Snapshot.FailedStopPassesFor(organization) + 1;
-        if (passes > FailedStopPassesBeforeNotifying)
-        {
-            return;
-        }
-
-        await TryUpdateMarksAsync(snapshot => snapshot.WithFailedStopPasses(organization, passes));
-        if (passes == FailedStopPassesBeforeNotifying)
-        {
-            await NotifyBestEffortAsync("API keys not disabled", $"{organization}: no credit was left, but {CostGate.Name} could not be turned off in two checks in a row. The tool keeps trying. If there is still no credit, set it to lowercase {CostGate.StoppedValueText} by hand.");
-        }
-    }
-
-    private async Task ForgetFailedStopsAsync(IEnumerable<string> organizations)
-    {
-        foreach (string organization in organizations.Where(name => stateFile.Snapshot.FailedStopPassesFor(name) > 0))
-        {
-            await TryUpdateMarksAsync(snapshot => snapshot.WithFailedStopPasses(organization, passes: 0));
-        }
-    }
-
-    private async Task RecordOutcomeAsync(DateTimeOffset checkedAt, string summary, string? error) =>
-        await TryUpdateMarksAsync(snapshot => snapshot with
-        {
-            LastCheckedAt = checkedAt,
-            LastSummary = summary,
-            LastError = error,
-        });
-
-    private async Task<string?> TryUpdateMarksAsync(Func<ApiKeyAutoRotationSnapshot, ApiKeyAutoRotationSnapshot> change)
-    {
-        try
-        {
-            await stateFile.UpdateAsync(change, CancellationToken.None);
-            return null;
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            string failure = exception.GetType().Name;
-            LogStateWriteFailed(logger, failure);
-            return failure;
-        }
-    }
-
-    private async Task NotifyBestEffortAsync(string title, string body)
-    {
-        Result<Unit, string> shown = await notifier.ShowAsync(title, body, CancellationToken.None);
-        if (shown.IsFailure)
-        {
-            LogNotificationFailed(logger, shown.Error);
-        }
     }
 
     private static DateTimeOffset KeySetCutoff(CiRoleAssignment assignment) =>
@@ -599,10 +527,4 @@ internal sealed partial class ApiKeyAutoRotator(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "API key auto-rotation skipped: {Reason}")]
     private static partial void LogCatalogUnavailable(ILogger logger, string reason);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not persist api-key-auto-rotation.json: {ExceptionType}")]
-    private static partial void LogStateWriteFailed(ILogger logger, string exceptionType);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Desktop notification for API key auto-rotation failed: {Reason}")]
-    private static partial void LogNotificationFailed(ILogger logger, string reason);
 }

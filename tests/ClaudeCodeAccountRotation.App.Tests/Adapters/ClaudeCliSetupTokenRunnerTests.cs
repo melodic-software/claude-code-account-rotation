@@ -36,7 +36,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     private static CiTokenRequest Request(CiTokenSecret? secret = null) => new(Email(Account), secret ?? RepoSecret, null, []);
 
     private ClaudeCliSetupTokenRunner Runner(TimeProvider? clock = null, TimeSpan? replyBudget = null) =>
-        new(_script.Start, _secrets, _roster, clock ?? TimeProvider.System, _logger, replyBudget ?? TimeSpan.FromSeconds(10));
+        new(_script.Start, new CiTokenDelivery(_secrets, _roster), clock ?? TimeProvider.System, _logger, replyBudget ?? TimeSpan.FromSeconds(10));
 
     private static async Task<LoginSession> StartAsync(ClaudeCliSetupTokenRunner runner) =>
         (await runner.StartAsync(Request(), TestContext.Current.CancellationToken)).Value;
@@ -286,7 +286,7 @@ public sealed class ClaudeCliSetupTokenRunnerTests : IDisposable
     {
         await OnRosterAsync();
         using BlockingSecretWriter blocking = new();
-        using ClaudeCliSetupTokenRunner runner = new(_script.Start, blocking, _roster, TimeProvider.System, _logger, TimeSpan.FromSeconds(10));
+        using ClaudeCliSetupTokenRunner runner = new(_script.Start, new CiTokenDelivery(blocking, _roster), TimeProvider.System, _logger, TimeSpan.FromSeconds(10));
         LoginSession started = await StartAsync(runner);
 
         Task<Result<LoginSession, string>> submitting = runner.SubmitCodeAsync(started.Id, "code#state", TestContext.Current.CancellationToken);
