@@ -1,3 +1,4 @@
+using System.Globalization;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -47,17 +48,12 @@ public sealed class ApiCreditPoolTests
     }
 
     [Theory]
-    [InlineData(2026, 2, 1, 31, 2026, 3, 1)]
-    [InlineData(2028, 2, 1, 31, 2028, 3, 1)]
-    [InlineData(2026, 4, 1, 31, 2026, 5, 1)]
-    public void NextResetAfterClampsEndOfMonthDaysAcrossShorterMonths(
-        int year, int month, int day, int resetDay, int expectedYear, int expectedMonth, int expectedDay)
-    {
-        DateTimeOffset exhausted = new(year, month, day, 10, 0, 0, TimeSpan.Zero);
-
-        ApiCreditPool.NextResetAfter(exhausted, resetDay)
-            .ShouldBe(new DateTimeOffset(expectedYear, expectedMonth, expectedDay, 0, 0, 0, TimeSpan.Zero));
-    }
+    [InlineData("2026-02-01T10:00:00Z", "2026-03-01T00:00:00Z")]
+    [InlineData("2028-02-01T10:00:00Z", "2028-03-01T00:00:00Z")]
+    [InlineData("2026-04-01T10:00:00Z", "2026-05-01T00:00:00Z")]
+    public void NextResetAfterClampsEndOfMonthDaysAcrossShorterMonths(string exhaustedAt, string expected) =>
+        ApiCreditPool.NextResetAfter(DateTimeOffset.Parse(exhaustedAt, CultureInfo.InvariantCulture), resetDay: 31)
+            .ShouldBe(DateTimeOffset.Parse(expected, CultureInfo.InvariantCulture));
 
     [Fact]
     public void NextResetAfterFallsBackTo31DaysWhenUnset()
@@ -91,15 +87,16 @@ public sealed class ApiCreditPoolTests
     {
         DateTimeOffset now = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
         RosterEntry valid = EligibleEntry("good@example.com", resetDay: 15);
+        CiAccountSearch search = new(new Roster([valid]), now);
 
-        ApiCreditPool.Evaluate(valid, _extraOff, hasStoredKey: true, now).Eligible.ShouldBeTrue();
-        ApiCreditPool.Evaluate(valid with { Paused = true }, _extraOff, hasStoredKey: true, now).Eligible.ShouldBeFalse();
-        ApiCreditPool.Evaluate(valid with { ConsoleApiKeySetOn = null }, _extraOff, hasStoredKey: true, now).Eligible.ShouldBeFalse();
-        ApiCreditPool.Evaluate(valid, _extraOff, hasStoredKey: false, now).Eligible.ShouldBeFalse();
-        ApiCreditPool.Evaluate(valid with { ApiCreditExhaustedAt = now.AddHours(-1) }, _extraOff, hasStoredKey: true, now).Eligible.ShouldBeFalse();
-        ApiCreditPool.Evaluate(valid with { CostSettingsConfirmedOn = null }, _extraOff, hasStoredKey: true, now).Eligible.ShouldBeFalse();
-        ApiCreditPool.Evaluate(valid, extraUsage: null, hasStoredKey: true, now).Eligible.ShouldBeFalse();
-        ApiCreditPool.Evaluate(valid, _extraOn, hasStoredKey: true, now).Eligible.ShouldBeFalse();
+        ApiCreditPool.Evaluate(valid, _extraOff, hasStoredKey: true, search).Eligible.ShouldBeTrue();
+        ApiCreditPool.Evaluate(valid with { Paused = true }, _extraOff, hasStoredKey: true, search).Eligible.ShouldBeFalse();
+        ApiCreditPool.Evaluate(valid with { ConsoleApiKeySetOn = null }, _extraOff, hasStoredKey: true, search).Eligible.ShouldBeFalse();
+        ApiCreditPool.Evaluate(valid, _extraOff, hasStoredKey: false, search).Eligible.ShouldBeFalse();
+        ApiCreditPool.Evaluate(valid with { ApiCreditExhaustedAt = now.AddHours(-1) }, _extraOff, hasStoredKey: true, search).Eligible.ShouldBeFalse();
+        ApiCreditPool.Evaluate(valid with { CostSettingsConfirmedOn = null }, _extraOff, hasStoredKey: true, search).Eligible.ShouldBeFalse();
+        ApiCreditPool.Evaluate(valid, extraUsage: null, hasStoredKey: true, search).Eligible.ShouldBeFalse();
+        ApiCreditPool.Evaluate(valid, _extraOn, hasStoredKey: true, search).Eligible.ShouldBeFalse();
     }
 
     [Fact]
@@ -120,11 +117,10 @@ public sealed class ApiCreditPoolTests
         ]);
 
         IReadOnlyList<RosterEntry> ranked = ApiCreditPool.RankEligible(
-            roster,
+            new CiAccountSearch(roster, now),
             email => email.Value == "extra-on@example.com" ? _extraOn : _extraOff,
             static _ => true,
-            static _ => true,
-            now);
+            static _ => true);
 
         ranked.Select(static entry => entry.Email.Value).ShouldBe([
             "earliest@example.com",
@@ -134,5 +130,23 @@ public sealed class ApiCreditPoolTests
             "late@example.com",
             "undated@example.com",
         ]);
+    }
+
+    [Fact]
+    public void RankEligibleLeavesOutTheAccountsTheSearchExcludes()
+    {
+        DateTimeOffset now = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+        Roster roster = new([
+            EligibleEntry("first@example.com", resetDay: 8),
+            EligibleEntry("second@example.com", resetDay: 10),
+        ]);
+
+        IReadOnlyList<RosterEntry> ranked = ApiCreditPool.RankEligible(
+            new CiAccountSearch(roster, now) { Excluded = new HashSet<AccountEmail> { roster.Entries[0].Email } },
+            static _ => _extraOff,
+            static _ => true,
+            static _ => true);
+
+        ranked.Select(static entry => entry.Email.Value).ShouldBe(["second@example.com"]);
     }
 }

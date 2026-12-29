@@ -172,7 +172,8 @@ internal sealed partial class DashboardAssembler(
             warnings.Add(ExhaustedKeysWarning(autoRotationView.DisabledOrganizations, roster, capturedAt));
         }
 
-        IReadOnlyList<UsageAlert> liveAlerts = UsageAlerts.Evaluate(roster, _quota.MergedLimitsFor, capturedAt);
+        RosterUsage usage = new(roster, _quota.MergedLimitsFor, capturedAt);
+        IReadOnlyList<UsageAlert> liveAlerts = UsageAlerts.Evaluate(usage);
 
         return new DashboardView(
             new LiveAccountView(liveEmail?.Value, livePair is not null, livePair?.Fingerprint.Sha256Hex[..12]),
@@ -188,7 +189,7 @@ internal sealed partial class DashboardAssembler(
                 alert.Percent,
                 alert.Threshold,
                 alert.Window,
-                UsageAlerts.BestSpare(roster, alert.Account, _quota.MergedLimitsFor, capturedAt, activeFleetHolders, spareRules, requireStoredCiToken: true)?.Value))],
+                UsageAlerts.BestSpare(usage, alert.Account, activeFleetHolders, spareRules, requireStoredCiToken: true)?.Value))],
             capturedAt,
             UsageAlerts.For(LimitKind.WeeklyAll).Ascending,
             _laneCatalog.TokenOnlyPrefixes(_laneCatalog.Snapshot.Catalog),

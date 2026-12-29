@@ -303,10 +303,7 @@ internal static class SandboxComposition
             if (rosterFile is not null)
             {
                 Roster roster = await rosterFile.ReadAsync(cancellationToken);
-                IReadOnlyList<UsageAlert> alerts = UsageAlerts.Evaluate(
-                    roster,
-                    quota.MergedLimitsFor,
-                    now);
+                IReadOnlyList<UsageAlert> alerts = UsageAlerts.Evaluate(new RosterUsage(roster, quota.MergedLimitsFor, now));
                 quota.RecordAlerts(alerts, now);
             }
         }

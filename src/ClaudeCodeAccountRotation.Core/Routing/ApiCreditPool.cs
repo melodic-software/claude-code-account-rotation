@@ -62,18 +62,17 @@ public static class ApiCreditPool
         RosterEntry entry,
         ExtraUsageState? extraUsage,
         bool hasStoredKey,
-        DateTimeOffset now,
-        IEnumerable<FleetHolder>? activeHolders = null,
-        ConflictPolicy conflictPolicy = ConflictPolicy.AvoidLiveHolders)
+        CiAccountSearch search)
     {
         ArgumentNullException.ThrowIfNull(entry);
+        ArgumentNullException.ThrowIfNull(search);
         if (entry.Paused)
         {
             return new ApiCreditCandidate(entry, Eligible: false, "paused");
         }
 
-        if (conflictPolicy == ConflictPolicy.AvoidLiveHolders
-            && BurnOrderPlanner.IsHeldByOnlineHolder(entry.Email, activeHolders))
+        if (search.ConflictPolicy == ConflictPolicy.AvoidLiveHolders
+            && BurnOrderPlanner.IsHeldByOnlineHolder(entry.Email, search.ActiveHolders))
         {
             return new ApiCreditCandidate(entry, Eligible: false, "account is active on an online machine/side");
         }
@@ -83,7 +82,7 @@ public static class ApiCreditPool
             return new ApiCreditCandidate(entry, Eligible: false, "no stored Console API key");
         }
 
-        if (IsExhausted(entry, now))
+        if (IsExhausted(entry, search.Now))
         {
             return new ApiCreditCandidate(entry, Eligible: false, "API credit exhausted");
         }
@@ -107,30 +106,28 @@ public static class ApiCreditPool
     }
 
     public static IReadOnlyList<RosterEntry> RankEligible(
-        Roster roster,
+        CiAccountSearch search,
         Func<AccountEmail, ExtraUsageState?> extraUsageOf,
         Func<AccountEmail, bool> hasStoredKey,
-        Func<CiRole, bool> isKeyed,
-        DateTimeOffset now,
-        IEnumerable<FleetHolder>? activeHolders = null,
-        ConflictPolicy conflictPolicy = ConflictPolicy.AvoidLiveHolders)
+        Func<CiRole, bool> isKeyed)
     {
-        ArgumentNullException.ThrowIfNull(roster);
+        ArgumentNullException.ThrowIfNull(search);
         ArgumentNullException.ThrowIfNull(extraUsageOf);
         ArgumentNullException.ThrowIfNull(hasStoredKey);
         ArgumentNullException.ThrowIfNull(isKeyed);
 
-        IReadOnlySet<AccountEmail>? onlineHolders = conflictPolicy == ConflictPolicy.AvoidLiveHolders
-            ? BurnOrderPlanner.OnlineLiveHolderAccounts(activeHolders)
+        IReadOnlySet<AccountEmail>? onlineHolders = search.ConflictPolicy == ConflictPolicy.AvoidLiveHolders
+            ? BurnOrderPlanner.OnlineLiveHolderAccounts(search.ActiveHolders)
             : null;
 
         return
         [
-            .. roster.Entries
+            .. search.Roster.Entries
                 .Where(entry =>
-                    (onlineHolders is null || !onlineHolders.Contains(entry.Email))
-                    && Evaluate(entry, extraUsageOf(entry.Email), hasStoredKey(entry.Email), now, activeHolders, conflictPolicy).Eligible)
-                .OrderBy(entry => UpcomingResetAt(now, entry.ApiCreditResetDay) ?? DateTimeOffset.MaxValue)
+                    search.Excluded?.Contains(entry.Email) != true
+                    && (onlineHolders is null || !onlineHolders.Contains(entry.Email))
+                    && Evaluate(entry, extraUsageOf(entry.Email), hasStoredKey(entry.Email), search).Eligible)
+                .OrderBy(entry => UpcomingResetAt(search.Now, entry.ApiCreditResetDay) ?? DateTimeOffset.MaxValue)
                 .ThenBy(entry => entry.CiRoles.Count(assignment => assignment.HasKey && isKeyed(assignment.Role)))
                 .ThenBy(static entry => entry.Email.Value, StringComparer.OrdinalIgnoreCase),
         ];

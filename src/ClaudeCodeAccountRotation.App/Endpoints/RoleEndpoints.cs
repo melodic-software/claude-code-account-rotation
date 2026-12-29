@@ -171,7 +171,7 @@ internal static partial class RoleEndpoints
                 otherwise: "nothing was written: " + visibility.Error.Message);
         }
 
-        Result<Unit, GhApiFailure> set = await services.Writer.SetOrganizationVariableAsync(organization, kill.Name, value, visibility.Value, CancellationToken.None);
+        Result<Unit, GhApiFailure> set = await services.Writer.SetOrganizationVariableAsync(organization, kill.Name, IGhVariableWriter.Flag(value), visibility.Value, CancellationToken.None);
         if (set.IsFailure)
         {
             LogKillSwitchNotSet(log, kill.Name, organization, value, set.Error.Message);

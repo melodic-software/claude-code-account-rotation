@@ -181,22 +181,20 @@ public static class BurnOrderPlanner
     public static AccountEmail? SelectNextCiAccount(
         IReadOnlyList<BurnCandidate> accounts,
         IEnumerable<FleetHolder>? activeLocalHolders,
-        IReadOnlySet<AccountEmail>? excluded,
         DateTimeOffset now,
-        BurnPolicy? policy = null,
-        ConflictPolicy conflictPolicy = ConflictPolicy.AvoidLiveHolders,
+        CiSpareRules? rules = null,
         CiSecretNeeds needs = default)
     {
         ArgumentNullException.ThrowIfNull(accounts);
-        BurnPolicy effective = policy ?? BurnPolicy.Default;
+        CiSpareRules effectiveRules = rules ?? new CiSpareRules();
+        BurnPolicy effective = effectiveRules.Burn ?? BurnPolicy.Default;
         IReadOnlySet<AccountEmail> onlineHolders = OnlineLiveHolderAccounts(activeLocalHolders);
 
         List<BurnRankedAccount> eligible = [];
         foreach (BurnCandidate candidate in accounts)
         {
-            if (excluded?.Contains(candidate.Email) == true
-                || !CanBackCi(candidate, needs)
-                || (conflictPolicy == ConflictPolicy.AvoidLiveHolders && IsHeldLive(candidate, onlineHolders)))
+            if (!CanBackCi(candidate, needs)
+                || (effectiveRules.Conflict == ConflictPolicy.AvoidLiveHolders && IsHeldLive(candidate, onlineHolders)))
             {
                 continue;
             }

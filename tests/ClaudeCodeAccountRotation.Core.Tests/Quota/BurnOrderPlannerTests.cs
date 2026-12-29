@@ -106,13 +106,13 @@ public sealed class BurnOrderPlannerTests
 
         BurnCandidate[] all = [desktopWin, desktopWsl, laptopWin, laptopWsl, idleSpare];
 
-        BurnOrderPlanner.SelectNextCiAccount(all, holders, excluded: null, _now)
+        BurnOrderPlanner.SelectNextCiAccount(all, holders, _now)
             .ShouldBe(idleSpare.Email);
 
-        BurnOrderPlanner.SelectNextCiAccount(all, holders, excluded: new HashSet<AccountEmail> { idleSpare.Email }, _now)
+        BurnOrderPlanner.SelectNextCiAccount([desktopWin, desktopWsl, laptopWin, laptopWsl], holders, _now)
             .ShouldBeNull();
 
-        BurnOrderPlanner.SelectNextCiAccount(all, holders, excluded: null, _now, conflictPolicy: ConflictPolicy.AllowOverlap)
+        BurnOrderPlanner.SelectNextCiAccount(all, holders, _now, new CiSpareRules(ConflictPolicy.AllowOverlap))
             .ShouldBe(desktopWin.Email);
     }
 
@@ -131,8 +131,8 @@ public sealed class BurnOrderPlannerTests
         };
         FleetHolder[] holders = [new(liveLocal, "desktop-01", "windows", Online: true, IsLocal: true)];
 
-        UsageAlerts.BestSpare(roster, ci, email => limits[email], _now, holders).ShouldBe(idle);
-        UsageAlerts.BestSpare(roster, ci, email => limits[email], _now, holders, new CiSpareRules(ConflictPolicy.AllowOverlap)).ShouldBe(liveLocal);
+        UsageAlerts.BestSpare(new RosterUsage(roster, email => limits[email], _now), ci, holders).ShouldBe(idle);
+        UsageAlerts.BestSpare(new RosterUsage(roster, email => limits[email], _now), ci, holders, new CiSpareRules(ConflictPolicy.AllowOverlap)).ShouldBe(liveLocal);
     }
 
     [Fact]
@@ -154,26 +154,24 @@ public sealed class BurnOrderPlannerTests
         Roster roster = new([live, idle]);
         FleetHolder[] holders = [new(live.Email, "desktop-01", "wsl", Online: true, IsLocal: true)];
 
-        ApiCreditPool.Evaluate(live, extraOff, hasStoredKey: true, _now, holders).Eligible.ShouldBeFalse();
-        ApiCreditPool.Evaluate(live, extraOff, hasStoredKey: true, _now, holders, ConflictPolicy.AllowOverlap).Eligible.ShouldBeTrue();
+        CiAccountSearch search = new(roster, _now) { ActiveHolders = holders };
+        CiAccountSearch withOverlap = search with { ConflictPolicy = ConflictPolicy.AllowOverlap };
+
+        ApiCreditPool.Evaluate(live, extraOff, hasStoredKey: true, search).Eligible.ShouldBeFalse();
+        ApiCreditPool.Evaluate(live, extraOff, hasStoredKey: true, withOverlap).Eligible.ShouldBeTrue();
 
         IReadOnlyList<RosterEntry> ranked = ApiCreditPool.RankEligible(
-            roster,
+            search,
             _ => extraOff,
             static _ => true,
-            static _ => true,
-            _now,
-            holders);
+            static _ => true);
         ranked.Select(static entry => entry.Email).ShouldBe([idle.Email]);
 
         IReadOnlyList<RosterEntry> rankedWithOverlap = ApiCreditPool.RankEligible(
-            roster,
+            withOverlap,
             _ => extraOff,
             static _ => true,
-            static _ => true,
-            _now,
-            holders,
-            ConflictPolicy.AllowOverlap);
+            static _ => true);
         rankedWithOverlap.Select(static entry => entry.Email).ShouldBe([live.Email, idle.Email]);
     }
 
@@ -209,9 +207,7 @@ public sealed class BurnOrderPlannerTests
         BurnOrderPlanner.SelectNextCiAccount(
             [usable],
             activeLocalHolders: null,
-            excluded: null,
-            _now,
-            conflictPolicy: ConflictPolicy.AvoidLiveHolders)
+            _now)
             .ShouldBe(usable.Email);
     }
 
@@ -236,18 +232,15 @@ public sealed class BurnOrderPlannerTests
         BurnOrderPlanner.SelectNextCiAccount(
             [loggedOut],
             holders,
-            excluded: null,
             _now,
-            conflictPolicy: ConflictPolicy.AvoidLiveHolders,
             needs: new CiSecretNeeds(CiToken: true, ApiKey: true))
             .ShouldBeNull();
 
         BurnOrderPlanner.SelectNextCiAccount(
             [loggedOut],
             holders,
-            excluded: null,
             _now,
-            conflictPolicy: ConflictPolicy.AllowOverlap,
+            new CiSpareRules(ConflictPolicy.AllowOverlap),
             needs: new CiSecretNeeds(CiToken: true, ApiKey: true))
             .ShouldBe(loggedOut.Email);
     }

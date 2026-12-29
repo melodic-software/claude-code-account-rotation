@@ -22,6 +22,8 @@ public sealed record AlertThresholds(decimal WarnAt, decimal CriticalAt)
     public IReadOnlyList<decimal> Ascending => [WarnAt, CriticalAt];
 }
 
+public sealed record RosterUsage(Roster Roster, Func<AccountEmail, IReadOnlyList<UsageLimit>> LimitsOf, DateTimeOffset Now);
+
 public static class UsageAlerts
 {
     public static AlertThresholds FiveHour { get; } = new(50m, 75m);
@@ -30,14 +32,13 @@ public static class UsageAlerts
 
     public static AlertThresholds For(LimitKind kind) => kind == LimitKind.Session ? FiveHour : Weekly;
 
-    public static IReadOnlyList<UsageAlert> Evaluate(Roster roster, Func<AccountEmail, IReadOnlyList<UsageLimit>> limits, DateTimeOffset now)
+    public static IReadOnlyList<UsageAlert> Evaluate(RosterUsage usage)
     {
-        ArgumentNullException.ThrowIfNull(roster);
-        ArgumentNullException.ThrowIfNull(limits);
+        ArgumentNullException.ThrowIfNull(usage);
         List<UsageAlert> alerts = [];
-        foreach (AccountEmail email in roster.Entries.Where(static entry => entry.BacksCiRole).Select(static entry => entry.Email))
+        foreach (AccountEmail email in usage.Roster.Entries.Where(static entry => entry.BacksCiRole).Select(static entry => entry.Email))
         {
-            foreach (UsageLimit limit in Open(limits(email), now))
+            foreach (UsageLimit limit in Open(usage.LimitsOf(email), usage.Now))
             {
                 decimal percent = (decimal)limit.Percent;
                 AlertThresholds thresholds = For(limit.Kind);
@@ -52,31 +53,30 @@ public static class UsageAlerts
     }
 
     public static AccountEmail? BestSpare(
-        Roster roster,
+        RosterUsage usage,
         AccountEmail except,
-        Func<AccountEmail, IReadOnlyList<UsageLimit>> limits,
-        DateTimeOffset now,
         IEnumerable<FleetHolder>? activeLocalHolders = null,
         CiSpareRules? rules = null,
         bool requireStoredCiToken = false)
     {
-        ArgumentNullException.ThrowIfNull(roster);
-        ArgumentNullException.ThrowIfNull(limits);
+        ArgumentNullException.ThrowIfNull(usage);
 
-        List<BurnCandidate> candidates = new(roster.Entries.Count);
-        for (int index = 0; index < roster.Entries.Count; index++)
+        IReadOnlyList<RosterEntry> entries = usage.Roster.Entries;
+        List<BurnCandidate> candidates = new(entries.Count);
+        for (int index = 0; index < entries.Count; index++)
         {
-            RosterEntry entry = roster.Entries[index];
-            candidates.Add(BurnCandidate.From(entry, limits(entry.Email), now, rosterOrder: index));
+            RosterEntry entry = entries[index];
+            if (entry.Email != except)
+            {
+                candidates.Add(BurnCandidate.From(entry, usage.LimitsOf(entry.Email), usage.Now, rosterOrder: index));
+            }
         }
 
         return BurnOrderPlanner.SelectNextCiAccount(
             candidates,
             activeLocalHolders,
-            new HashSet<AccountEmail> { except },
-            now,
-            rules?.Burn,
-            rules?.Conflict ?? ConflictPolicy.AvoidLiveHolders,
+            usage.Now,
+            rules,
             new CiSecretNeeds(CiToken: requireStoredCiToken));
     }
 

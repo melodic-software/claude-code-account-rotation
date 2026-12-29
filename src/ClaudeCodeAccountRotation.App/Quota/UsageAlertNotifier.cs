@@ -7,7 +7,6 @@ using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
-using ClaudeCodeAccountRotation.Core.Quota;
 using ClaudeCodeAccountRotation.Core.Routing;
 using Microsoft.Extensions.Logging;
 
@@ -32,20 +31,18 @@ internal sealed partial class UsageAlertNotifier
 
     public async Task NotifyAsync(
         IReadOnlyList<UsageAlert> alerts,
-        Roster roster,
-        Func<AccountEmail, IReadOnlyList<UsageLimit>> limits,
-        DateTimeOffset now,
+        RosterUsage usage,
         CancellationToken cancellationToken,
         IEnumerable<FleetHolder>? activeHolders = null,
         CiSpareRules? spareRules = null)
     {
-        ArgumentNullException.ThrowIfNull(roster);
+        ArgumentNullException.ThrowIfNull(usage);
         _latch ??= new AlertLatch(await ReadAsync(cancellationToken));
         HashSet<AccountEmail> activeCiAccounts =
         [
-            .. roster.Entries.Where(static entry => entry.BacksCiRole).Select(static entry => entry.Email),
+            .. usage.Roster.Entries.Where(static entry => entry.BacksCiRole).Select(static entry => entry.Email),
         ];
-        IReadOnlyList<UsageAlert> fresh = _latch.Admit(alerts, now, activeCiAccounts, out bool changed);
+        IReadOnlyList<UsageAlert> fresh = _latch.Admit(alerts, usage.Now, activeCiAccounts, out bool changed);
         if (changed)
         {
             try
@@ -66,7 +63,7 @@ internal sealed partial class UsageAlertNotifier
 
         foreach (UsageAlert alert in fresh)
         {
-            (string title, string body) = Text(alert, roster, limits, now, activeHolders, spareRules);
+            (string title, string body) = Text(alert, usage, activeHolders, spareRules);
             Result<Unit, string> shown = await _desktop.ShowAsync(title, body, cancellationToken);
             if (shown.IsFailure)
             {
@@ -77,25 +74,24 @@ internal sealed partial class UsageAlertNotifier
 
     internal static (string Title, string Body) Text(
         UsageAlert alert,
-        Roster roster,
-        Func<AccountEmail, IReadOnlyList<UsageLimit>> limits,
-        DateTimeOffset now,
+        RosterUsage usage,
         IEnumerable<FleetHolder>? activeHolders = null,
         CiSpareRules? spareRules = null)
     {
         ArgumentNullException.ThrowIfNull(alert);
-        ArgumentNullException.ThrowIfNull(roster);
+        ArgumentNullException.ThrowIfNull(usage);
+        Roster roster = usage.Roster;
         RosterEntry? entry = roster.Find(alert.Account);
         string title = Name(entry, alert.Account) + ": " + alert.Window + " usage at " + Percent(alert.Percent);
         StringBuilder body = new();
         IReadOnlyList<string> roles = [.. (entry?.CiRoles ?? []).Select(static assignment => assignment.Role.Name)];
         body.Append(roles.Count == 1 ? "Backs CI role " : "Backs CI roles ").Append(string.Join(", ", roles)).Append(". ");
         body.Append("Past the ").Append(Percent(alert.Threshold)).Append(alert.Level == AlertLevel.Critical ? " critical threshold. " : " warning. ");
-        AccountEmail? spare = UsageAlerts.BestSpare(roster, alert.Account, limits, now, activeHolders, spareRules, requireStoredCiToken: true)
-            ?? UsageAlerts.BestSpare(roster, alert.Account, limits, now, activeHolders, spareRules, requireStoredCiToken: false);
+        AccountEmail? spare = UsageAlerts.BestSpare(usage, alert.Account, activeHolders, spareRules, requireStoredCiToken: true)
+            ?? UsageAlerts.BestSpare(usage, alert.Account, activeHolders, spareRules, requireStoredCiToken: false);
         if (spare is AccountEmail bestSpare)
         {
-            double used = UsageAlerts.Open(limits(bestSpare), now).Max(static limit => limit.Percent);
+            double used = UsageAlerts.Open(usage.LimitsOf(bestSpare), usage.Now).Max(static limit => limit.Percent);
             body.Append("Best spare: ").Append(Name(roster.Find(bestSpare), bestSpare)).Append(" (").Append(Percent((decimal)used)).Append(" used).");
         }
         else

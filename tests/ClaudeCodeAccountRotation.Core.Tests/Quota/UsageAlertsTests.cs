@@ -29,7 +29,7 @@ public sealed class UsageAlertsTests
         new("weekly_scoped", LimitKind.WeeklyScoped, "weekly", percent, null, _weekEnd, model, IsActive: true);
 
     private static IReadOnlyList<UsageAlert> Evaluate(Roster roster, Func<AccountEmail, IReadOnlyList<UsageLimit>> limits) =>
-        UsageAlerts.Evaluate(roster, limits, _now);
+        UsageAlerts.Evaluate(new RosterUsage(roster, limits, _now));
 
     private static IReadOnlyList<UsageAlert> ForCi(params UsageLimit[] limits) =>
         Evaluate(Roster(), email => email == _ci ? limits : []);
@@ -150,7 +150,7 @@ public sealed class UsageAlertsTests
             [high] = [Weekly(20), Session(30)],
         };
 
-        UsageAlerts.BestSpare(roster, _ci, email => limits[email], _now).ShouldBe(high);
+        UsageAlerts.BestSpare(new RosterUsage(roster, email => limits[email], _now), _ci).ShouldBe(high);
     }
 
     [Fact]
@@ -177,12 +177,12 @@ public sealed class UsageAlertsTests
             [busy] = [Weekly(80)],
         };
 
-        UsageAlerts.BestSpare(roster, _ci, email => limits[email], _now).ShouldBe(busy);
+        UsageAlerts.BestSpare(new RosterUsage(roster, email => limits[email], _now), _ci).ShouldBe(busy);
     }
 
     [Fact]
     public void NoSpareWhenNoOtherAccountQualifies() =>
-        UsageAlerts.BestSpare(Roster(), _ci, static _ => [], _now).ShouldBeNull();
+        UsageAlerts.BestSpare(new RosterUsage(Roster(), static _ => [], _now), _ci).ShouldBeNull();
 
     [Fact]
     public void BestSpareCanRequireStoredCiToken()
@@ -202,7 +202,7 @@ public sealed class UsageAlertsTests
             [withToken] = [Weekly(35)],
         };
 
-        UsageAlerts.BestSpare(roster, _ci, email => limits[email], _now, requireStoredCiToken: false).ShouldBe(noToken);
-        UsageAlerts.BestSpare(roster, _ci, email => limits[email], _now, requireStoredCiToken: true).ShouldBe(withToken);
+        UsageAlerts.BestSpare(new RosterUsage(roster, email => limits[email], _now), _ci, requireStoredCiToken: false).ShouldBe(noToken);
+        UsageAlerts.BestSpare(new RosterUsage(roster, email => limits[email], _now), _ci, requireStoredCiToken: true).ShouldBe(withToken);
     }
 }

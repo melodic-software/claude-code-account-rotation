@@ -7,17 +7,11 @@ public sealed record CredentialPair
     private CredentialPair(
         JsonObject raw,
         string accessToken,
-        string refreshToken,
-        DateTimeOffset accessTokenExpiresAt,
-        DateTimeOffset? loginExpiresAt,
-        IReadOnlyList<string> scopes)
+        string refreshToken)
     {
         Raw = raw;
         AccessToken = accessToken;
         RefreshToken = refreshToken;
-        AccessTokenExpiresAt = accessTokenExpiresAt;
-        LoginExpiresAt = loginExpiresAt;
-        Scopes = scopes;
         Fingerprint = RefreshTokenFingerprint.FromRefreshToken(refreshToken);
     }
 
@@ -27,13 +21,13 @@ public sealed record CredentialPair
 
     public string RefreshToken { get; }
 
-    public DateTimeOffset AccessTokenExpiresAt { get; }
+    public DateTimeOffset AccessTokenExpiresAt { get; private init; }
 
-    public DateTimeOffset? LoginExpiresAt { get; }
+    public DateTimeOffset? LoginExpiresAt { get; private init; }
 
     public RefreshTokenFingerprint Fingerprint { get; }
 
-    public IReadOnlyList<string> Scopes { get; }
+    public IReadOnlyList<string> Scopes { get; private init; } = [];
 
     public const string LacksTokensReason = "credential file lacks accessToken or refreshToken";
 
@@ -90,13 +84,12 @@ public sealed record CredentialPair
             }
         }
 
-        return Result<CredentialPair, string>.Success(new CredentialPair(
-            raw,
-            accessToken,
-            refreshToken,
-            DateTimeOffset.FromUnixTimeMilliseconds(expiresAtMilliseconds),
-            loginExpiresAt,
-            scopes));
+        return Result<CredentialPair, string>.Success(new CredentialPair(raw, accessToken, refreshToken)
+        {
+            AccessTokenExpiresAt = DateTimeOffset.FromUnixTimeMilliseconds(expiresAtMilliseconds),
+            LoginExpiresAt = loginExpiresAt,
+            Scopes = scopes,
+        });
     }
 
     public override string ToString() => "CredentialPair(" + Fingerprint.Sha256Hex[..12] + ")";

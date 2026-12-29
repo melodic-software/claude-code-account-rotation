@@ -366,8 +366,8 @@ internal static partial class AutomationEndpoints
         CiAccountSearch search = new(roster, now) { ActiveHolders = holders, ConflictPolicy = spareRules.Conflict };
         AccountEmail? nextCiPick = await failover.SelectNextCiAccountAsync(search with { Excluded = excludeLocal }, cancellationToken)
             ?? (localPick is null ? null : await failover.SelectNextCiAccountAsync(search, cancellationToken))
-            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excludeLocal, now, spareRules.Burn, spareRules.Conflict)
-            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, excluded: null, now, spareRules.Burn, spareRules.Conflict);
+            ?? BurnOrderPlanner.SelectNextCiAccount([.. candidates.Where(candidate => !excludeLocal.Contains(candidate.Email))], holders, now, spareRules)
+            ?? BurnOrderPlanner.SelectNextCiAccount(candidates, holders, now, spareRules);
 
         return Results.Ok(new
         {

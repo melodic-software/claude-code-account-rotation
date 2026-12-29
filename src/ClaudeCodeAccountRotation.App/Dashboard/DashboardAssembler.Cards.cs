@@ -206,18 +206,14 @@ internal sealed partial class DashboardAssembler
             KeyedAccount: BurnOrderPlanner.SelectNextCiAccount(
                 candidates,
                 activeHolders,
-                excluded: null,
                 capturedAt,
-                burnPolicy,
-                conflictPolicy,
+                new CiSpareRules(conflictPolicy, burnPolicy),
                 new CiSecretNeeds(CiToken: true, ApiKey: true))?.Value,
             TokenOnlyAccount: BurnOrderPlanner.SelectNextCiAccount(
                 candidates,
                 activeHolders,
-                excluded: null,
                 capturedAt,
-                burnPolicy,
-                conflictPolicy,
+                new CiSpareRules(conflictPolicy, burnPolicy),
                 new CiSecretNeeds(CiToken: true, ApiKey: false))?.Value);
 
         return new CiRecommendationsView(

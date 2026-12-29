@@ -238,16 +238,19 @@ internal sealed partial class ApiKeyAutoRotator(
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<FleetHolder> activeHolders = await holderReader.ReadActiveHoldersAsync(cancellationToken);
-        ConflictPolicy conflictPolicy = CiSpareRules
-            .From(settings.RuntimeConfig?.CiAutomation ?? settings.Configuration.EffectiveCiAutomation)
-            .Conflict;
+        CiAccountSearch search = new(roster, now)
+        {
+            ActiveHolders = await holderReader.ReadActiveHoldersAsync(cancellationToken),
+            ConflictPolicy = CiSpareRules
+                .From(settings.RuntimeConfig?.CiAutomation ?? settings.Configuration.EffectiveCiAutomation)
+                .Conflict,
+        };
 
         Dictionary<AccountEmail, string> storedKeys = [];
         foreach (RosterEntry entry in roster.Entries)
         {
             ExtraUsageState? extraUsage = ci.Quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
-            if (!ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, now, activeHolders, conflictPolicy).Eligible)
+            if (!ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, search).Eligible)
             {
                 continue;
             }
@@ -260,13 +263,10 @@ internal sealed partial class ApiKeyAutoRotator(
         }
 
         IReadOnlyList<RosterEntry> ranked = ApiCreditPool.RankEligible(
-            roster,
+            search,
             email => ci.Quota.MergedFor(email)?.Merged.ExtraUsage,
             storedKeys.ContainsKey,
-            isKeyed,
-            now,
-            activeHolders,
-            conflictPolicy);
+            isKeyed);
 
         if (ranked.Count == 0)
         {
@@ -464,7 +464,7 @@ internal sealed partial class ApiKeyAutoRotator(
         Result<Unit, GhApiFailure> written = await variableWriter.SetOrganizationVariableAsync(
             organization,
             CostGate.Name,
-            running,
+            IGhVariableWriter.Flag(running),
             visibility.Value,
             CancellationToken.None);
         if (written.IsSuccess ? running : recorded)
