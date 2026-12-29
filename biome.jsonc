@@ -1,6 +1,5 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
-  "extends": ["./.github/standards/biome/biome.json"],
   "overrides": [
     {
       "includes": ["src/ClaudeCodeAccountRotation.App/wwwroot/**"],
