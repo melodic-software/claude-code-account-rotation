@@ -1,27 +1,66 @@
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Fleet;
 using ClaudeCodeAccountRotation.Core;
+using ClaudeCodeAccountRotation.Core.Configuration;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
+using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-internal sealed partial class PeerV2ImportHandler
+internal sealed record PeerV2ImportRuntime(
+    IPeerCrypto Crypto,
+    PeerV2ImportStorage Storage,
+    ClaudeCodeAccountRotationConfiguration Configuration,
+    TimeProvider Clock,
+    FleetRuntimeConfig? RuntimeConfig)
 {
-    private MachineId? LocalMachineId => (_runtimeConfig?.Machine ?? _configuration.Machine)?.Id;
+    public ILogger Logger => Storage.Logger ?? NullLogger.Instance;
+
+    public MachineId? LocalMachineId => (RuntimeConfig?.Machine ?? Configuration.Machine)?.Id;
+
+    public string LiveCredentialPath =>
+        Path.Combine(Path.GetFullPath(Storage.Options.LiveConfigDirectory), FileSystemCredentialPairStore.FileName);
+
+    public string LocalStagingPath =>
+        Path.Combine(Path.GetFullPath(Storage.Options.LiveConfigDirectory), StagedImportCredentialPairStore.StagingFileName);
+
+    public required OAuthRefreshLock RefreshLock { get; init; }
+
+    public required LiveOwnerRecord LiveOwner { get; init; }
+
+    public required PeerV2PendingPatchStore PendingPatchStore { get; init; }
+
+    public required PeerV2ImportReceiptStore ReceiptStore { get; init; }
+
+    public required SemaphoreSlim Sync { get; init; }
+}
+
+internal sealed partial class PeerV2ImportSlots
+{
+    private readonly PeerV2ImportRuntime _runtime;
+    private readonly ILogger _logger;
+
+    public PeerV2ImportSlots(PeerV2ImportRuntime runtime)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        _runtime = runtime;
+        _logger = runtime.Logger;
+    }
 
     public async Task<int> ReconcileUntrackedReceiptHoldersAsync(CancellationToken cancellationToken)
     {
-        if (!IsSharedStoreEnabled() || string.IsNullOrWhiteSpace(_storage.Options.ProfilesRoot))
+        if (!IsSharedStoreEnabled() || string.IsNullOrWhiteSpace(_runtime.Storage.Options.ProfilesRoot))
         {
             return 0;
         }
 
-        Result<List<PeerV2ImportReceipt>, string> loaded = await _receiptStore.ReadAllAsync(cancellationToken);
+        Result<List<PeerV2ImportReceipt>, string> loaded = await _runtime.ReceiptStore.ReadAllAsync(cancellationToken);
         if (loaded.IsFailure || loaded.Value.Count == 0)
         {
             return 0;
@@ -37,13 +76,13 @@ internal sealed partial class PeerV2ImportHandler
             }
         }
 
-        using IDisposable? permit = await _storage.Gate.TryAcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+        using IDisposable? permit = await _runtime.Storage.Gate.TryAcquireAsync(_runtime.Storage.Options.MutationGateTimeout, cancellationToken);
         if (permit is null)
         {
             return 0;
         }
 
-        LocalSlotStores stores = CreateLocalSlotStores(_storage.Options.ProfilesRoot);
+        LocalSlotStores stores = CreateLocalSlotStores(_runtime.Storage.Options.ProfilesRoot);
         int healed = 0;
         foreach (PeerV2ImportReceipt receipt in latestBySide.Values)
         {
@@ -56,9 +95,9 @@ internal sealed partial class PeerV2ImportHandler
         return healed;
     }
 
-    private string? ValidateIncomingProfilePath(AccountEmail incoming)
+    public string? ValidateIncomingProfilePath(AccountEmail incoming)
     {
-        string profilesRoot = _storage.Options.ProfilesRoot;
+        string profilesRoot = _runtime.Storage.Options.ProfilesRoot;
         if (string.IsNullOrWhiteSpace(profilesRoot))
         {
             return null;
@@ -69,11 +108,11 @@ internal sealed partial class PeerV2ImportHandler
         return validated.IsFailure ? validated.Error : null;
     }
 
-    private async Task<SessionFamilyId?> SyncLocalSlotsOnCommitLockedAsync(
+    public async Task<SessionFamilyId?> SyncLocalSlotsOnCommitLockedAsync(
         PeerV2PendingPatch pending,
         RefreshTokenFingerprint effectiveFingerprint)
     {
-        string profilesRoot = _storage.Options.ProfilesRoot;
+        string profilesRoot = _runtime.Storage.Options.ProfilesRoot;
         if (string.IsNullOrWhiteSpace(profilesRoot))
         {
             return null;
@@ -113,11 +152,25 @@ internal sealed partial class PeerV2ImportHandler
         {
             await HolderRecordFile.WriteAsync(
                 slot.SlotPath,
-                new HolderRecord(localSlotSide, effectiveFingerprint, _clock.GetUtcNow(), SessionFamily: slot.FamilyId),
+                new HolderRecord(localSlotSide, effectiveFingerprint, _runtime.Clock.GetUtcNow(), SessionFamily: slot.FamilyId),
                 CancellationToken.None);
         }
 
         return slot.FamilyId;
+    }
+
+    public async Task<(AccountEmail? Email, OAuthAccountBlock? Block)> ResolveLiveIdentityAsync(
+        RefreshTokenFingerprint? liveFingerprint,
+        CancellationToken cancellationToken)
+    {
+        OAuthAccountBlock? stateBlock = await _runtime.Storage.StateFile.ReadAccountBlockAsync(cancellationToken);
+        LiveOwner? owner = await _runtime.LiveOwner.ResolveAsync(liveFingerprint, stateBlock, cancellationToken);
+        if (owner is null)
+        {
+            return (stateBlock?.Email, stateBlock);
+        }
+
+        return (owner.Email, owner.Account ?? (stateBlock?.Email == owner.Email ? stateBlock : null));
     }
 
     private async Task<bool> TryHealSideReceiptLockedAsync(
@@ -140,7 +193,7 @@ internal sealed partial class PeerV2ImportHandler
         }
 
         if (Directory.Exists(accountFolder)
-            && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, localSlotSide, currentFp, LocalMachineId, cancellationToken) is not null)
+            && await SessionFamilyStore.FindHeldSlotForSideAsync(accountFolder, localSlotSide, currentFp, _runtime.LocalMachineId, cancellationToken) is not null)
         {
             return false;
         }
@@ -166,9 +219,9 @@ internal sealed partial class PeerV2ImportHandler
             new HolderRecord(localSlotSide, currentFp, receipt.CompletedAt, SessionFamily: slot.FamilyId),
             CancellationToken.None);
 
-        if (receipt.Side == LocalSideName && liveBlock is not null)
+        if (receipt.Side == PeerV2ImportHandler.LocalSideName && liveBlock is not null)
         {
-            await _liveOwner.WriteAsync(currentFp, receipt.Email, liveBlock, CancellationToken.None, slot.FamilyId);
+            await _runtime.LiveOwner.WriteAsync(currentFp, receipt.Email, liveBlock, CancellationToken.None, slot.FamilyId);
         }
 
         return true;
@@ -178,14 +231,14 @@ internal sealed partial class PeerV2ImportHandler
         SideName side,
         CancellationToken cancellationToken)
     {
-        if (side == LocalSideName)
+        if (side == PeerV2ImportHandler.LocalSideName)
         {
-            CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
+            CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(_runtime.LiveCredentialPath, cancellationToken);
             (AccountEmail? email, OAuthAccountBlock? block) = await ResolveLiveIdentityAsync(livePair?.Fingerprint, cancellationToken);
             return (email, livePair?.Fingerprint, block);
         }
 
-        if (_storage.LocalPeers.For(side) is not Peer child)
+        if (_runtime.Storage.LocalPeers.For(side) is not Peer child)
         {
             return (null, null, null);
         }
@@ -224,7 +277,7 @@ internal sealed partial class PeerV2ImportHandler
             outgoingAccountFolder,
             localSlotSide,
             outgoingFingerprint,
-            LocalMachineId,
+            _runtime.LocalMachineId,
             CancellationToken.None);
         if (heldSlot is null)
         {
@@ -275,7 +328,7 @@ internal sealed partial class PeerV2ImportHandler
             accountFolder,
             localSlotSide,
             incomingFingerprint,
-            LocalMachineId,
+            _runtime.LocalMachineId,
             CancellationToken.None);
         if (existingHeld is not null)
         {
@@ -300,7 +353,7 @@ internal sealed partial class PeerV2ImportHandler
         while (MultiSessionPolicy.AllocateNextFamilyId(reservedIds) is { IsSuccess: true } nextFamily)
         {
             string nextSlotPath = SessionFamilyStore.SlotPathFor(accountFolder, nextFamily.Value);
-            if (_storage.Logins?.IsRunningAgainst(nextSlotPath) == true
+            if (_runtime.Storage.Logins?.IsRunningAgainst(nextSlotPath) == true
                 || DirectoryLinks.ProfileOrSessionSlot(stores.ProfilesRoot, nextSlotPath).IsFailure)
             {
                 reservedIds.Add(nextFamily.Value);
@@ -316,9 +369,9 @@ internal sealed partial class PeerV2ImportHandler
 
     private async Task<WindowsHold> ReadWindowsHoldForSlotAllocationAsync(ProfileFolderStore profileStore)
     {
-        CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, CancellationToken.None);
-        OAuthAccountBlock? stateBlock = await _storage.StateFile.ReadAccountBlockAsync(CancellationToken.None);
-        return await new WindowsHoldResolver(profileStore, _liveOwner, LocalMachineId)
+        CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(_runtime.LiveCredentialPath, CancellationToken.None);
+        OAuthAccountBlock? stateBlock = await _runtime.Storage.StateFile.ReadAccountBlockAsync(CancellationToken.None);
+        return await new WindowsHoldResolver(profileStore, _runtime.LiveOwner, _runtime.LocalMachineId)
             .ResolveAsync(stateBlock, livePair?.Fingerprint, CancellationToken.None);
     }
 
@@ -331,7 +384,7 @@ internal sealed partial class PeerV2ImportHandler
     {
         if (ProfileFolderStore.HasCredentials(slotPath)
             || familyStore.HasTransitFile(slotPath)
-            || _storage.Logins?.IsRunningAgainst(slotPath) == true)
+            || _runtime.Storage.Logins?.IsRunningAgainst(slotPath) == true)
         {
             return false;
         }
@@ -349,10 +402,10 @@ internal sealed partial class PeerV2ImportHandler
     }
 
     private bool IsSharedStoreEnabled() =>
-        _configuration.SharedStore || _configuration.RemotePeers is { Count: > 0 };
+        _runtime.Configuration.SharedStore || _runtime.Configuration.RemotePeers is { Count: > 0 };
 
     private static SideName LocalSlotSideFor(SideName targetSide) =>
-        targetSide == LocalSideName ? SideName.Windows : targetSide;
+        targetSide == PeerV2ImportHandler.LocalSideName ? SideName.Windows : targetSide;
 
     private static LocalSlotStores CreateLocalSlotStores(string profilesRoot) =>
         new(

@@ -9,9 +9,12 @@ using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
-internal sealed partial class PeerSynchronizer
+internal sealed partial class PeerRemoteHolderReconciler(
+    PeerLocalTelemetrySources localSources,
+    TimeProvider clock,
+    ILogger logger)
 {
-    private async Task<DateTimeOffset?> CaptureRemoteHolderObservationBoundAsync(
+    public async Task<DateTimeOffset?> CaptureObservationBoundAsync(
         MachineId machine,
         CancellationToken cancellationToken)
     {
@@ -19,7 +22,7 @@ internal sealed partial class PeerSynchronizer
         {
             return await HasOpenRemoteSwitchForAsync(machine, cancellationToken)
                 ? null
-                : _clock.GetUtcNow();
+                : clock.GetUtcNow();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -28,7 +31,7 @@ internal sealed partial class PeerSynchronizer
         }
     }
 
-    private async Task ReconcileRemoteHoldersAsync(
+    public async Task ReconcileAsync(
         PeerTelemetrySnapshot snapshot,
         DateTimeOffset observedNotBefore,
         CancellationToken cancellationToken)
@@ -38,7 +41,7 @@ internal sealed partial class PeerSynchronizer
             return;
         }
 
-        string profilesRoot = _localSources.SwitchOptions.ProfilesRoot;
+        string profilesRoot = localSources.SwitchOptions.ProfilesRoot;
         if (string.IsNullOrWhiteSpace(profilesRoot) || !Directory.Exists(profilesRoot))
         {
             return;
@@ -49,7 +52,7 @@ internal sealed partial class PeerSynchronizer
             return;
         }
 
-        using IDisposable? permit = await _localSources.Gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
+        using IDisposable? permit = await localSources.Gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
         if (permit is null)
         {
             return;
@@ -66,7 +69,7 @@ internal sealed partial class PeerSynchronizer
     private async Task<bool> HasOpenRemoteSwitchForAsync(
         MachineId machine,
         CancellationToken cancellationToken) =>
-        await _localSources.RemoteJournal.ReadOpenAsync(cancellationToken) is RemoteSwitchJournalEntry open
+        await localSources.RemoteJournal.ReadOpenAsync(cancellationToken) is RemoteSwitchJournalEntry open
         && open.Target.Machine == machine;
 
     private async Task DropStaleRemoteHoldersLockedAsync(
@@ -113,10 +116,10 @@ internal sealed partial class PeerSynchronizer
             await HolderRecordFile.DeleteAsync(slotPath, CancellationToken.None);
             if (!familyId.IsDefault && Directory.Exists(slotPath) && !Directory.EnumerateFileSystemEntries(slotPath).Any())
             {
-                _ = _localSources.SessionFamilies.DeleteIdleFamily(accountFolder, familyId);
+                _ = localSources.SessionFamilies.DeleteIdleFamily(accountFolder, familyId);
             }
 
-            if (_logger.IsEnabled(LogLevel.Information))
+            if (logger.IsEnabled(LogLevel.Information))
             {
                 PeerSideTelemetry? reportedSide = FindReportedSide(snapshot, record.Side);
                 string sanitizedLive = SanitizeRemoteAccountForLog(reportedSide?.LiveAccount);
@@ -138,8 +141,8 @@ internal sealed partial class PeerSynchronizer
         CancellationToken cancellationToken)
     {
         if (File.Exists(Path.Combine(slotPath, FileSystemCredentialPairStore.FileName))
-            || _localSources.SessionFamilies.HasTransitFile(slotPath)
-            || _localSources.Logins.IsRunningAgainst(slotPath))
+            || localSources.SessionFamilies.HasTransitFile(slotPath)
+            || localSources.Logins.IsRunningAgainst(slotPath))
         {
             return null;
         }

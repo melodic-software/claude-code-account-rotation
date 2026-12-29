@@ -1,4 +1,5 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Quota.State;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
@@ -10,28 +11,33 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
-internal sealed partial class PeerSynchronizer
+internal sealed class PeerLocalTelemetryBuilder(
+    FleetRuntimeConfig runtimeConfig,
+    RosterFile rosterFile,
+    QuotaState quota,
+    PeerLocalTelemetrySources localSources,
+    TimeProvider clock)
 {
-    public async Task<PeerTelemetrySnapshot> BuildLocalTelemetryAsync(CancellationToken cancellationToken)
+    public async Task<PeerTelemetrySnapshot> BuildAsync(CancellationToken cancellationToken)
     {
-        DateTimeOffset now = _clock.GetUtcNow();
-        MachineConfiguration machine = _runtimeConfig.Machine;
-        Roster roster = await _rosterFile.ReadAsync(cancellationToken);
+        DateTimeOffset now = clock.GetUtcNow();
+        MachineConfiguration machine = runtimeConfig.Machine;
+        Roster roster = await rosterFile.ReadAsync(cancellationToken);
 
-        OAuthAccountBlock? stateBlock = await _localSources.StateFile.ReadAccountBlockAsync(cancellationToken);
-        CredentialPair? livePair = await _localSources.Pairs.TryReadLiveAsync(cancellationToken);
-        LiveOwnerRecord ownerRecord = new(_localSources.SwitchOptions.AppDataDirectory, _clock, NullLogger.Instance);
+        OAuthAccountBlock? stateBlock = await localSources.StateFile.ReadAccountBlockAsync(cancellationToken);
+        CredentialPair? livePair = await localSources.Pairs.TryReadLiveAsync(cancellationToken);
+        LiveOwnerRecord ownerRecord = new(localSources.SwitchOptions.AppDataDirectory, clock, NullLogger.Instance);
         LiveOwner? resolvedOwner = livePair is null
             ? null
             : await ownerRecord.ResolveAsync(livePair.Fingerprint, stateBlock, cancellationToken);
         AccountEmail? liveEmail = resolvedOwner?.Email ?? stateBlock?.Email;
-        WindowsHold liveHold = await new WindowsHoldResolver(_localSources.Profiles, ownerRecord, _localSources.Slots.LocalMachine)
+        WindowsHold liveHold = await new WindowsHoldResolver(localSources.Profiles, ownerRecord, localSources.Slots.LocalMachine)
             .WithFamilyAsync(new WindowsHold(stateBlock?.Email, livePair?.Fingerprint), resolvedOwner, cancellationToken);
 
         List<ChildSideReading> childSides = await ReadChildSidesAsync(cancellationToken);
         SessionFamilySelector.PullContext context = new(
-            new(_localSources.Pairs, _localSources.Recovery, _localSources.Logins, _quota, now),
-            _localSources.SessionFamilies,
+            new(localSources.Pairs, localSources.Recovery, localSources.Logins, quota, now),
+            localSources.SessionFamilies,
             LiveFingerprints(livePair, childSides));
         FamilyAccounts families = await ReadFamilyAccountsAsync(roster, liveHold, context, cancellationToken);
         string? localLogin = livePair is null ? null : liveEmail?.Value;
@@ -43,13 +49,13 @@ internal sealed partial class PeerSynchronizer
             .Distinct(StringComparer.OrdinalIgnoreCase);
 
         PeerApiKeyAutoRotationSummary autoRotation = new(
-            _runtimeConfig.ApiKeyAutoRotationEnabled,
-            _runtimeConfig.ApiKeyAutoRotationPollIntervalMinutes,
-            _localSources.AutoRotationState.Snapshot.LastCheckedAt);
+            runtimeConfig.ApiKeyAutoRotationEnabled,
+            runtimeConfig.ApiKeyAutoRotationPollIntervalMinutes,
+            localSources.AutoRotationState.Snapshot.LastCheckedAt);
 
         return new PeerTelemetrySnapshot(
             machine.Id,
-            _runtimeConfig.DashboardMachineLabel,
+            runtimeConfig.DashboardMachineLabel,
             Online: true,
             LastSeenAt: now,
             LastSyncedAt: now,
@@ -91,7 +97,7 @@ internal sealed partial class PeerSynchronizer
     private async Task<List<ChildSideReading>> ReadChildSidesAsync(CancellationToken cancellationToken)
     {
         List<ChildSideReading> readings = [];
-        foreach (Peer child in _localSources.LocalPeers.All)
+        foreach (Peer child in localSources.LocalPeers.All)
         {
             using var childCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             childCts.CancelAfter(TimeSpan.FromSeconds(2));
@@ -137,7 +143,7 @@ internal sealed partial class PeerSynchronizer
         SessionFamilySelector.PullContext context,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<ParkedProfile> parkedProfiles = await _localSources.Profiles.ListAsync(cancellationToken);
+        IReadOnlyList<ParkedProfile> parkedProfiles = await localSources.Profiles.ListAsync(cancellationToken);
         HashSet<AccountEmail> emails =
         [
             .. parkedProfiles.Select(static profile => profile.Email),
@@ -147,7 +153,7 @@ internal sealed partial class PeerSynchronizer
         HashSet<string> pullable = new(StringComparer.OrdinalIgnoreCase);
         foreach (AccountEmail email in emails)
         {
-            string accountFolder = _localSources.Profiles.FolderPathFor(email);
+            string accountFolder = localSources.Profiles.FolderPathFor(email);
             if (!Directory.Exists(accountFolder))
             {
                 continue;
@@ -157,7 +163,7 @@ internal sealed partial class PeerSynchronizer
                 email,
                 accountFolder,
                 liveHold,
-                _localSources.Slots,
+                localSources.Slots,
                 cancellationToken);
             foreach (SessionFamilySlotDetail slot in slots)
             {

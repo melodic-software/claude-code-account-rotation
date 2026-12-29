@@ -4,12 +4,12 @@ using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.Core.Fleet;
 
-public static partial class RosterCrDT
+internal static class RosterCrDTStamps
 {
     public static readonly TimeSpan MaxFutureSkew = TimeSpan.FromMinutes(5);
 
     [Flags]
-    private enum RejectedRemoteFields
+    internal enum RejectedRemoteFields
     {
         None = 0,
         Alias = 1 << 0,
@@ -22,15 +22,15 @@ public static partial class RosterCrDT
         SubscriptionStatus = 1 << 7,
     }
 
-    private static DateTimeOffset MaxAllowedTimestamp(DateTimeOffset now) =>
+    internal static DateTimeOffset MaxAllowedTimestamp(DateTimeOffset now) =>
         DateTimeOffset.MaxValue - now <= MaxFutureSkew
             ? DateTimeOffset.MaxValue
             : now + MaxFutureSkew;
 
-    private static bool IsFutureStamp(FieldStamp stamp, DateTimeOffset maxAllowed) =>
+    internal static bool IsFutureStamp(FieldStamp stamp, DateTimeOffset maxAllowed) =>
         !stamp.IsZero && stamp.UpdatedAt > maxAllowed;
 
-    private static ImmutableDictionary<AccountEmail, AccountTombstone> FilterFutureTombstones(
+    internal static ImmutableDictionary<AccountEmail, AccountTombstone> FilterFutureTombstones(
         ImmutableDictionary<AccountEmail, AccountTombstone> tombstones,
         DateTimeOffset maxAllowed)
     {
@@ -54,7 +54,7 @@ public static partial class RosterCrDT
         return retained.ToImmutable();
     }
 
-    private static (RosterEntry? Entry, RosterEntrySyncMetadata Metadata, RejectedRemoteFields Rejected) SanitizeRemoteAccount(
+    internal static (RosterEntry? Entry, RosterEntrySyncMetadata Metadata, RejectedRemoteFields Rejected) SanitizeRemoteAccount(
         RosterEntry? remoteEntry,
         RosterEntrySyncMetadata remoteMeta,
         DateTimeOffset maxAllowed)
@@ -177,7 +177,7 @@ public static partial class RosterCrDT
         return (default, FieldStamp.Zero);
     }
 
-    private static (string? Value, FieldStamp Stamp) MergeString(
+    internal static (string? Value, FieldStamp Stamp) MergeString(
         string? localValue,
         FieldStamp localStamp,
         string? remoteValue,
@@ -209,7 +209,7 @@ public static partial class RosterCrDT
             : (localValue, localStamp);
     }
 
-    private static (bool Value, FieldStamp Stamp) MergeBool(
+    internal static (bool Value, FieldStamp Stamp) MergeBool(
         bool localValue,
         FieldStamp localStamp,
         bool remoteValue,
@@ -229,7 +229,7 @@ public static partial class RosterCrDT
         return (localValue || remoteValue, localStamp);
     }
 
-    private static (SubscriptionStatus Value, FieldStamp Stamp) MergeSubscriptionStatus(
+    internal static (SubscriptionStatus Value, FieldStamp Stamp) MergeSubscriptionStatus(
         SubscriptionStatus localValue,
         FieldStamp localStamp,
         SubscriptionStatus remoteValue,
@@ -249,7 +249,7 @@ public static partial class RosterCrDT
         return ((SubscriptionStatus)Math.Max((int)localValue, (int)remoteValue), localStamp);
     }
 
-    private static (T? Value, FieldStamp Stamp) MergeNullable<T>(
+    internal static (T? Value, FieldStamp Stamp) MergeNullable<T>(
         T? localValue,
         FieldStamp localStamp,
         T? remoteValue,
@@ -282,7 +282,7 @@ public static partial class RosterCrDT
             : (localValue, localStamp);
     }
 
-    private static FieldStamp ResolveEffectiveDeletion(
+    internal static FieldStamp ResolveEffectiveDeletion(
         AccountTombstone? tombstone,
         FieldStamp localDeletedBefore,
         FieldStamp remoteDeletedBefore,
@@ -302,7 +302,7 @@ public static partial class RosterCrDT
         return effective;
     }
 
-    private static FieldStamp ResolveCreatedAt(
+    internal static FieldStamp ResolveCreatedAt(
         RosterEntry? localEntry,
         RosterEntrySyncMetadata localMeta,
         RosterEntry? remoteEntry,
@@ -316,10 +316,10 @@ public static partial class RosterCrDT
         return localEntry is null ? remoteMeta.CreatedAt : localMeta.CreatedAt;
     }
 
-    private static FieldStamp MaxStamp(FieldStamp left, FieldStamp right) =>
+    internal static FieldStamp MaxStamp(FieldStamp left, FieldStamp right) =>
         right > left ? right : left;
 
-    private static void KeepNewest(
+    internal static void KeepNewest(
         ImmutableDictionary<CiRoleHalfKey, FieldStamp>.Builder target,
         CiRoleHalfKey key,
         FieldStamp stamp)
@@ -330,6 +330,6 @@ public static partial class RosterCrDT
         }
     }
 
-    private static FieldStamp LiveStamp(ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp> stamps, CiRoleHalfKey key) =>
+    internal static FieldStamp LiveStamp(ImmutableDictionary<CiRoleHalfKey, CiRoleHalfStamp> stamps, CiRoleHalfKey key) =>
         stamps.TryGetValue(key, out CiRoleHalfStamp halfStamp) && !halfStamp.IsDeleted ? halfStamp.Stamp : FieldStamp.Zero;
 }

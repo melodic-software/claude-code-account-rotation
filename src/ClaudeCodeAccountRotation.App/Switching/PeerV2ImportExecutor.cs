@@ -16,22 +16,30 @@ using ImportAnswerResult = ClaudeCodeAccountRotation.Core.Result<
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-internal sealed partial class PeerV2ImportHandler
+internal sealed class PeerV2ImportExecutor
 {
-    private sealed record IncomingImport(
-        MachineId Caller,
-        AccountEmail Email,
-        SideName TargetSide,
-        Peer? Child,
-        RefreshTokenFingerprint Fingerprint,
-        SealedPeerPayload Credentials,
-        JsonObject? Account);
+    private readonly PeerV2ImportRuntime _runtime;
+    private readonly PeerV2ImportSlots _slots;
+    private readonly PeerV2ImportSession _session;
 
-    public async Task<Result<PeerV2Protocol.PeerV2ImportAnswerView, string>> ImportAsync(
+    public PeerV2ImportExecutor(
+        PeerV2ImportRuntime runtime,
+        PeerV2ImportSlots slots,
+        PeerV2ImportSession session)
+    {
+        ArgumentNullException.ThrowIfNull(runtime);
+        ArgumentNullException.ThrowIfNull(slots);
+        ArgumentNullException.ThrowIfNull(session);
+        _runtime = runtime;
+        _slots = slots;
+        _session = session;
+    }
+
+    public async Task<ImportAnswerResult> ImportAsync(
         MachineId caller,
         PeerV2Protocol.PeerV2ImportRequestBody body,
-        CancellationToken cancellationToken,
-        TimeSpan? commitBudget = null)
+        TimeSpan requestedBudget,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(body);
         Result<IncomingImport, string> parsed = ParseImport(caller, body);
@@ -41,12 +49,12 @@ internal sealed partial class PeerV2ImportHandler
         }
 
         IncomingImport incoming = parsed.Value;
-        await _sync.WaitAsync(cancellationToken);
+        await _runtime.Sync.WaitAsync(cancellationToken);
         ITimer? timerToArm = null;
-        TimeSpan effectiveBudget = EffectiveCommitBudget(commitBudget, incoming.Child);
+        TimeSpan effectiveBudget = EffectiveCommitBudget(requestedBudget, incoming.Child);
         try
         {
-            if (GetActive() is not null)
+            if (_session.GetActive() is not null)
             {
                 return ImportAnswerResult.Failure("another peer import is already in flight");
             }
@@ -59,25 +67,34 @@ internal sealed partial class PeerV2ImportHandler
             ImportAnswerResult answer = await UnsealAndImportLockedAsync(incoming, effectiveBudget, cancellationToken);
             if (answer.IsSuccess)
             {
-                timerToArm = GetActive()?.TimeoutTimer;
+                timerToArm = _session.GetActive()?.TimeoutTimer;
             }
 
             return answer;
         }
         finally
         {
-            _sync.Release();
+            _runtime.Sync.Release();
             _ = timerToArm?.Change(effectiveBudget, Timeout.InfiniteTimeSpan);
         }
     }
 
-    private TimeSpan EffectiveCommitBudget(TimeSpan? requested, Peer? child)
+    private sealed record IncomingImport(
+        MachineId Caller,
+        AccountEmail Email,
+        SideName TargetSide,
+        RefreshTokenFingerprint Fingerprint,
+        SealedPeerPayload Credentials)
     {
-        TimeSpan budget = requested is { Ticks: > 0 } custom ? custom : CommitBudget;
-        return child is not null && budget > FollowerImport.DefaultCommitBudget
+        public Peer? Child { get; init; }
+
+        public JsonObject? Account { get; init; }
+    }
+
+    private static TimeSpan EffectiveCommitBudget(TimeSpan budget, Peer? child) =>
+        child is not null && budget > FollowerImport.DefaultCommitBudget
             ? FollowerImport.DefaultCommitBudget
             : budget;
-    }
 
     private Result<IncomingImport, string> ParseImport(MachineId caller, PeerV2Protocol.PeerV2ImportRequestBody body)
     {
@@ -92,16 +109,16 @@ internal sealed partial class PeerV2ImportHandler
             return Result<IncomingImport, string>.Failure("fingerprint is required");
         }
 
-        if (ValidateIncomingAccountBlock(body.Account, email.Value) is string accountRefusal)
+        if (PeerV2ImportSession.ValidateIncomingAccountBlock(body.Account, email.Value) is string accountRefusal)
         {
             return Result<IncomingImport, string>.Failure(accountRefusal);
         }
 
-        SideName targetSide = ResolveTargetSide(body.TargetSide);
-        Peer? child = _storage.LocalPeers.For(targetSide);
-        if (child is null && targetSide != LocalSideName)
+        SideName targetSide = PeerV2ImportHandler.ResolveTargetSide(body.TargetSide);
+        Peer? child = _runtime.Storage.LocalPeers.For(targetSide);
+        if (child is null && targetSide != PeerV2ImportHandler.LocalSideName)
         {
-            return Result<IncomingImport, string>.Failure(UnknownTargetSide(targetSide));
+            return Result<IncomingImport, string>.Failure(PeerV2ImportHandler.UnknownTargetSide(targetSide));
         }
 
         Result<SealedPeerPayload, string> credentials = PeerV2Protocol.FromWire(body.SealedCredentials);
@@ -111,46 +128,45 @@ internal sealed partial class PeerV2ImportHandler
                 caller,
                 email.Value,
                 targetSide,
-                child,
                 new RefreshTokenFingerprint(body.Fingerprint.Trim()),
-                credentials.Value,
-                body.Account));
+                credentials.Value)
+            {
+                Child = child,
+                Account = body.Account,
+            });
     }
-
-    private static string UnknownTargetSide(SideName side) =>
-        "unknown target side '" + side.Value + "' on this machine";
 
     private async Task<ImportAnswerResult?> EarlierImportAnswerLockedAsync(IncomingImport incoming, CancellationToken cancellationToken)
     {
-        if (await LoadPendingPatchLockedAsync() is PeerV2PendingPatch pending)
+        if (await _session.LoadPendingPatchLockedAsync() is PeerV2PendingPatch pending)
         {
-            PendingPatchRecovery recovery = await RecoverPendingPatchWithGateLockedAsync(pending);
+            PendingPatchRecovery recovery = await _session.RecoverPendingPatchWithGateLockedAsync(pending);
             if (recovery.Error is string recoveryError)
             {
                 return ImportAnswerResult.Failure(recoveryError);
             }
 
             if (recovery.Completed is CompletedImport recovered
-                && MatchesCompleted(recovered, incoming.Caller, incoming.Email, incoming.TargetSide)
+                && PeerV2ImportSession.MatchesCompleted(recovered, incoming.Caller, incoming.Email, incoming.TargetSide)
                 && (recovered.IncomingFingerprint == incoming.Fingerprint || pending.IncomingFingerprint == incoming.Fingerprint))
             {
                 return ImportAnswerResult.Success(recovered.ToImportAnswer());
             }
         }
 
-        if (_lastCompleted is not CompletedImport done
-            || !MatchesCompleted(done, incoming.Caller, incoming.Email, incoming.TargetSide)
+        if (_session.LastCompleted is not CompletedImport done
+            || !PeerV2ImportSession.MatchesCompleted(done, incoming.Caller, incoming.Email, incoming.TargetSide)
             || done.IncomingFingerprint != incoming.Fingerprint)
         {
             return null;
         }
 
-        if (await IsLastCompletedStillLiveAsync(done, cancellationToken))
+        if (await _session.IsLastCompletedStillLiveAsync(done, cancellationToken))
         {
             return ImportAnswerResult.Success(done.ToImportAnswer());
         }
 
-        _lastCompleted = null;
+        _session.ClearLastCompleted();
         return null;
     }
 
@@ -160,7 +176,7 @@ internal sealed partial class PeerV2ImportHandler
         CancellationToken cancellationToken)
     {
         byte[] importAad = PeerV2Protocol.ImportAad(incoming.Email.Value, incoming.TargetSide.Value, incoming.Fingerprint.Sha256Hex);
-        Result<ReadOnlyMemory<byte>, string> unsealed = _crypto.Unseal(incoming.Credentials, incoming.Caller, importAad);
+        Result<ReadOnlyMemory<byte>, string> unsealed = _runtime.Crypto.Unseal(incoming.Credentials, incoming.Caller, importAad);
         if (unsealed.IsFailure)
         {
             return ImportAnswerResult.Failure("could not unseal incoming credentials: " + unsealed.Error);
@@ -170,18 +186,18 @@ internal sealed partial class PeerV2ImportHandler
         CryptographicOperations.ZeroMemory(MemoryMarshal.AsMemory(unsealed.Value).Span);
         try
         {
-            Result<CredentialPair, string> parsedPair = ParseAndVerifyPair(plaintext, incoming.Fingerprint);
+            Result<CredentialPair, string> parsedPair = PeerV2ImportSession.ParseAndVerifyPair(plaintext, incoming.Fingerprint);
             if (parsedPair.IsFailure)
             {
                 return ImportAnswerResult.Failure(parsedPair.Error);
             }
 
-            if (ValidateIncomingProfilePath(incoming.Email) is string pathRefusal)
+            if (_slots.ValidateIncomingProfilePath(incoming.Email) is string pathRefusal)
             {
                 return ImportAnswerResult.Failure(pathRefusal);
             }
 
-            Result<Unit, string> removed = await _receiptStore.RemoveAsync(
+            Result<Unit, string> removed = await _runtime.ReceiptStore.RemoveAsync(
                 incoming.Caller, incoming.Email, incoming.TargetSide, incoming.Fingerprint, cancellationToken);
             if (removed.IsFailure)
             {
@@ -205,7 +221,7 @@ internal sealed partial class PeerV2ImportHandler
 
     private async Task<string?> ManagedPolicyRefusalAsync(CancellationToken cancellationToken)
     {
-        if (_storage.PolicyReader is not ManagedLoginPolicyReader policyReader)
+        if (_runtime.Storage.PolicyReader is not ManagedLoginPolicyReader policyReader)
         {
             return null;
         }
@@ -229,7 +245,7 @@ internal sealed partial class PeerV2ImportHandler
         IAsyncDisposable? refreshLock = null;
         try
         {
-            permit = await _storage.Gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
+            permit = await _runtime.Storage.Gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
             if (permit is null)
             {
                 return ImportAnswerResult.Failure("another credential change is in progress");
@@ -240,14 +256,14 @@ internal sealed partial class PeerV2ImportHandler
                 return ImportAnswerResult.Failure(policyRefusal);
             }
 
-            if (await new SwitchJournal(_storage.Options.AppDataDirectory).ReadOpenAsync(cancellationToken) is not null)
+            if (await new SwitchJournal(_runtime.Storage.Options.AppDataDirectory).ReadOpenAsync(cancellationToken) is not null)
             {
                 return ImportAnswerResult.Failure(
                     "an unreconciled local switch journal is open; refusing peer import until resolved");
             }
 
             Result<IAsyncDisposable, string> acquiredLock =
-                await _refreshLock.AcquireAsync(_storage.Options.RefreshLockWaitBound, cancellationToken);
+                await _runtime.RefreshLock.AcquireAsync(_runtime.Storage.Options.RefreshLockWaitBound, cancellationToken);
             if (acquiredLock.IsFailure)
             {
                 return ImportAnswerResult.Failure(acquiredLock.Error);
@@ -255,15 +271,19 @@ internal sealed partial class PeerV2ImportHandler
 
             refreshLock = acquiredLock.Value;
 
-            Result<Unit, string> staged = await WriteAndVerifyOwnerOnlyAsync(LocalStagingPath, envelope.Plaintext, envelope.IncomingFingerprint, cancellationToken);
+            Result<Unit, string> staged = await PeerV2ImportSession.WriteAndVerifyOwnerOnlyAsync(
+                _runtime.LocalStagingPath,
+                envelope.Plaintext,
+                envelope.IncomingFingerprint,
+                cancellationToken);
             if (staged.IsFailure)
             {
                 return ImportAnswerResult.Failure(staged.Error);
             }
 
-            CredentialPair? outgoingPair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
+            CredentialPair? outgoingPair = await StagedImportCredentialPairStore.ReadFreshAsync(_runtime.LiveCredentialPath, cancellationToken);
             (AccountEmail? outgoingEmail, OAuthAccountBlock? outgoingBlock) =
-                await ResolveLiveIdentityAsync(outgoingPair?.Fingerprint, cancellationToken);
+                await _slots.ResolveLiveIdentityAsync(outgoingPair?.Fingerprint, cancellationToken);
             PeerV2Protocol.SealedPayloadWire? sealedExport = null;
 
             if (outgoingPair is not null)
@@ -271,10 +291,10 @@ internal sealed partial class PeerV2ImportHandler
                 string outgoingLabel = outgoingEmail?.Value ?? envelope.Email.Value;
                 byte[] exportAad = PeerV2Protocol.ExportAad(outgoingLabel, envelope.TargetSide.Value, outgoingPair.Fingerprint.Sha256Hex);
                 Result<PeerV2Protocol.SealedPayloadWire, string> sealedResult =
-                    await SealExportAsync(LiveCredentialPath, envelope.Caller, exportAad, cancellationToken);
+                    await _session.SealExportAsync(_runtime.LiveCredentialPath, envelope.Caller, exportAad, cancellationToken);
                 if (sealedResult.IsFailure)
                 {
-                    StagedImportCredentialPairStore.DeleteIfPresent(LocalStagingPath);
+                    StagedImportCredentialPairStore.DeleteIfPresent(_runtime.LocalStagingPath);
                     return ImportAnswerResult.Failure(sealedResult.Error);
                 }
 
@@ -282,29 +302,29 @@ internal sealed partial class PeerV2ImportHandler
             }
 
             var importId = Guid.NewGuid();
-            ITimer timeoutTimer = _clock.CreateTimer(OnActiveImportTimedOut, importId, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            ITimer timeoutTimer = _runtime.Clock.CreateTimer(_session.OnActiveImportTimedOut, importId, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             ActiveImport installed = new(
                 envelope.Email,
                 envelope.TargetSide,
                 envelope.IncomingFingerprint,
                 envelope.Account?.DeepClone().AsObject(),
-                LocalStagingPath)
+                _runtime.LocalStagingPath)
             {
                 Caller = envelope.Caller,
                 Id = importId,
                 Permit = permit,
                 RefreshLock = refreshLock,
                 TimeoutTimer = timeoutTimer,
-                StartedAt = _clock.GetUtcNow(),
+                StartedAt = _runtime.Clock.GetUtcNow(),
                 CommitBudget = envelope.CommitBudget,
                 Outgoing = outgoingEmail,
                 OutgoingFingerprint = outgoingPair?.Fingerprint,
                 OutgoingAccount = outgoingBlock?.Raw.DeepClone().AsObject(),
             };
-            if (!TryInstallActive(installed))
+            if (!_session.TryInstallActive(installed))
             {
                 timeoutTimer.Dispose();
-                StagedImportCredentialPairStore.DeleteIfPresent(LocalStagingPath);
+                StagedImportCredentialPairStore.DeleteIfPresent(_runtime.LocalStagingPath);
                 return ImportAnswerResult.Failure("peer import handler is disposed");
             }
 
@@ -322,7 +342,7 @@ internal sealed partial class PeerV2ImportHandler
         }
         catch
         {
-            StagedImportCredentialPairStore.DeleteIfPresent(LocalStagingPath);
+            StagedImportCredentialPairStore.DeleteIfPresent(_runtime.LocalStagingPath);
             throw;
         }
         finally
@@ -341,23 +361,27 @@ internal sealed partial class PeerV2ImportHandler
         IncomingImportEnvelope envelope,
         CancellationToken cancellationToken)
     {
-        DiscardOrphanedRelayFiles();
-        string mailbox = FileSystemCredentialPairStore.MailboxPath(_storage.Options.ProfilesRoot, child.Side);
+        _session.DiscardOrphanedRelayFiles();
+        string mailbox = FileSystemCredentialPairStore.MailboxPath(_runtime.Storage.Options.ProfilesRoot, child.Side);
         Directory.CreateDirectory(mailbox);
         var importId = Guid.NewGuid();
-        string claimedPath = Path.Combine(mailbox, RelayFilePrefix + importId.ToString("N") + ".claim");
-        string exportPath = Path.Combine(mailbox, RelayFilePrefix + importId.ToString("N") + ".export");
+        string claimedPath = Path.Combine(mailbox, PeerV2ImportHandler.RelayFilePrefix + importId.ToString("N") + ".claim");
+        string exportPath = Path.Combine(mailbox, PeerV2ImportHandler.RelayFilePrefix + importId.ToString("N") + ".export");
 
         IDisposable? permit = null;
         try
         {
-            permit = await _storage.Gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
+            permit = await _runtime.Storage.Gate.TryAcquireAsync(TimeSpan.Zero, cancellationToken);
             if (permit is null)
             {
                 return ImportAnswerResult.Failure("another credential change is in progress");
             }
 
-            Result<Unit, string> staged = await WriteAndVerifyOwnerOnlyAsync(claimedPath, envelope.Plaintext, envelope.IncomingFingerprint, cancellationToken);
+            Result<Unit, string> staged = await PeerV2ImportSession.WriteAndVerifyOwnerOnlyAsync(
+                claimedPath,
+                envelope.Plaintext,
+                envelope.IncomingFingerprint,
+                cancellationToken);
             if (staged.IsFailure)
             {
                 return ImportAnswerResult.Failure(staged.Error);
@@ -395,7 +419,7 @@ internal sealed partial class PeerV2ImportHandler
                 string outgoingName = resolvedOutgoing?.Value ?? envelope.Email.Value;
                 byte[] exportAad = PeerV2Protocol.ExportAad(outgoingName, child.Side.Value, exportedFp.Sha256Hex);
                 Result<PeerV2Protocol.SealedPayloadWire, string> sealedResult =
-                    await SealExportAsync(exportPath, envelope.Caller, exportAad, cancellationToken);
+                    await _session.SealExportAsync(exportPath, envelope.Caller, exportAad, cancellationToken);
                 if (sealedResult.IsFailure)
                 {
                     _ = await child.Instance.AbortImportAsync(envelope.Email, CancellationToken.None);
@@ -406,7 +430,7 @@ internal sealed partial class PeerV2ImportHandler
             }
 
             JsonObject? matchedOutgoingAccount = PeerV2Protocol.AccountBlockNaming(childDash.Value.LiveAccountBlock, resolvedOutgoing);
-            ITimer timeoutTimer = _clock.CreateTimer(OnActiveImportTimedOut, importId, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            ITimer timeoutTimer = _runtime.Clock.CreateTimer(_session.OnActiveImportTimedOut, importId, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             ActiveImport installed = new(
                 envelope.Email,
                 child.Side,
@@ -418,7 +442,7 @@ internal sealed partial class PeerV2ImportHandler
                 Id = importId,
                 Permit = permit,
                 TimeoutTimer = timeoutTimer,
-                StartedAt = _clock.GetUtcNow(),
+                StartedAt = _runtime.Clock.GetUtcNow(),
                 CommitBudget = envelope.CommitBudget,
                 Outgoing = resolvedOutgoing,
                 OutgoingFingerprint = childAnswer.Value.ExportedFingerprint,
@@ -426,7 +450,7 @@ internal sealed partial class PeerV2ImportHandler
                 ChildPeer = child,
                 ChildExportPath = exportPath,
             };
-            if (!TryInstallActive(installed))
+            if (!_session.TryInstallActive(installed))
             {
                 timeoutTimer.Dispose();
                 _ = await child.Instance.AbortImportAsync(envelope.Email, CancellationToken.None);

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -9,12 +10,50 @@ using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Switching;
+using Microsoft.Extensions.Logging;
 
 namespace ClaudeCodeAccountRotation.App.Fleet.Sync;
 
-internal sealed partial class ParkedFamilyHandover
+internal sealed record ParkedFamilyDependencies(
+    HandoffChannel Channel,
+    SessionFamilyStore SessionFamilies,
+    AccountFiles Files,
+    SwitchGuards Guards,
+    ILogger Logger);
+
+internal sealed record HandoffTicket(string HandoffId, MachineId SourceMachine, string Email, string Fingerprint);
+
+internal sealed partial class ParkedFamilyHandoverRecovery
 {
-    private async Task<int> ReclaimExpiredStagedUnguardedAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    private readonly IPeerTransport _transport;
+    private readonly PeerSyncTrigger _syncTrigger;
+    private readonly ProfileFolderStore _profiles;
+    private readonly ICredentialPairStore _pairs;
+    private readonly SwitchOptions _options;
+    private readonly TimeProvider _clock;
+    private readonly ILogger _logger;
+    private readonly Lock _retiredLock = new();
+    private readonly Dictionary<string, (MachineId Requester, DateTimeOffset RetiredAt)> _retiredReceipts = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _inFlightHandoffs = new(StringComparer.Ordinal);
+    private bool _retiredReceiptsLoaded;
+
+    public ParkedFamilyHandoverRecovery(ParkedFamilyDependencies deps)
+    {
+        ArgumentNullException.ThrowIfNull(deps);
+        _transport = deps.Channel.Mesh.Transport;
+        _syncTrigger = deps.Channel.SyncTrigger;
+        _profiles = deps.Files.Profiles;
+        _pairs = deps.Files.Pairs;
+        _options = deps.Guards.Options;
+        _clock = deps.Guards.Clock;
+        _logger = deps.Logger;
+    }
+
+    public void MarkInFlight(string handoffId) => _inFlightHandoffs[handoffId] = 0;
+
+    public void ClearInFlight(string handoffId) => _inFlightHandoffs.TryRemove(handoffId, out _);
+
+    public async Task<int> ReclaimExpiredStagedUnguardedAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
         string handoffRoot = HandoffRootDirectory();
         if (!Directory.Exists(handoffRoot))
@@ -72,7 +111,7 @@ internal sealed partial class ParkedFamilyHandover
         return reclaimed;
     }
 
-    private async Task<bool> ReclaimSingleStagedUnguardedAsync(
+    public async Task<bool> ReclaimSingleStagedUnguardedAsync(
         string stagingDir,
         string sourceSlotPath,
         RefreshTokenFingerprint expectedFingerprint,
@@ -128,7 +167,10 @@ internal sealed partial class ParkedFamilyHandover
         return false;
     }
 
-    private async Task<int> ReplayPendingAcksAsync(TimeSpan sendLimit, CancellationToken cancellationToken)
+    public async Task<int> ReplayPendingAcksAsync(
+        TimeSpan sendLimit,
+        Func<AccountEmail, string, RefreshTokenFingerprint, CancellationToken, Task<Result<SessionFamilyId, string>>> promoteStagedFamily,
+        CancellationToken cancellationToken)
     {
         string pendingRoot = PendingAcksRootDirectory();
         if (!Directory.Exists(pendingRoot))
@@ -154,7 +196,7 @@ internal sealed partial class ParkedFamilyHandover
 
             try
             {
-                if (File.Exists(file) && await ReplayPendingAckAsync(file, pending, sends.Token, cancellationToken))
+                if (File.Exists(file) && await ReplayPendingAckAsync(file, pending, promoteStagedFamily, sends.Token, cancellationToken))
                 {
                     replayed++;
                 }
@@ -172,122 +214,7 @@ internal sealed partial class ParkedFamilyHandover
         return replayed;
     }
 
-    private sealed record PendingAck(HandoffTicket Ticket, bool Confirmed);
-
-    private static PendingAck? ReadPendingAck(JsonObject? ack) =>
-        ack is not null
-        && PeerSyncJson.Text(ack, "handoffId") is string handoffId
-        && IsValidHandoffId(handoffId)
-        && PeerSyncJson.Text(ack, "sourceMachine") is string machineText
-        && MachineId.Parse(machineText) is { IsSuccess: true } sourceMachine
-        && PeerSyncJson.Text(ack, "email") is string email
-        && PeerSyncJson.Text(ack, "fingerprint") is string fingerprint
-        && !string.IsNullOrWhiteSpace(fingerprint)
-            ? new PendingAck(new HandoffTicket(handoffId, sourceMachine.Value, email, fingerprint.Trim()), IsTrueFlag(ack, "confirmed"))
-            : null;
-
-    private async Task<bool> ReplayPendingAckAsync(
-        string pendingAckFile,
-        PendingAck pending,
-        CancellationToken sendToken,
-        CancellationToken cancellationToken)
-    {
-        HandoffTicket ticket = pending.Ticket;
-        RefreshTokenFingerprint expected = new(ticket.Fingerprint);
-        string stagingDir = RequesterStagingDirectory(ticket.HandoffId);
-        string stagedCredPath = Path.Combine(stagingDir, FileSystemCredentialPairStore.FileName);
-        bool hasStaged = await HasMatchingCredentialFileAsync(stagedCredPath, expected, cancellationToken);
-        if (pending.Confirmed)
-        {
-            return await CompleteConfirmedPendingAckAsync(pendingAckFile, ticket, hasStaged, cancellationToken);
-        }
-
-        if (!hasStaged && !await HasLocalInstalledCopyAsync(ticket.Email, expected, cancellationToken))
-        {
-            return await WithdrawPendingAckAsync(pendingAckFile, ticket, stagingDir, sendToken);
-        }
-
-        Result<PeerTransportResponse, string> sent = await SendAckAsync(ticket, accepted: true, sendToken);
-        if (sent.IsFailure)
-        {
-            return false;
-        }
-
-        if (IsSuccessStatus(sent.Value))
-        {
-            await TryMarkPendingAckConfirmedAsync(ticket, stagedCredPath);
-            return await CompleteConfirmedPendingAckAsync(pendingAckFile, ticket, hasStaged, cancellationToken);
-        }
-
-        if (!IsTerminalAckRejection(sent.Value))
-        {
-            return false;
-        }
-
-        DiscardPendingAck(pendingAckFile, stagingDir);
-        return true;
-    }
-
-    private async Task<bool> WithdrawPendingAckAsync(
-        string pendingAckFile,
-        HandoffTicket ticket,
-        string stagingDir,
-        CancellationToken cancellationToken)
-    {
-        Result<PeerTransportResponse, string> withdrawn = await SendAckAsync(ticket, accepted: false, cancellationToken);
-        TryDeleteDirectory(stagingDir);
-        if (withdrawn.IsFailure || !(IsSuccessStatus(withdrawn.Value) || IsTerminalAckRejection(withdrawn.Value)))
-        {
-            return false;
-        }
-
-        StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
-        return true;
-    }
-
-    private async Task<bool> CompleteConfirmedPendingAckAsync(
-        string pendingAckFile,
-        HandoffTicket ticket,
-        bool hasStaged,
-        CancellationToken cancellationToken)
-    {
-        RefreshTokenFingerprint expected = new(ticket.Fingerprint);
-        string stagingDir = RequesterStagingDirectory(ticket.HandoffId);
-        if (!hasStaged || AccountEmail.Parse(ticket.Email) is not { IsSuccess: true } parsedEmail)
-        {
-            DiscardPendingAck(pendingAckFile, stagingDir);
-            return true;
-        }
-
-        Result<SessionFamilyId, string> promoted = await PromoteStagedFamilyAsync(
-            parsedEmail.Value,
-            stagingDir,
-            expected,
-            CancellationToken.None);
-        if (promoted.IsFailure)
-        {
-            if (await HasLocalInstalledCopyAsync(ticket.Email, expected, cancellationToken))
-            {
-                DiscardPendingAck(pendingAckFile, stagingDir);
-                return true;
-            }
-
-            return false;
-        }
-
-        _syncTrigger.NotifyLocalMutation();
-        LogParkedFamilyInstalled(ticket.Email, promoted.Value.Value, ticket.SourceMachine.Value, ticket.HandoffId);
-        StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
-        return true;
-    }
-
-    private static void DiscardPendingAck(string pendingAckFile, string stagingDir)
-    {
-        TryDeleteDirectory(stagingDir);
-        StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
-    }
-
-    private async Task<Result<PeerTransportResponse, string>> SendAckAsync(
+    public async Task<Result<PeerTransportResponse, string>> SendAckAsync(
         HandoffTicket ticket,
         bool accepted,
         CancellationToken cancellationToken)
@@ -305,7 +232,7 @@ internal sealed partial class ParkedFamilyHandover
             cancellationToken);
     }
 
-    private async Task WritePendingAckAsync(
+    public async Task WritePendingAckAsync(
         HandoffTicket ticket,
         string stagedPath,
         bool confirmed,
@@ -329,7 +256,7 @@ internal sealed partial class ParkedFamilyHandover
             cancellationToken);
     }
 
-    private async Task TryMarkPendingAckConfirmedAsync(HandoffTicket ticket, string stagedPath)
+    public async Task TryMarkPendingAckConfirmedAsync(HandoffTicket ticket, string stagedPath)
     {
         try
         {
@@ -341,94 +268,26 @@ internal sealed partial class ParkedFamilyHandover
         }
     }
 
-    private void DeletePendingAck(string handoffId) =>
+    public void DeletePendingAck(string handoffId) =>
         StagedImportCredentialPairStore.DeleteIfPresent(Path.Combine(PendingAcksRootDirectory(), handoffId + ".json"));
 
-    private string HandoffRootDirectory() =>
-        Path.Combine(Path.GetFullPath(_options.ProfilesRoot), FileSystemCredentialPairStore.TransitDirectoryName, HandoffTransitDirectoryName);
+    public string HandoffRootDirectory() =>
+        Path.Combine(Path.GetFullPath(_options.ProfilesRoot), FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandover.HandoffTransitDirectoryName);
 
-    private string HandoffDirectory(string handoffId) => Path.Combine(HandoffRootDirectory(), handoffId);
+    public string HandoffDirectory(string handoffId) => Path.Combine(HandoffRootDirectory(), handoffId);
 
-    private string RequesterStagingRootDirectory() =>
-        Path.Combine(Path.GetFullPath(_options.ProfilesRoot), FileSystemCredentialPairStore.TransitDirectoryName, RequesterStagingDirectoryName);
+    public string RequesterStagingRootDirectory() =>
+        Path.Combine(Path.GetFullPath(_options.ProfilesRoot), FileSystemCredentialPairStore.TransitDirectoryName, ParkedFamilyHandover.RequesterStagingDirectoryName);
 
-    private string RequesterStagingDirectory(string handoffId) => Path.Combine(RequesterStagingRootDirectory(), handoffId);
+    public string RequesterStagingDirectory(string handoffId) => Path.Combine(RequesterStagingRootDirectory(), handoffId);
 
-    private string PendingAcksRootDirectory() =>
-        Path.Combine(Path.GetFullPath(_options.AppDataDirectory), "state", PendingAcksDirectoryName);
+    public string PendingAcksRootDirectory() =>
+        Path.Combine(Path.GetFullPath(_options.AppDataDirectory), "state", ParkedFamilyHandover.PendingAcksDirectoryName);
 
-    private string RetiredReceiptsPath() =>
-        Path.Combine(Path.GetFullPath(_options.AppDataDirectory), "state", RetiredReceiptsFileName);
+    public string RetiredReceiptsPath() =>
+        Path.Combine(Path.GetFullPath(_options.AppDataDirectory), "state", ParkedFamilyHandover.RetiredReceiptsFileName);
 
-    private static bool IsTerminalAckRejection(PeerTransportResponse response)
-    {
-        if (response.StatusCode is not (400 or 403 or 409) || response.Payload.IsEmpty)
-        {
-            return false;
-        }
-
-        try
-        {
-            if (JsonNode.Parse(response.Payload.Span) is not JsonObject body)
-            {
-                return false;
-            }
-
-            return IsTrueFlag(body, "handoffRefusal")
-                || IsTrueFlag(body, "reclaimed")
-                || IsTrueFlag(body, "retired");
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-    }
-
-    private static bool IsTrueFlag(JsonObject body, string propertyName) =>
-        body.TryGetPropertyValue(propertyName, out JsonNode? node)
-        && node is JsonValue value
-        && value.GetValueKind() == JsonValueKind.True;
-
-    private static async Task<bool> HasMatchingCredentialFileAsync(
-        string path,
-        RefreshTokenFingerprint expectedFingerprint,
-        CancellationToken cancellationToken)
-    {
-        if (!File.Exists(path))
-        {
-            return false;
-        }
-
-        CredentialPair? pair = await StagedImportCredentialPairStore.ReadFreshAsync(path, cancellationToken);
-        return pair?.Fingerprint == expectedFingerprint;
-    }
-
-    private async Task<bool> HasLocalInstalledCopyAsync(
-        string emailText,
-        RefreshTokenFingerprint expectedFingerprint,
-        CancellationToken cancellationToken)
-    {
-        if (AccountEmail.Parse(emailText) is { IsSuccess: true } email)
-        {
-            string accountFolder = _profiles.FolderPathFor(email.Value);
-            if (Directory.Exists(accountFolder))
-            {
-                foreach (string slotPath in SessionFamilyStore.AllSlotPaths(accountFolder))
-                {
-                    CredentialPair? slotPair = await _pairs.TryReadParkedAsync(slotPath, cancellationToken);
-                    if (slotPair?.Fingerprint == expectedFingerprint)
-                    {
-                        return true;
-                    }
-                }
-            }
-        }
-
-        CredentialPair? livePair = await _pairs.TryReadLiveAsync(cancellationToken);
-        return livePair?.Fingerprint == expectedFingerprint;
-    }
-
-    private bool TryGetRetiredReceipt(string handoffId, out (MachineId Requester, DateTimeOffset RetiredAt) receipt)
+    public bool TryGetRetiredReceipt(string handoffId, out (MachineId Requester, DateTimeOffset RetiredAt) receipt)
     {
         lock (_retiredLock)
         {
@@ -436,15 +295,7 @@ internal sealed partial class ParkedFamilyHandover
         }
     }
 
-    private bool IsRetiredReceipt(string handoffId)
-    {
-        lock (_retiredLock)
-        {
-            return _retiredReceipts.ContainsKey(handoffId);
-        }
-    }
-
-    private async Task<Result<Unit, string>> SaveRetiredReceiptAsync(
+    public async Task<Result<Unit, string>> SaveRetiredReceiptAsync(
         string handoffId,
         MachineId requester,
         DateTimeOffset now,
@@ -486,7 +337,7 @@ internal sealed partial class ParkedFamilyHandover
         }
     }
 
-    private async Task<Result<Unit, string>> EnsureRetiredReceiptsLoadedUnguardedAsync(CancellationToken cancellationToken)
+    public async Task<Result<Unit, string>> EnsureRetiredReceiptsLoadedUnguardedAsync(CancellationToken cancellationToken)
     {
         lock (_retiredLock)
         {
@@ -551,26 +402,36 @@ internal sealed partial class ParkedFamilyHandover
         }
     }
 
-    private async Task PersistRetiredReceiptsSnapshotAsync(
-        Dictionary<string, (MachineId Requester, DateTimeOffset RetiredAt)> snapshot,
-        CancellationToken cancellationToken)
+    public void LogInstalled(string account, string family, string machine, string handoffId) =>
+        LogParkedFamilyInstalled(account, family, machine, handoffId);
+
+    public static bool IsSuccessStatus(PeerTransportResponse response) => response.StatusCode is >= 200 and < 300;
+
+    public static bool IsTerminalAckRejection(PeerTransportResponse response)
     {
-        JsonObject receipts = [];
-        foreach ((string handoffId, (MachineId requester, DateTimeOffset retiredAt)) in snapshot.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+        if (response.StatusCode is not (400 or 403 or 409) || response.Payload.IsEmpty)
         {
-            receipts[handoffId] = new JsonObject
-            {
-                ["requester"] = requester.Value,
-                ["retiredAt"] = PeerSyncJson.FormatInstant(retiredAt),
-            };
+            return false;
         }
 
-        string path = RetiredReceiptsPath();
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await AtomicJsonFile.WriteAsync(path, new JsonObject { ["receipts"] = receipts }, cancellationToken);
+        try
+        {
+            if (JsonNode.Parse(response.Payload.Span) is not JsonObject body)
+            {
+                return false;
+            }
+
+            return IsTrueFlag(body, "handoffRefusal")
+                || IsTrueFlag(body, "reclaimed")
+                || IsTrueFlag(body, "retired");
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
-    private static SessionFamilyId ChooseTargetFamily(IReadOnlyList<SessionFamilySlotDetail> existingSlots)
+    public static SessionFamilyId ChooseTargetFamily(IReadOnlyList<SessionFamilySlotDetail> existingSlots)
     {
         SessionFamilySlotDetail? defaultSlot = existingSlots.FirstOrDefault(static s => s.Id.IsDefault);
         if (defaultSlot is null || (!defaultSlot.HasCredentials && defaultSlot.EffectiveState == SlotState.NeverLoggedIn && defaultSlot.HeldBy is null))
@@ -591,12 +452,12 @@ internal sealed partial class ParkedFamilyHandover
         return SessionFamilyId.Parse("s99").Value;
     }
 
-    private static bool IsValidHandoffId(string? handoffId) =>
+    public static bool IsValidHandoffId(string? handoffId) =>
         !string.IsNullOrWhiteSpace(handoffId)
         && handoffId.Length is >= 8 and <= 64
         && handoffId.All(static c => char.IsAsciiLetterOrDigit(c));
 
-    private static bool TryValidateAccountBlock(JsonObject block, AccountEmail expected)
+    public static bool TryValidateAccountBlock(JsonObject block, AccountEmail expected)
     {
         try
         {
@@ -608,7 +469,7 @@ internal sealed partial class ParkedFamilyHandover
         }
     }
 
-    private static async Task<Result<string, string>> MoveFileSameVolumeAsync(
+    public static async Task<Result<string, string>> MoveFileSameVolumeAsync(
         string sourcePath,
         string destinationPath,
         string destinationLabel,
@@ -638,7 +499,7 @@ internal sealed partial class ParkedFamilyHandover
             : Result<string, string>.Failure("could not move credential pair into " + destinationLabel + " (errno " + renamed.ToString(CultureInfo.InvariantCulture) + ")");
     }
 
-    private static void TryDeleteFile(string path)
+    public static void TryDeleteFile(string path)
     {
         try
         {
@@ -653,7 +514,7 @@ internal sealed partial class ParkedFamilyHandover
         }
     }
 
-    private static void TryDeleteDirectory(string path)
+    public static void TryDeleteDirectory(string path)
     {
         try
         {
@@ -666,6 +527,194 @@ internal sealed partial class ParkedFamilyHandover
         {
             _ = exception;
         }
+    }
+
+    private sealed record PendingAck(HandoffTicket Ticket, bool Confirmed);
+
+    private static PendingAck? ReadPendingAck(JsonObject? ack) =>
+        ack is not null
+        && PeerSyncJson.Text(ack, "handoffId") is string handoffId
+        && IsValidHandoffId(handoffId)
+        && PeerSyncJson.Text(ack, "sourceMachine") is string machineText
+        && MachineId.Parse(machineText) is { IsSuccess: true } sourceMachine
+        && PeerSyncJson.Text(ack, "email") is string email
+        && PeerSyncJson.Text(ack, "fingerprint") is string fingerprint
+        && !string.IsNullOrWhiteSpace(fingerprint)
+            ? new PendingAck(new HandoffTicket(handoffId, sourceMachine.Value, email, fingerprint.Trim()), IsTrueFlag(ack, "confirmed"))
+            : null;
+
+    private async Task<bool> ReplayPendingAckAsync(
+        string pendingAckFile,
+        PendingAck pending,
+        Func<AccountEmail, string, RefreshTokenFingerprint, CancellationToken, Task<Result<SessionFamilyId, string>>> promoteStagedFamily,
+        CancellationToken sendToken,
+        CancellationToken cancellationToken)
+    {
+        HandoffTicket ticket = pending.Ticket;
+        RefreshTokenFingerprint expected = new(ticket.Fingerprint);
+        string stagingDir = RequesterStagingDirectory(ticket.HandoffId);
+        string stagedCredPath = Path.Combine(stagingDir, FileSystemCredentialPairStore.FileName);
+        bool hasStaged = await HasMatchingCredentialFileAsync(stagedCredPath, expected, cancellationToken);
+        if (pending.Confirmed)
+        {
+            return await CompleteConfirmedPendingAckAsync(pendingAckFile, ticket, hasStaged, promoteStagedFamily, cancellationToken);
+        }
+
+        if (!hasStaged && !await HasLocalInstalledCopyAsync(ticket.Email, expected, cancellationToken))
+        {
+            return await WithdrawPendingAckAsync(pendingAckFile, ticket, stagingDir, sendToken);
+        }
+
+        Result<PeerTransportResponse, string> sent = await SendAckAsync(ticket, accepted: true, sendToken);
+        if (sent.IsFailure)
+        {
+            return false;
+        }
+
+        if (IsSuccessStatus(sent.Value))
+        {
+            await TryMarkPendingAckConfirmedAsync(ticket, stagedCredPath);
+            return await CompleteConfirmedPendingAckAsync(pendingAckFile, ticket, hasStaged, promoteStagedFamily, cancellationToken);
+        }
+
+        if (!IsTerminalAckRejection(sent.Value))
+        {
+            return false;
+        }
+
+        DiscardPendingAck(pendingAckFile, stagingDir);
+        return true;
+    }
+
+    private async Task<bool> WithdrawPendingAckAsync(
+        string pendingAckFile,
+        HandoffTicket ticket,
+        string stagingDir,
+        CancellationToken cancellationToken)
+    {
+        Result<PeerTransportResponse, string> withdrawn = await SendAckAsync(ticket, accepted: false, cancellationToken);
+        TryDeleteDirectory(stagingDir);
+        if (withdrawn.IsFailure || !(IsSuccessStatus(withdrawn.Value) || IsTerminalAckRejection(withdrawn.Value)))
+        {
+            return false;
+        }
+
+        StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
+        return true;
+    }
+
+    private async Task<bool> CompleteConfirmedPendingAckAsync(
+        string pendingAckFile,
+        HandoffTicket ticket,
+        bool hasStaged,
+        Func<AccountEmail, string, RefreshTokenFingerprint, CancellationToken, Task<Result<SessionFamilyId, string>>> promoteStagedFamily,
+        CancellationToken cancellationToken)
+    {
+        RefreshTokenFingerprint expected = new(ticket.Fingerprint);
+        string stagingDir = RequesterStagingDirectory(ticket.HandoffId);
+        if (!hasStaged || AccountEmail.Parse(ticket.Email) is not { IsSuccess: true } parsedEmail)
+        {
+            DiscardPendingAck(pendingAckFile, stagingDir);
+            return true;
+        }
+
+        Result<SessionFamilyId, string> promoted = await promoteStagedFamily(
+            parsedEmail.Value,
+            stagingDir,
+            expected,
+            CancellationToken.None);
+        if (promoted.IsFailure)
+        {
+            if (await HasLocalInstalledCopyAsync(ticket.Email, expected, cancellationToken))
+            {
+                DiscardPendingAck(pendingAckFile, stagingDir);
+                return true;
+            }
+
+            return false;
+        }
+
+        _syncTrigger.NotifyLocalMutation();
+        LogParkedFamilyInstalled(ticket.Email, promoted.Value.Value, ticket.SourceMachine.Value, ticket.HandoffId);
+        StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
+        return true;
+    }
+
+    private static void DiscardPendingAck(string pendingAckFile, string stagingDir)
+    {
+        TryDeleteDirectory(stagingDir);
+        StagedImportCredentialPairStore.DeleteIfPresent(pendingAckFile);
+    }
+
+    private static bool IsTrueFlag(JsonObject body, string propertyName) =>
+        body.TryGetPropertyValue(propertyName, out JsonNode? node)
+        && node is JsonValue value
+        && value.GetValueKind() == JsonValueKind.True;
+
+    private static async Task<bool> HasMatchingCredentialFileAsync(
+        string path,
+        RefreshTokenFingerprint expectedFingerprint,
+        CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        CredentialPair? pair = await StagedImportCredentialPairStore.ReadFreshAsync(path, cancellationToken);
+        return pair?.Fingerprint == expectedFingerprint;
+    }
+
+    private async Task<bool> HasLocalInstalledCopyAsync(
+        string emailText,
+        RefreshTokenFingerprint expectedFingerprint,
+        CancellationToken cancellationToken)
+    {
+        if (AccountEmail.Parse(emailText) is { IsSuccess: true } email)
+        {
+            string accountFolder = _profiles.FolderPathFor(email.Value);
+            if (Directory.Exists(accountFolder))
+            {
+                foreach (string slotPath in SessionFamilyStore.AllSlotPaths(accountFolder))
+                {
+                    CredentialPair? slotPair = await _pairs.TryReadParkedAsync(slotPath, cancellationToken);
+                    if (slotPair?.Fingerprint == expectedFingerprint)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        CredentialPair? livePair = await _pairs.TryReadLiveAsync(cancellationToken);
+        return livePair?.Fingerprint == expectedFingerprint;
+    }
+
+    private bool IsRetiredReceipt(string handoffId)
+    {
+        lock (_retiredLock)
+        {
+            return _retiredReceipts.ContainsKey(handoffId);
+        }
+    }
+
+    private async Task PersistRetiredReceiptsSnapshotAsync(
+        Dictionary<string, (MachineId Requester, DateTimeOffset RetiredAt)> snapshot,
+        CancellationToken cancellationToken)
+    {
+        JsonObject receipts = [];
+        foreach ((string handoffId, (MachineId requester, DateTimeOffset retiredAt)) in snapshot.OrderBy(static kv => kv.Key, StringComparer.Ordinal))
+        {
+            receipts[handoffId] = new JsonObject
+            {
+                ["requester"] = requester.Value,
+                ["retiredAt"] = PeerSyncJson.FormatInstant(retiredAt),
+            };
+        }
+
+        string path = RetiredReceiptsPath();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await AtomicJsonFile.WriteAsync(path, new JsonObject { ["receipts"] = receipts }, cancellationToken);
     }
 
     private void PruneRetiredReceipts(
@@ -681,4 +730,16 @@ internal sealed partial class ParkedFamilyHandover
             receipts.Remove(key);
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Installed pulled family {Family} of {Account} from peer {Machine} (handoff {HandoffId})")]
+    private partial void LogParkedFamilyInstalled(string account, string family, string machine, string handoffId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not persist confirmed handoff ack for {Account} from peer {Machine} (handoff {HandoffId}): {Reason}")]
+    private partial void LogHandoffAckConfirmPersistFailed(string account, string machine, string handoffId, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Preserving staged handoff directory {StagingDir} because credential could not be reclaimed to {SourceSlotPath}: {Reason}")]
+    private partial void LogStagedReclaimPreserved(string stagingDir, string sourceSlotPath, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Skipping staged handoff reclaim because retired handoff receipts could not be loaded: {Reason}")]
+    private partial void LogRetiredReceiptsReadFailed(string reason);
 }

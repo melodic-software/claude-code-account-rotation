@@ -42,14 +42,14 @@ internal sealed record RemotePeerSwitchStorage(
     public required QuotaState Quota { get; init; }
 }
 
-internal sealed partial class RemotePeerSwitch : IDisposable
+internal sealed class RemotePeerSwitch : IDisposable
 {
     private const int MinimumRemoteProtocolVersion = 2;
 
-    private readonly IPeerTransport _transport;
     private readonly IPeerCrypto _crypto;
     private readonly RemotePeerSwitchStorage _storage;
     private readonly TimeProvider _clock;
+    private readonly RemotePeerSwitchReconciler _reconciler;
     private readonly SemaphoreSlim _handOff = new(1, 1);
 
     public RemotePeerSwitch(
@@ -62,10 +62,10 @@ internal sealed partial class RemotePeerSwitch : IDisposable
         ArgumentNullException.ThrowIfNull(crypto);
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(clock);
-        _transport = transport;
         _crypto = crypto;
         _storage = storage;
         _clock = clock;
+        _reconciler = new RemotePeerSwitchReconciler(transport, storage, clock, ReadDashboardAsync);
     }
 
     public void Dispose() => _handOff.Dispose();
@@ -76,7 +76,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
     {
         TargetId target = new(machine, SideName.Windows);
         Result<PeerV2Protocol.PeerV2DashboardView, string> response =
-            await SendJsonAsync<PeerV2Protocol.PeerV2DashboardView>(target, "GET /api/peer/dashboard", body: null, cancellationToken);
+            await _reconciler.SendJsonAsync<PeerV2Protocol.PeerV2DashboardView>(target, "GET /api/peer/dashboard", body: null, cancellationToken);
         if (response.IsFailure)
         {
             return Result<RemoteMachineStatus, string>.Failure(response.Error);
@@ -180,17 +180,17 @@ internal sealed partial class RemotePeerSwitch : IDisposable
         RemoteSwitchJournalEntry? entry = await _storage.Journal.ReadOpenAsync(cancellationToken);
         if (entry is null)
         {
-            return await ReconcileOrphansAsync(cancellationToken);
+            return await _reconciler.ReconcileOrphansAsync(cancellationToken);
         }
 
         if (entry.StepReached == WslSwitchStep.Imported)
         {
-            await CompleteParkAsync(entry, cancellationToken);
+            await _reconciler.CompleteParkAsync(entry, cancellationToken);
             return new RemoteSwitchReconciliation("reconciled forward: completed pending park for " + entry.Incoming.Email.Value, Resolved: true);
         }
 
         Result<PeerV2Protocol.PeerV2ImportStatusView, string> asked =
-            await QueryImportStatusAsync(entry.Target, entry.Incoming.Email, entry.Incoming.Fingerprint, cancellationToken);
+            await _reconciler.QueryImportStatusAsync(entry.Target, entry.Incoming.Email, entry.Incoming.Fingerprint, cancellationToken);
         if (asked.IsFailure)
         {
             return new RemoteSwitchReconciliation("remote peer unreachable; journal kept open for recovery", Resolved: false);
@@ -199,7 +199,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
         PeerV2Protocol.PeerV2ImportStatusView status = asked.Value;
         if (status.Imported)
         {
-            await CompleteParkAsync(entry, cancellationToken);
+            await _reconciler.CompleteParkAsync(entry, cancellationToken);
             return new RemoteSwitchReconciliation("reconciled forward: remote peer already imported " + entry.Incoming.Email.Value, Resolved: true);
         }
 
@@ -213,27 +213,20 @@ internal sealed partial class RemotePeerSwitch : IDisposable
                     : new RemoteSwitchReconciliation("commit retry stalled: " + finished.Error, Resolved: false);
             }
 
-            await SendAbortAsync(entry.Target, entry.Incoming.Email, cancellationToken);
-            await UnclaimAsync(entry, cancellationToken);
+            await _reconciler.SendAbortAsync(entry.Target, entry.Incoming.Email, cancellationToken);
+            await _reconciler.UnclaimAsync(entry, cancellationToken);
             return new RemoteSwitchReconciliation("reconciled backward: aborted unverified export and reclaimed slot", Resolved: true);
         }
 
-        await UnclaimAsync(entry, cancellationToken);
+        await _reconciler.UnclaimAsync(entry, cancellationToken);
         return new RemoteSwitchReconciliation("reconciled backward: remote confirmed not imported and slot reclaimed", Resolved: true);
     }
 
-    internal string RemoteMailboxPath(TargetId target) =>
-        Path.Combine(
-            Path.GetFullPath(_storage.Options.ProfilesRoot),
-            FileSystemCredentialPairStore.TransitDirectoryName,
-            target.Machine.Value,
-            target.Side.Value);
+    internal string RemoteMailboxPath(TargetId target) => _reconciler.RemoteMailboxPath(target);
 
-    internal string RemoteClaimedPath(TargetId target, string folderPath) =>
-        Path.Combine(RemoteMailboxPath(target), FileSystemCredentialPairStore.ClaimedFileName(SessionFamilyStore.SlotKey(_storage.Options.ProfilesRoot, folderPath)));
+    internal string RemoteClaimedPath(TargetId target, string folderPath) => _reconciler.RemoteClaimedPath(target, folderPath);
 
-    internal string RemoteExportPath(TargetId target, string folderPath) =>
-        RemoteClaimedPath(target, folderPath) + FileSystemCredentialPairStore.IncomingSuffix;
+    internal string RemoteExportPath(TargetId target, string folderPath) => _reconciler.RemoteExportPath(target, folderPath);
 
     private async Task<Result<RemoteSwitchJournalEntry, SwitchRefusal>> PlanAndClaimAsync(
         TargetId target,
@@ -265,7 +258,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
             string accountFolder = _storage.Profiles.FolderPathFor(incoming);
             DateTimeOffset now = _clock.GetUtcNow();
             Result<(string SlotPath, CredentialPair Pair), SwitchRefusal> selected =
-                await SelectIncomingSlotAsync(incoming, accountFolder, now, cancellationToken);
+                await _reconciler.SelectIncomingSlotAsync(incoming, accountFolder, now, cancellationToken);
             if (selected.IsFailure)
             {
                 return Result<RemoteSwitchJournalEntry, SwitchRefusal>.Failure(selected.Error);
@@ -283,7 +276,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
             RemoteSwitchSlotRef? outgoing = null;
             if (remoteLive is AccountEmail leaving && !string.IsNullOrWhiteSpace(sideView.LiveFingerprint))
             {
-                string outgoingFolder = await ResolveOutgoingSlotPathAsync(target, leaving, cancellationToken);
+                string outgoingFolder = await _reconciler.ResolveOutgoingSlotPathAsync(target, leaving, cancellationToken);
                 outgoing = new RemoteSwitchSlotRef(
                     leaving,
                     new RefreshTokenFingerprint(sideView.LiveFingerprint),
@@ -312,7 +305,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
 
                 string claimedPath = RemoteClaimedPath(target, incomingFolder);
                 Directory.CreateDirectory(RemoteMailboxPath(target));
-                RenameOnSameVolume(
+                RemotePeerSwitchReconciler.RenameOnSameVolume(
                     Path.Combine(incomingFolder, FileSystemCredentialPairStore.FileName),
                     claimedPath);
             }
@@ -352,7 +345,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
             Result<SealedPeerPayload, string> sealedResult = _crypto.Seal(claimedBytes, entry.Target.Machine, aad);
             if (sealedResult.IsFailure)
             {
-                await UnclaimAsync(entry, CancellationToken.None);
+                await _reconciler.UnclaimAsync(entry, CancellationToken.None);
                 return Result<RemoteSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);
             }
 
@@ -373,7 +366,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
         };
 
         Result<PeerV2Protocol.PeerV2ImportAnswerView, string> answered =
-            await SendJsonAsync<PeerV2Protocol.PeerV2ImportAnswerView>(entry.Target, "POST /api/peer/import", requestBody, cancellationToken);
+            await _reconciler.SendJsonAsync<PeerV2Protocol.PeerV2ImportAnswerView>(entry.Target, "POST /api/peer/import", requestBody, cancellationToken);
         if (answered.IsFailure)
         {
             return Result<RemoteSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);
@@ -396,8 +389,8 @@ internal sealed partial class RemotePeerSwitch : IDisposable
                 await VerifyAndWriteExportAsync(entry, answer, cancellationToken);
             if (verifiedExport.IsFailure)
             {
-                await SendAbortAsync(entry.Target, entry.Incoming.Email, CancellationToken.None);
-                await UnclaimAsync(entry, CancellationToken.None);
+                await _reconciler.SendAbortAsync(entry.Target, entry.Incoming.Email, CancellationToken.None);
+                await _reconciler.UnclaimAsync(entry, CancellationToken.None);
                 return Result<RemoteSwitchOutcome, SwitchRefusal>.Failure(verifiedExport.Error);
             }
 
@@ -441,7 +434,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
 
         RemoteSwitchSlotRef? planned = entry.Outgoing?.Email == leaving ? entry.Outgoing : null;
         string outgoingFolder = planned?.FolderPath
-            ?? await ResolveOutgoingSlotPathAsync(entry.Target, leaving, cancellationToken);
+            ?? await _reconciler.ResolveOutgoingSlotPathAsync(entry.Target, leaving, cancellationToken);
         RemoteSwitchSlotRef verifiedOutgoing = new(
             leaving,
             expectedFp,
@@ -484,7 +477,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
             TargetSide = entry.Target.Side.Value,
         };
         Result<PeerV2Protocol.PeerV2CommitResultView, string> committed =
-            await SendJsonAsync<PeerV2Protocol.PeerV2CommitResultView>(entry.Target, "POST /api/peer/import/commit", commitBody, cancellationToken);
+            await _reconciler.SendJsonAsync<PeerV2Protocol.PeerV2CommitResultView>(entry.Target, "POST /api/peer/import/commit", commitBody, cancellationToken);
         if (committed.IsFailure)
         {
             return Result<RemoteSwitchOutcome, SwitchRefusal>.Failure(SwitchRefusal.SideOffline);
@@ -505,7 +498,7 @@ internal sealed partial class RemotePeerSwitch : IDisposable
         string? versionDrift)
     {
         await _storage.Journal.WriteAsync(imported, CancellationToken.None);
-        await CompleteParkAsync(imported, CancellationToken.None);
+        await _reconciler.CompleteParkAsync(imported, CancellationToken.None);
 
         return Result<RemoteSwitchOutcome, SwitchRefusal>.Success(new RemoteSwitchOutcome(
             imported.Target,
