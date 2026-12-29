@@ -315,9 +315,7 @@ public sealed class ReleaseShapeReaderTests : IDisposable
         UsageAlertNotifier notifier = new(appData, desktop, NullLogger<UsageAlertNotifier>.Instance);
         await notifier.NotifyAsync(
             [new UsageAlert(AccountEmail.Parse(OwnerEmail).Value, AlertLevel.Warning, 55m, "5-hour", resetsAt, LimitKind.Session)],
-            roster,
-            static _ => [],
-            recordedAt.AddMinutes(5),
+            new RosterUsage(roster, static _ => [], recordedAt.AddMinutes(5)),
             cancellationToken);
         desktop.Shown.ShouldBeEmpty();
         (await File.ReadAllBytesAsync(latchPath, cancellationToken)).ShouldBe(latchBytes);

@@ -266,10 +266,10 @@ internal sealed partial class QuotaRefresh
 
     private async Task RecordAlertsAsync(Roster roster, CancellationToken stopping)
     {
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-        IReadOnlyList<UsageAlert> alerts = UsageAlerts.Evaluate(roster, LimitsFor, now);
+        RosterUsage usage = new(roster, _state.MergedLimitsFor, _timeProvider.GetUtcNow());
+        IReadOnlyList<UsageAlert> alerts = UsageAlerts.Evaluate(usage);
         IReadOnlyList<UsageAlert>? previous = _state.Alerts?.Alerts;
-        _state.RecordAlerts(alerts, now);
+        _state.RecordAlerts(alerts, usage.Now);
         if (_eventBus is not null && !AlertsEquivalent(previous, alerts))
         {
             _ = _eventBus.Publish(AppEventTypes.AlertsChanged, new JsonObject
@@ -281,7 +281,7 @@ internal sealed partial class QuotaRefresh
         if (_notifier is not null)
         {
             IReadOnlyList<FleetHolder> activeHolders = await _holderReader.ReadActiveHoldersAsync(stopping);
-            await _notifier.NotifyAsync(alerts, roster, LimitsFor, now, stopping, activeHolders, SpareRules);
+            await _notifier.NotifyAsync(alerts, usage, stopping, activeHolders, SpareRules);
         }
     }
 
@@ -311,9 +311,6 @@ internal sealed partial class QuotaRefresh
             }
         }, CancellationToken.None);
     }
-
-    private IReadOnlyList<UsageLimit> LimitsFor(AccountEmail email) =>
-        _state.MergedFor(email)?.Rows.Select(static row => row.Limit).ToList() ?? [];
 
     private async Task<RefreshTokenFingerprint?> LiveFingerprintAsync(CancellationToken stopping) =>
         (await _pairs.TryReadLiveAsync(stopping))?.Fingerprint;

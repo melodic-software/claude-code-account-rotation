@@ -66,7 +66,7 @@ internal sealed partial class CiFailoverRunner
         }
 
         ExtraUsageState? extraUsage = ci.Quota.MergedFor(entry.Email)?.Merged.ExtraUsage;
-        return ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, search.Now, search.ActiveHolders, search.ConflictPolicy).Eligible
+        return ApiCreditPool.Evaluate(entry, extraUsage, hasStoredKey: true, search).Eligible
             && await IsStoredAsync(SecretKind.ConsoleApiKey, entry.Email, cancellationToken);
     }
 

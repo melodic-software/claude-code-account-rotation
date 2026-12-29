@@ -114,7 +114,7 @@ public sealed class GhVariableWriterTests : IDisposable
         string gh = StandIn(calls, "printf '%s' '" + Recorded404Body + "'\nprintf 'gh: Not Found (HTTP 404)\\n' >&2\nexit 1\n");
         GhVariableWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
 
-        Result<Unit, GhApiFailure> set = await writer.SetOrganizationVariableAsync("octo", "AUTOMATION_LANES_ENABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken);
+        Result<Unit, GhApiFailure> set = await writer.SetOrganizationVariableAsync("octo", "AUTOMATION_LANES_ENABLED", "true", new VariableVisibility("all", []), TestContext.Current.CancellationToken);
 
         set.Error.Status.ShouldBe(404);
         (await File.ReadAllLinesAsync(calls, TestContext.Current.CancellationToken))
@@ -131,8 +131,8 @@ public sealed class GhVariableWriterTests : IDisposable
         GhVariableWriter writer = new(gh, TimeSpan.FromSeconds(30), _gate);
 
         Result<Unit, GhApiFailure>[] both = await Task.WhenAll(
-            writer.SetOrganizationVariableAsync("octo", "AUTOMATION_LANES_ENABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken),
-            writer.SetOrganizationVariableAsync("octo", "PR_REVIEW_DISABLED", true, new VariableVisibility("all", []), TestContext.Current.CancellationToken));
+            writer.SetOrganizationVariableAsync("octo", "AUTOMATION_LANES_ENABLED", "true", new VariableVisibility("all", []), TestContext.Current.CancellationToken),
+            writer.SetOrganizationVariableAsync("octo", "PR_REVIEW_DISABLED", "true", new VariableVisibility("all", []), TestContext.Current.CancellationToken));
 
         both.ShouldAllBe(static set => set.IsSuccess);
         long[] at = await StampsAsync(stamps);

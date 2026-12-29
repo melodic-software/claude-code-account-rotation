@@ -18,11 +18,9 @@ public sealed class LaneCatalogTests
         string keyed = "true",
         string? token = null,
         string? key = null,
-        string currentSecrets = "",
-        string workflow = "implement-work-item.yml",
-        string launcher = "run-agent-stage") =>
+        string currentSecrets = "") =>
         "{ \"id\": \"r\", \"secretPrefix\": \"" + prefix + "\", \"tokenSecret\": \"" + (token ?? prefix + "_CLAUDE_CODE_OAUTH_TOKEN")
-        + "\", \"keySecret\": \"" + (key ?? prefix + "_CLAUDE_API_KEY") + "\", \"keyed\": " + keyed + ", \"category\": \"c\", \"lanes\": [ { \"id\": \"l\", \"workflow\": \"" + workflow + "\", \"launcher\": \"" + launcher + "\", \"currentSecrets\": [" + currentSecrets + "] } ] }";
+        + "\", \"keySecret\": \"" + (key ?? prefix + "_CLAUDE_API_KEY") + "\", \"keyed\": " + keyed + ", \"category\": \"c\", \"lanes\": [ { \"id\": \"l\", \"workflow\": \"implement-work-item.yml\", \"launcher\": \"run-agent-stage\", \"currentSecrets\": [" + currentSecrets + "] } ] }";
 
     [Theory]
     [InlineData("INTAKE", true)]

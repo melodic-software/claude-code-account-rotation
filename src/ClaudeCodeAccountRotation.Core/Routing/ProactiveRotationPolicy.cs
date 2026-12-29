@@ -151,12 +151,10 @@ public static class ProactiveRotationPolicy
         };
 
         AccountEmail? tier1 = BurnOrderPlanner.SelectNextCiAccount(
-            request.Candidates,
+            [.. request.Candidates.Where(candidate => request.Excluded?.Contains(candidate.Email) != true)],
             request.ActiveHolders,
-            request.Excluded,
             request.Now,
-            tier1Policy,
-            request.AvoidLiveHolders ? ConflictPolicy.AvoidLiveHolders : ConflictPolicy.AllowOverlap,
+            new CiSpareRules(request.AvoidLiveHolders ? ConflictPolicy.AvoidLiveHolders : ConflictPolicy.AllowOverlap, tier1Policy),
             request.Needs);
         if (tier1 is AccountEmail primary)
         {

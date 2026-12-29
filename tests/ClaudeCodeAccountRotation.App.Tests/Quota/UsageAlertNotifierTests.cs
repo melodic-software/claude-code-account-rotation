@@ -26,13 +26,13 @@ public sealed class UsageAlertNotifierTests : IDisposable
         ? [new UsageLimit("weekly_all", LimitKind.WeeklyAll, "weekly", 72, null, _reset, null, IsActive: true)]
         : [new UsageLimit("weekly_all", LimitKind.WeeklyAll, "weekly", 10, null, _reset, null, IsActive: true)];
 
-    private static IReadOnlyList<UsageAlert> Alerts() => UsageAlerts.Evaluate(Roster(), Limits, _now);
+    private static IReadOnlyList<UsageAlert> Alerts() => UsageAlerts.Evaluate(new RosterUsage(Roster(), Limits, _now));
 
     private UsageAlertNotifier Notifier(RecordingDesktopNotifier desktop) =>
         new(_appData, desktop, NullLogger<UsageAlertNotifier>.Instance);
 
     private Task NotifyAsync(RecordingDesktopNotifier desktop, DateTimeOffset? now = null) =>
-        Notifier(desktop).NotifyAsync(Alerts(), Roster(), Limits, now ?? _now, TestContext.Current.CancellationToken);
+        Notifier(desktop).NotifyAsync(Alerts(), new RosterUsage(Roster(), Limits, now ?? _now), TestContext.Current.CancellationToken);
 
     [Fact]
     public async Task ANotificationNamesTheRoleTheAccountAndTheBestSpare()
@@ -53,7 +53,7 @@ public sealed class UsageAlertNotifierTests : IDisposable
         static IReadOnlyList<UsageLimit> WithUnknown(AccountEmail email) =>
             [.. Limits(email), new UsageLimit("monthly_new", LimitKind.Unknown, null, 95, null, _reset, null, IsActive: true)];
 
-        await Notifier(desktop).NotifyAsync(Alerts(), Roster(), WithUnknown, _now, TestContext.Current.CancellationToken);
+        await Notifier(desktop).NotifyAsync(Alerts(), new RosterUsage(Roster(), WithUnknown, _now), TestContext.Current.CancellationToken);
 
         desktop.Shown.Single().Body.ShouldEndWith("Best spare: spare@example.com (10% used).");
     }
@@ -66,7 +66,7 @@ public sealed class UsageAlertNotifierTests : IDisposable
     {
         RecordingDesktopNotifier desktop = new();
         Func<AccountEmail, IReadOnlyList<UsageLimit>> limits = FiveHour(percent, resets);
-        await Notifier(desktop).NotifyAsync(UsageAlerts.Evaluate(Roster(), limits, now), Roster(), limits, now, TestContext.Current.CancellationToken);
+        await Notifier(desktop).NotifyAsync(UsageAlerts.Evaluate(new RosterUsage(Roster(), limits, now)), new RosterUsage(Roster(), limits, now), TestContext.Current.CancellationToken);
         return desktop.Shown;
     }
 
@@ -135,18 +135,18 @@ public sealed class UsageAlertNotifierTests : IDisposable
     {
         RecordingDesktopNotifier desktop = new();
         UsageAlertNotifier first = Notifier(desktop);
-        await first.NotifyAsync(Alerts(), Roster(), Limits, _now, TestContext.Current.CancellationToken);
+        await first.NotifyAsync(Alerts(), new RosterUsage(Roster(), Limits, _now), TestContext.Current.CancellationToken);
         desktop.Shown.Count.ShouldBe(1);
 
         Roster withoutCiRole = new([new RosterEntry(_ci, Alias: "work"), new RosterEntry(_spare)]);
-        await first.NotifyAsync([], withoutCiRole, Limits, _now.AddMinutes(5), TestContext.Current.CancellationToken);
+        await first.NotifyAsync([], new RosterUsage(withoutCiRole, Limits, _now.AddMinutes(5)), TestContext.Current.CancellationToken);
         desktop.Shown.Count.ShouldBe(1);
 
         string persisted = await File.ReadAllTextAsync(Path.Combine(_appData, UsageAlertNotifier.FileName), TestContext.Current.CancellationToken);
         persisted.Trim().ShouldBe("[]");
 
         UsageAlertNotifier restarted = Notifier(desktop);
-        await restarted.NotifyAsync(Alerts(), Roster(), Limits, _now.AddMinutes(10), TestContext.Current.CancellationToken);
+        await restarted.NotifyAsync(Alerts(), new RosterUsage(Roster(), Limits, _now.AddMinutes(10)), TestContext.Current.CancellationToken);
         desktop.Shown.Count.ShouldBe(2);
     }
 
