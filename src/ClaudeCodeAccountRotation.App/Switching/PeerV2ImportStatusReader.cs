@@ -11,22 +11,38 @@ using StatusAnswer = ClaudeCodeAccountRotation.Core.Result<
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-internal sealed partial class PeerV2ImportHandler
+internal sealed record PeerV2ImportStatusQuery(
+    MachineId Caller,
+    AccountEmail? Email,
+    SideName Side,
+    RefreshTokenFingerprint? Fingerprint)
 {
-    private sealed record StatusQuery(MachineId Caller, AccountEmail? Email, SideName Side, RefreshTokenFingerprint? Fingerprint)
+    public bool Covers(AccountEmail email) => Email is null || Email == email;
+}
+
+internal sealed class PeerV2ImportStatusReader
+{
+    private readonly PeerV2ImportRuntime _runtime;
+    private readonly PeerV2ImportSlots _slots;
+    private readonly PeerV2ImportSession _session;
+
+    public PeerV2ImportStatusReader(
+        PeerV2ImportRuntime runtime,
+        PeerV2ImportSlots slots,
+        PeerV2ImportSession session)
     {
-        public bool Covers(AccountEmail email) => Email is null || Email == email;
+        ArgumentNullException.ThrowIfNull(runtime);
+        ArgumentNullException.ThrowIfNull(slots);
+        ArgumentNullException.ThrowIfNull(session);
+        _runtime = runtime;
+        _slots = slots;
+        _session = session;
     }
 
-    public async Task<Result<PeerV2Protocol.PeerV2ImportStatusView, string>> StatusAsync(
-        MachineId caller,
-        AccountEmail? email,
-        SideName? side,
-        CancellationToken cancellationToken,
-        RefreshTokenFingerprint? fingerprint = null)
+    public async Task<StatusAnswer> StatusAsync(PeerV2ImportStatusQuery query, CancellationToken cancellationToken)
     {
-        StatusQuery query = new(caller, email, side ?? LocalSideName, fingerprint);
-        await _sync.WaitAsync(cancellationToken);
+        ArgumentNullException.ThrowIfNull(query);
+        await _runtime.Sync.WaitAsync(cancellationToken);
         try
         {
             if (await PendingPatchProblemLockedAsync(query) is string problem)
@@ -44,48 +60,48 @@ internal sealed partial class PeerV2ImportHandler
                 return confirmed;
             }
 
-            if (_storage.LocalPeers.For(query.Side) is Peer child)
+            if (_runtime.Storage.LocalPeers.For(query.Side) is Peer child)
             {
                 return await ChildSideStatusAsync(child, query, cancellationToken);
             }
 
-            return query.Side == LocalSideName
+            return query.Side == PeerV2ImportHandler.LocalSideName
                 ? StatusAnswer.Success(await LocalSideStatusAsync(query, cancellationToken))
-                : StatusAnswer.Failure(UnknownTargetSide(query.Side));
+                : StatusAnswer.Failure(PeerV2ImportHandler.UnknownTargetSide(query.Side));
         }
         finally
         {
-            _sync.Release();
+            _runtime.Sync.Release();
         }
     }
 
-    private async Task<string?> PendingPatchProblemLockedAsync(StatusQuery query)
+    private async Task<string?> PendingPatchProblemLockedAsync(PeerV2ImportStatusQuery query)
     {
-        if (await LoadPendingPatchLockedAsync() is not PeerV2PendingPatch pending || pending.Side != query.Side)
+        if (await _session.LoadPendingPatchLockedAsync() is not PeerV2PendingPatch pending || pending.Side != query.Side)
         {
             return null;
         }
 
         if (pending.Caller != query.Caller)
         {
-            return OtherPeerOwnershipError;
+            return PeerV2ImportHandler.OtherPeerOwnershipError;
         }
 
         return query.Covers(pending.Email)
-            ? (await RecoverPendingPatchWithGateLockedAsync(pending)).Error
+            ? (await _session.RecoverPendingPatchWithGateLockedAsync(pending)).Error
             : null;
     }
 
-    private StatusAnswer? ActiveImportStatus(StatusQuery query)
+    private StatusAnswer? ActiveImportStatus(PeerV2ImportStatusQuery query)
     {
-        if (GetActive() is not ActiveImport active || active.Side != query.Side)
+        if (_session.GetActive() is not ActiveImport active || active.Side != query.Side)
         {
             return null;
         }
 
         if (active.Caller != query.Caller)
         {
-            return StatusAnswer.Failure(OtherPeerOwnershipError);
+            return StatusAnswer.Failure(PeerV2ImportHandler.OtherPeerOwnershipError);
         }
 
         return query.Covers(active.Email)
@@ -100,7 +116,7 @@ internal sealed partial class PeerV2ImportHandler
             : null;
     }
 
-    private async Task<StatusAnswer?> ReceiptStatusAsync(StatusQuery query, CancellationToken cancellationToken)
+    private async Task<StatusAnswer?> ReceiptStatusAsync(PeerV2ImportStatusQuery query, CancellationToken cancellationToken)
     {
         if (query.Email is not AccountEmail email)
         {
@@ -108,7 +124,7 @@ internal sealed partial class PeerV2ImportHandler
         }
 
         Result<PeerV2ImportReceipt?, string> receipt =
-            await _receiptStore.FindAsync(query.Caller, email, query.Side, query.Fingerprint, cancellationToken);
+            await _runtime.ReceiptStore.FindAsync(query.Caller, email, query.Side, query.Fingerprint, cancellationToken);
         if (receipt.IsFailure)
         {
             return StatusAnswer.Failure(receipt.Error);
@@ -124,7 +140,7 @@ internal sealed partial class PeerV2ImportHandler
             });
     }
 
-    private static async Task<StatusAnswer> ChildSideStatusAsync(Peer child, StatusQuery query, CancellationToken cancellationToken)
+    private static async Task<StatusAnswer> ChildSideStatusAsync(Peer child, PeerV2ImportStatusQuery query, CancellationToken cancellationToken)
     {
         if (query.Email is not AccountEmail email)
         {
@@ -149,15 +165,15 @@ internal sealed partial class PeerV2ImportHandler
         });
     }
 
-    private async Task<PeerV2Protocol.PeerV2ImportStatusView> LocalSideStatusAsync(StatusQuery query, CancellationToken cancellationToken)
+    private async Task<PeerV2Protocol.PeerV2ImportStatusView> LocalSideStatusAsync(PeerV2ImportStatusQuery query, CancellationToken cancellationToken)
     {
-        CredentialPair? live = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
+        CredentialPair? live = await StagedImportCredentialPairStore.ReadFreshAsync(_runtime.LiveCredentialPath, cancellationToken);
         (AccountEmail? liveEmail, OAuthAccountBlock? liveBlock) =
-            await ResolveLiveIdentityAsync(live?.Fingerprint, cancellationToken);
+            await _slots.ResolveLiveIdentityAsync(live?.Fingerprint, cancellationToken);
         bool imported = live is not null
             && query.Email is AccountEmail wanted
             && (query.Fingerprint is null || live.Fingerprint == query.Fingerprint)
-            && (liveEmail == wanted || CompletedHere(query.Caller, wanted, query.Side, live.Fingerprint));
+            && (liveEmail == wanted || _session.CompletedHere(query.Caller, wanted, query.Side, live.Fingerprint));
         return new PeerV2Protocol.PeerV2ImportStatusView
         {
             Imported = imported,
@@ -167,9 +183,4 @@ internal sealed partial class PeerV2ImportHandler
             Detail = imported ? "imported and live" : "not imported",
         };
     }
-
-    private bool CompletedHere(MachineId caller, AccountEmail email, SideName side, RefreshTokenFingerprint live) =>
-        _lastCompleted is CompletedImport done
-        && MatchesCompleted(done, caller, email, side)
-        && done.IncomingFingerprint == live;
 }

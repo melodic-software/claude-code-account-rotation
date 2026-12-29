@@ -1,11 +1,13 @@
 using System.Collections.Immutable;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
+using static ClaudeCodeAccountRotation.Core.Fleet.RosterCrDTStamps;
 
 namespace ClaudeCodeAccountRotation.Core.Fleet;
 
-public static partial class RosterCrDT
+public static class RosterCrDT
 {
+    public static readonly TimeSpan MaxFutureSkew = RosterCrDTStamps.MaxFutureSkew;
     public static RosterEntry StripMachineLocalFields(RosterEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);

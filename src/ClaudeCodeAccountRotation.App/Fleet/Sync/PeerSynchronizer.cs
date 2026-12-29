@@ -52,7 +52,8 @@ internal sealed partial class PeerSynchronizer : IDisposable
     private readonly UsageSnapshotCache _usageCache;
     private readonly PeerTelemetryCache _telemetryCache;
     private readonly PeerSyncCursorStore _cursors;
-    private readonly PeerLocalTelemetrySources _localSources;
+    private readonly PeerLocalTelemetryBuilder _telemetryBuilder;
+    private readonly PeerRemoteHolderReconciler _remoteHolders;
     private readonly TimeProvider _clock;
     private readonly ILogger<PeerSynchronizer> _logger;
     private readonly AppTelemetry? _telemetry;
@@ -78,12 +79,16 @@ internal sealed partial class PeerSynchronizer : IDisposable
         _quota = stores.Quota;
         _usageCache = stores.UsageCache;
         _cursors = stores.Cursors;
-        _localSources = stores.LocalSources;
+        _telemetryBuilder = new PeerLocalTelemetryBuilder(mesh.RuntimeConfig, stores.RosterFile, stores.Quota, stores.LocalSources, clock);
+        _remoteHolders = new PeerRemoteHolderReconciler(stores.LocalSources, clock, logger);
         _clock = clock;
         _logger = logger;
         _telemetry = observers?.Telemetry;
         _eventBus = observers?.EventBus;
     }
+
+    public Task<PeerTelemetrySnapshot> BuildLocalTelemetryAsync(CancellationToken cancellationToken) =>
+        _telemetryBuilder.BuildAsync(cancellationToken);
 
     internal int MaxLaneHistoryBatchBytes { get; init; } = MaxSyncPayloadBytes;
 
@@ -300,7 +305,7 @@ internal sealed partial class PeerSynchronizer : IDisposable
             return Result<PageExchangeResult, string>.Failure("outbound sync payload exceeded 256 KiB cap");
         }
 
-        DateTimeOffset? observedNotBefore = await CaptureRemoteHolderObservationBoundAsync(peer.Machine, cancellationToken);
+        DateTimeOffset? observedNotBefore = await _remoteHolders.CaptureObservationBoundAsync(peer.Machine, cancellationToken);
         Result<JsonObject, string> answered = await PostSyncAsync(peer.Machine, payloadBytes, cancellationToken);
         if (answered.IsFailure)
         {
@@ -374,14 +379,14 @@ internal sealed partial class PeerSynchronizer : IDisposable
 
         var stopwatch = Stopwatch.StartNew();
         TargetId target = new(peer.Machine, SideName.Windows);
-        DateTimeOffset? observedNotBefore = await CaptureRemoteHolderObservationBoundAsync(peer.Machine, cancellationToken);
+        DateTimeOffset? observedNotBefore = await _remoteHolders.CaptureObservationBoundAsync(peer.Machine, cancellationToken);
         Result<PeerTransportResponse, string> response = await _transport.SendAsync(
             new PeerTransportRequest(target, "GET /api/peer/telemetry", ReadOnlyMemory<byte>.Empty, _clock.GetUtcNow()),
             cancellationToken);
 
         if (response.IsSuccess && response.Value.StatusCode == 404)
         {
-            observedNotBefore = await CaptureRemoteHolderObservationBoundAsync(peer.Machine, cancellationToken);
+            observedNotBefore = await _remoteHolders.CaptureObservationBoundAsync(peer.Machine, cancellationToken);
             response = await _transport.SendAsync(
                 new PeerTransportRequest(target, "GET /api/peer/dashboard", ReadOnlyMemory<byte>.Empty, _clock.GetUtcNow()),
                 cancellationToken);
@@ -418,7 +423,7 @@ internal sealed partial class PeerSynchronizer : IDisposable
                     _ = await _telemetryCache.UpsertAsync(parsed, cancellationToken);
                     if (observedNotBefore is DateTimeOffset bound)
                     {
-                        await ReconcileRemoteHoldersAsync(parsed, bound, cancellationToken);
+                        await _remoteHolders.ReconcileAsync(parsed, bound, cancellationToken);
                     }
 
                     PublishPeerOnlineIfTransitioned(peer, existing, parsed);
@@ -611,7 +616,7 @@ internal sealed partial class PeerSynchronizer : IDisposable
             _ = await _telemetryCache.UpsertAsync(snapshot, cancellationToken);
             if (observedNotBefore is DateTimeOffset bound)
             {
-                await ReconcileRemoteHoldersAsync(snapshot, bound, cancellationToken);
+                await _remoteHolders.ReconcileAsync(snapshot, bound, cancellationToken);
             }
 
             PublishPeerOnlineIfTransitioned(peer, existing, snapshot);

@@ -30,28 +30,16 @@ internal sealed record PeerV2ImportStorage(
     public ILogger? Logger { get; init; }
 }
 
-internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
+internal sealed class PeerV2ImportHandler : IAsyncDisposable
 {
     internal const string RelayFilePrefix = "peer-v2-relay-";
     internal const string OtherPeerOwnershipError = "open import belongs to another peer";
 
-    private readonly IPeerCrypto _crypto;
-    private readonly PeerV2ImportStorage _storage;
-    private readonly ClaudeCodeAccountRotationConfiguration _configuration;
-    private readonly FleetRuntimeConfig? _runtimeConfig;
-    private readonly TimeProvider _clock;
-    private readonly ILogger _logger;
-    private readonly OAuthRefreshLock _refreshLock;
-    private readonly LiveOwnerRecord _liveOwner;
-    private readonly PeerV2PendingPatchStore _pendingPatchStore;
-    private readonly PeerV2ImportReceiptStore _receiptStore;
-    private readonly SemaphoreSlim _sync = new(1, 1);
-    private readonly Lock _activeLock = new();
-
-    private ActiveImport? _active;
-    private PeerV2PendingPatch? _pendingPatch;
-    private CompletedImport? _lastCompleted;
-    private bool _disposed;
+    private readonly PeerV2ImportRuntime _runtime;
+    private readonly PeerV2ImportSlots _slots;
+    private readonly PeerV2ImportSession _session;
+    private readonly PeerV2ImportExecutor _executor;
+    private readonly PeerV2ImportStatusReader _statusReader;
 
     public PeerV2ImportHandler(
         IPeerCrypto crypto,
@@ -64,42 +52,35 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(storage);
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(clock);
-        _crypto = crypto;
-        _storage = storage;
-        _configuration = configuration;
-        _runtimeConfig = runtimeConfig;
-        _clock = clock;
-        _logger = storage.Logger ?? NullLogger.Instance;
-        _refreshLock = new OAuthRefreshLock(storage.Options.LiveConfigDirectory, clock);
-        _liveOwner = new LiveOwnerRecord(storage.Options.AppDataDirectory, clock, NullLogger.Instance);
-        _pendingPatchStore = new PeerV2PendingPatchStore(storage.Options.AppDataDirectory);
-        _receiptStore = new PeerV2ImportReceiptStore(storage.Options.AppDataDirectory);
+        _runtime = new PeerV2ImportRuntime(crypto, storage, configuration, clock, runtimeConfig)
+        {
+            RefreshLock = new OAuthRefreshLock(storage.Options.LiveConfigDirectory, clock),
+            LiveOwner = new LiveOwnerRecord(storage.Options.AppDataDirectory, clock, NullLogger.Instance),
+            PendingPatchStore = new PeerV2PendingPatchStore(storage.Options.AppDataDirectory),
+            ReceiptStore = new PeerV2ImportReceiptStore(storage.Options.AppDataDirectory),
+            Sync = new SemaphoreSlim(1, 1),
+        };
+        _slots = new PeerV2ImportSlots(_runtime);
+        _session = new PeerV2ImportSession(_runtime, _slots);
+        _executor = new PeerV2ImportExecutor(_runtime, _slots, _session);
+        _statusReader = new PeerV2ImportStatusReader(_runtime, _slots, _session);
     }
 
     public TimeSpan CommitBudget { get; init; } = RemotePeerPolicy.DefaultCommitBudget;
 
-    public bool HasPendingWork
-    {
-        get
-        {
-            lock (_activeLock)
-            {
-                return _active is not null || _pendingPatch is not null || _pendingPatchStore.Exists;
-            }
-        }
-    }
+    public bool HasPendingWork => _session.HasPendingWork;
 
     public async Task<PeerV2Protocol.PeerV2DashboardView> ReadDashboardAsync(CancellationToken cancellationToken)
     {
-        MachineConfiguration machine = _runtimeConfig?.Machine ?? _configuration.Machine ?? MachineConfiguration.Default;
-        string machineLabel = _runtimeConfig is null
+        MachineConfiguration machine = _runtime.RuntimeConfig?.Machine ?? _runtime.Configuration.Machine ?? MachineConfiguration.Default;
+        string machineLabel = _runtime.RuntimeConfig is null
             ? FleetRuntimeConfig.ResolveDisplayLabel(machine.Label)
-            : _runtimeConfig.DashboardMachineLabel;
+            : _runtime.RuntimeConfig.DashboardMachineLabel;
         List<PeerV2Protocol.PeerV2SideView> sides = [];
 
-        CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
+        CredentialPair? livePair = await StagedImportCredentialPairStore.ReadFreshAsync(_runtime.LiveCredentialPath, cancellationToken);
         (AccountEmail? effectiveEmail, OAuthAccountBlock? effectiveBlock) =
-            await ResolveLiveIdentityAsync(livePair?.Fingerprint, cancellationToken);
+            await _slots.ResolveLiveIdentityAsync(livePair?.Fingerprint, cancellationToken);
         sides.Add(new PeerV2Protocol.PeerV2SideView
         {
             Side = LocalSideName.Value,
@@ -110,7 +91,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             Detail = effectiveEmail is null ? "online, holding nothing" : "online",
         });
 
-        foreach (Peer child in _storage.LocalPeers.All)
+        foreach (Peer child in _runtime.Storage.LocalPeers.All)
         {
             Result<PeerDashboard, string> childDashboard = await child.Instance.ReadDashboardAsync(cancellationToken);
             if (childDashboard.IsSuccess)
@@ -148,6 +129,16 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         };
     }
 
+    public Task<Result<PeerV2Protocol.PeerV2ImportAnswerView, string>> ImportAsync(
+        MachineId caller,
+        PeerV2Protocol.PeerV2ImportRequestBody body,
+        CancellationToken cancellationToken,
+        TimeSpan? commitBudget = null)
+    {
+        TimeSpan budget = commitBudget is { Ticks: > 0 } custom ? custom : CommitBudget;
+        return _executor.ImportAsync(caller, body, budget, cancellationToken);
+    }
+
     public async Task<Result<PeerV2Protocol.PeerV2CommitResultView, string>> CommitAsync(
         MachineId caller,
         PeerV2Protocol.PeerV2CommitBody body,
@@ -162,7 +153,7 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
 
         SideName targetSide = ResolveTargetSide(body.TargetSide);
 
-        await _sync.WaitAsync(cancellationToken);
+        await _runtime.Sync.WaitAsync(cancellationToken);
         try
         {
             if (await CommitOfPendingPatchLockedAsync(caller, email.Value, targetSide) is { } settled)
@@ -170,90 +161,31 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                 return settled;
             }
 
-            if (TryClaimActiveForCommit() is not ActiveImport active)
+            if (_session.TryClaimActiveForCommit() is not ActiveImport active)
             {
                 return await RepeatedCommitLockedAsync(caller, email.Value, targetSide, cancellationToken);
             }
 
             if (OwnershipProblem(active, caller, email.Value, targetSide, "commit") is string problem)
             {
-                RestoreActiveAfterMismatch(active);
+                _session.RestoreActiveAfterMismatch(active);
                 return CommitAnswer.Failure(problem);
             }
 
-            if (_clock.GetUtcNow() - active.StartedAt > active.CommitBudget)
+            if (_runtime.Clock.GetUtcNow() - active.StartedAt > active.CommitBudget)
             {
-                await AbortClaimedAsync(active, CancellationToken.None);
+                await PeerV2ImportSession.AbortClaimedAsync(active, CancellationToken.None);
                 return CommitAnswer.Failure("commit arrived after commit budget elapsed; import aborted");
             }
 
             return active.ChildPeer is null
                 ? await CommitLocalSideLockedAsync(active, cancellationToken)
-                : await CommitChildSideLockedAsync(active, cancellationToken);
+                : await _session.CommitChildSideLockedAsync(active, cancellationToken);
         }
         finally
         {
-            _sync.Release();
+            _runtime.Sync.Release();
         }
-    }
-
-    private static string? OwnershipProblem(ActiveImport active, MachineId caller, AccountEmail email, SideName side, string action)
-    {
-        if (active.Caller != caller)
-        {
-            return OtherPeerOwnershipError;
-        }
-
-        return active.Email == email && active.Side == side
-            ? null
-            : "open import does not match " + action + " target";
-    }
-
-    private async Task<CommitAnswer?> CommitOfPendingPatchLockedAsync(MachineId caller, AccountEmail email, SideName side)
-    {
-        if (await LoadPendingPatchLockedAsync() is not PeerV2PendingPatch pending)
-        {
-            return null;
-        }
-
-        if (pending.Caller != caller)
-        {
-            return CommitAnswer.Failure(OtherPeerOwnershipError);
-        }
-
-        PendingPatchRecovery recovery = await RecoverPendingPatchWithGateLockedAsync(pending);
-        if (recovery.Error is string recoveryError)
-        {
-            return CommitAnswer.Failure(recoveryError);
-        }
-
-        if (recovery.Completed is not CompletedImport done)
-        {
-            return null;
-        }
-
-        return done.Email == email && done.Side == side
-            ? CommitAnswer.Success(done.ToCommitResult(alreadyImported: true))
-            : CommitAnswer.Failure("open post-swap reconciliation does not match commit target");
-    }
-
-    private async Task<CommitAnswer> RepeatedCommitLockedAsync(
-        MachineId caller,
-        AccountEmail email,
-        SideName side,
-        CancellationToken cancellationToken)
-    {
-        if (_lastCompleted is CompletedImport done && MatchesCompleted(done, caller, email, side))
-        {
-            if (await IsLastCompletedStillLiveAsync(done, cancellationToken))
-            {
-                return CommitAnswer.Success(done.ToCommitResult(alreadyImported: true));
-            }
-
-            _lastCompleted = null;
-        }
-
-        return CommitAnswer.Failure("not imported: no export waiting for commit");
     }
 
     public async Task<Result<Unit, string>> AbortAsync(
@@ -270,57 +202,57 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
 
         SideName targetSide = ResolveTargetSide(body.TargetSide);
 
-        await _sync.WaitAsync(cancellationToken);
+        await _runtime.Sync.WaitAsync(cancellationToken);
         try
         {
-            if (await LoadPendingPatchLockedAsync() is PeerV2PendingPatch pending
+            if (await _session.LoadPendingPatchLockedAsync() is PeerV2PendingPatch pending
                 && pending.Side == targetSide
                 && pending.Caller != caller)
             {
                 return Result<Unit, string>.Failure(OtherPeerOwnershipError);
             }
 
-            if (TryClaimActiveForCommit() is ActiveImport active)
+            if (_session.TryClaimActiveForCommit() is ActiveImport active)
             {
                 if (OwnershipProblem(active, caller, email.Value, targetSide, "abort") is string problem)
                 {
-                    RestoreActiveAfterMismatch(active);
+                    _session.RestoreActiveAfterMismatch(active);
                     return Result<Unit, string>.Failure(problem);
                 }
 
-                await AbortClaimedAsync(active, cancellationToken);
+                await PeerV2ImportSession.AbortClaimedAsync(active, cancellationToken);
             }
 
             return Result<Unit, string>.Success(Unit.Value);
         }
         finally
         {
-            _sync.Release();
+            _runtime.Sync.Release();
         }
     }
+
+    public Task<Result<PeerV2Protocol.PeerV2ImportStatusView, string>> StatusAsync(
+        MachineId caller,
+        AccountEmail? email,
+        SideName? side,
+        CancellationToken cancellationToken,
+        RefreshTokenFingerprint? fingerprint = null) =>
+        _statusReader.StatusAsync(new PeerV2ImportStatusQuery(caller, email, side ?? LocalSideName, fingerprint), cancellationToken);
+
+    public Task<Result<string, string>> RecoverPendingPatchAsync(CancellationToken cancellationToken) =>
+        _session.RecoverPendingPatchAsync(cancellationToken);
+
+    public Task<int> ReconcileUntrackedReceiptHoldersAsync(CancellationToken cancellationToken) =>
+        _slots.ReconcileUntrackedReceiptHoldersAsync(cancellationToken);
+
+    public void DiscardOrphanedRelayFiles() => _session.DiscardOrphanedRelayFiles();
 
     public ValueTask DisposeAsync()
     {
-        ActiveImport? active;
-        lock (_activeLock)
-        {
-            _disposed = true;
-            active = _active;
-            _active = null;
-        }
-
-        if (active is not null)
-        {
-            UnwindActiveImport(active);
-        }
-
-        _sync.Dispose();
+        _session.DisposeActive();
+        _runtime.Sync.Dispose();
         return ValueTask.CompletedTask;
     }
-
-    private string LiveCredentialPath => Path.Combine(Path.GetFullPath(_storage.Options.LiveConfigDirectory), FileSystemCredentialPairStore.FileName);
-
-    private string LocalStagingPath => Path.Combine(Path.GetFullPath(_storage.Options.LiveConfigDirectory), StagedImportCredentialPairStore.StagingFileName);
 
     internal static SideName LocalSideName
     {
@@ -351,8 +283,73 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             ? LocalSideName
             : new SideName(side.Trim());
 
+    internal static string UnknownTargetSide(SideName side) =>
+        "unknown target side '" + side.Value + "' on this machine";
+
     internal static bool IsOwnershipRefusal(string error) =>
         string.Equals(error, OtherPeerOwnershipError, StringComparison.Ordinal);
+
+    internal static string? ValidateIncomingAccountBlock(JsonObject? account, AccountEmail expectedEmail) =>
+        PeerV2ImportSession.ValidateIncomingAccountBlock(account, expectedEmail);
+
+    private static string? OwnershipProblem(ActiveImport active, MachineId caller, AccountEmail email, SideName side, string action)
+    {
+        if (active.Caller != caller)
+        {
+            return OtherPeerOwnershipError;
+        }
+
+        return active.Email == email && active.Side == side
+            ? null
+            : "open import does not match " + action + " target";
+    }
+
+    private async Task<CommitAnswer?> CommitOfPendingPatchLockedAsync(MachineId caller, AccountEmail email, SideName side)
+    {
+        if (await _session.LoadPendingPatchLockedAsync() is not PeerV2PendingPatch pending)
+        {
+            return null;
+        }
+
+        if (pending.Caller != caller)
+        {
+            return CommitAnswer.Failure(OtherPeerOwnershipError);
+        }
+
+        PendingPatchRecovery recovery = await _session.RecoverPendingPatchWithGateLockedAsync(pending);
+        if (recovery.Error is string recoveryError)
+        {
+            return CommitAnswer.Failure(recoveryError);
+        }
+
+        if (recovery.Completed is not CompletedImport done)
+        {
+            return null;
+        }
+
+        return done.Email == email && done.Side == side
+            ? CommitAnswer.Success(done.ToCommitResult(alreadyImported: true))
+            : CommitAnswer.Failure("open post-swap reconciliation does not match commit target");
+    }
+
+    private async Task<CommitAnswer> RepeatedCommitLockedAsync(
+        MachineId caller,
+        AccountEmail email,
+        SideName side,
+        CancellationToken cancellationToken)
+    {
+        if (_session.LastCompleted is CompletedImport done && PeerV2ImportSession.MatchesCompleted(done, caller, email, side))
+        {
+            if (await _session.IsLastCompletedStillLiveAsync(done, cancellationToken))
+            {
+                return CommitAnswer.Success(done.ToCommitResult(alreadyImported: true));
+            }
+
+            _session.ClearLastCompleted();
+        }
+
+        return CommitAnswer.Failure("not imported: no export waiting for commit");
+    }
 
     private async Task<Result<PeerV2Protocol.PeerV2CommitResultView, string>> CommitLocalSideLockedAsync(
         ActiveImport active,
@@ -363,13 +360,13 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
         PeerV2PendingPatch? pending = null;
         try
         {
-            bool liveExists = File.Exists(LiveCredentialPath);
-            CredentialPair? currentLive = await StagedImportCredentialPairStore.ReadFreshAsync(LiveCredentialPath, cancellationToken);
+            bool liveExists = File.Exists(_runtime.LiveCredentialPath);
+            CredentialPair? currentLive = await StagedImportCredentialPairStore.ReadFreshAsync(_runtime.LiveCredentialPath, cancellationToken);
             if ((active.OutgoingFingerprint is null && liveExists)
                 || currentLive?.Fingerprint != active.OutgoingFingerprint)
             {
                 aborted = true;
-                await AbortClaimedAsync(active, CancellationToken.None);
+                await PeerV2ImportSession.AbortClaimedAsync(active, CancellationToken.None);
                 return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure("live pair rotated during import; commit aborted");
             }
 
@@ -385,18 +382,18 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
                 OutgoingAccount = active.OutgoingAccount?.DeepClone().AsObject(),
                 Swapped = false,
             };
-            await _pendingPatchStore.WriteAsync(pending, CancellationToken.None);
+            await _runtime.PendingPatchStore.WriteAsync(pending, CancellationToken.None);
 
-            Directory.CreateDirectory(Path.GetDirectoryName(LiveCredentialPath)!);
-            DateTime swappedAt = _clock.GetUtcNow().UtcDateTime;
-            File.Move(active.StagingPath, LiveCredentialPath, overwrite: true);
+            Directory.CreateDirectory(Path.GetDirectoryName(_runtime.LiveCredentialPath)!);
+            DateTime swappedAt = _runtime.Clock.GetUtcNow().UtcDateTime;
+            File.Move(active.StagingPath, _runtime.LiveCredentialPath, overwrite: true);
             swapped = true;
-            File.SetLastWriteTimeUtc(LiveCredentialPath, swappedAt);
+            File.SetLastWriteTimeUtc(_runtime.LiveCredentialPath, swappedAt);
 
             pending = pending with { Swapped = true };
-            await _pendingPatchStore.WriteAsync(pending, CancellationToken.None);
-            _pendingPatch = pending;
-            Result<CompletedImport, string> patched = await TryCompletePendingPatchLockedAsync(pending, active.IncomingFingerprint);
+            await _runtime.PendingPatchStore.WriteAsync(pending, CancellationToken.None);
+            _session.SetPendingPatch(pending);
+            Result<CompletedImport, string> patched = await _session.TryCompletePendingPatchLockedAsync(pending, active.IncomingFingerprint);
             if (patched.IsFailure)
             {
                 return Result<PeerV2Protocol.PeerV2CommitResultView, string>.Failure(patched.Error);
@@ -416,11 +413,11 @@ internal sealed partial class PeerV2ImportHandler : IAsyncDisposable
             {
                 if (pending is not null)
                 {
-                    await _pendingPatchStore.ClearAsync(CancellationToken.None);
+                    await _runtime.PendingPatchStore.ClearAsync(CancellationToken.None);
                 }
 
                 aborted = true;
-                await AbortClaimedAsync(active, CancellationToken.None);
+                await PeerV2ImportSession.AbortClaimedAsync(active, CancellationToken.None);
             }
 
             throw;

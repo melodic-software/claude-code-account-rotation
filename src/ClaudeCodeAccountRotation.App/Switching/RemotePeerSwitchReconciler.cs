@@ -11,11 +11,36 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Switching;
 
-internal sealed partial class RemotePeerSwitch
+internal sealed class RemotePeerSwitchReconciler(
+    IPeerTransport transport,
+    RemotePeerSwitchStorage storage,
+    TimeProvider clock,
+    Func<MachineId, CancellationToken, Task<Result<RemoteMachineStatus, string>>> readDashboardAsync)
 {
-    private async Task CompleteParkAsync(RemoteSwitchJournalEntry entry, CancellationToken cancellationToken)
+    private static readonly SwitchRefusal[] _incomingSlotRefusalOrder =
+    [
+        SwitchRefusal.LoginInProgress,
+        SwitchRefusal.TargetStrandedInRecovery,
+        SwitchRefusal.TargetLoginExpired,
+        SwitchRefusal.HeldByOtherSide,
+    ];
+
+    public string RemoteMailboxPath(TargetId target) =>
+        Path.Combine(
+            Path.GetFullPath(storage.Options.ProfilesRoot),
+            FileSystemCredentialPairStore.TransitDirectoryName,
+            target.Machine.Value,
+            target.Side.Value);
+
+    public string RemoteClaimedPath(TargetId target, string folderPath) =>
+        Path.Combine(RemoteMailboxPath(target), FileSystemCredentialPairStore.ClaimedFileName(SessionFamilyStore.SlotKey(storage.Options.ProfilesRoot, folderPath)));
+
+    public string RemoteExportPath(TargetId target, string folderPath) =>
+        RemoteClaimedPath(target, folderPath) + FileSystemCredentialPairStore.IncomingSuffix;
+
+    public async Task CompleteParkAsync(RemoteSwitchJournalEntry entry, CancellationToken cancellationToken)
     {
-        using IDisposable permit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+        using IDisposable permit = await storage.Gate.AcquireAsync(storage.Options.MutationGateTimeout, cancellationToken);
 
         StagedImportCredentialPairStore.DeleteIfPresent(RemoteClaimedPath(entry.Target, entry.Incoming.FolderPath));
         if (entry.Outgoing is RemoteSwitchSlotRef outgoing)
@@ -31,7 +56,169 @@ internal sealed partial class RemotePeerSwitch
         }
 
         await StampIncomingHolderCompletionLockedAsync(entry, cancellationToken);
-        await _storage.Journal.ClearAsync(cancellationToken);
+        await storage.Journal.ClearAsync(cancellationToken);
+    }
+
+    public async Task UnclaimAsync(RemoteSwitchJournalEntry entry, CancellationToken cancellationToken)
+    {
+        using IDisposable permit = await storage.Gate.AcquireAsync(storage.Options.MutationGateTimeout, cancellationToken);
+        string claimedPath = RemoteClaimedPath(entry.Target, entry.Incoming.FolderPath);
+        string slotPairPath = Path.Combine(entry.Incoming.FolderPath, FileSystemCredentialPairStore.FileName);
+        if (File.Exists(claimedPath) && !File.Exists(slotPairPath))
+        {
+            RenameOnSameVolume(claimedPath, slotPairPath);
+        }
+
+        if (entry.Outgoing is RemoteSwitchSlotRef outgoing)
+        {
+            StagedImportCredentialPairStore.DeleteIfPresent(RemoteExportPath(entry.Target, outgoing.FolderPath));
+        }
+
+        await HolderRecordFile.DeleteAsync(entry.Incoming.FolderPath, cancellationToken);
+        await storage.Journal.ClearAsync(cancellationToken);
+    }
+
+    public Task<Result<PeerV2Protocol.PeerV2ImportStatusView, string>> QueryImportStatusAsync(
+        TargetId target,
+        AccountEmail email,
+        RefreshTokenFingerprint fingerprint,
+        CancellationToken cancellationToken)
+    {
+        string operation = "GET /api/peer/import-status?email="
+            + Uri.EscapeDataString(email.Value)
+            + "&side=" + Uri.EscapeDataString(target.Side.Value)
+            + "&fingerprint=" + Uri.EscapeDataString(fingerprint.Sha256Hex);
+        return SendJsonAsync<PeerV2Protocol.PeerV2ImportStatusView>(target, operation, body: null, cancellationToken);
+    }
+
+    public async Task SendAbortAsync(TargetId target, AccountEmail email, CancellationToken cancellationToken)
+    {
+        PeerV2Protocol.PeerV2CommitBody body = new() { Email = email.Value, TargetSide = target.Side.Value };
+        _ = await SendJsonAsync<JsonObject>(target, "POST /api/peer/import/abort", body, cancellationToken);
+    }
+
+    public async Task<Result<TResponse, string>> SendJsonAsync<TResponse>(
+        TargetId target,
+        string operation,
+        object? body,
+        CancellationToken cancellationToken)
+    {
+        byte[] payload = body is null
+            ? []
+            : JsonSerializer.SerializeToUtf8Bytes(body, PeerV2Protocol.JsonOptions);
+        Result<PeerTransportResponse, string> sent = await transport.SendAsync(
+            new PeerTransportRequest(target, operation, payload, clock.GetUtcNow()),
+            cancellationToken);
+        if (sent.IsFailure)
+        {
+            return Result<TResponse, string>.Failure(sent.Error);
+        }
+
+        if (sent.Value.StatusCode is < 200 or >= 300)
+        {
+            return Result<TResponse, string>.Failure("peer returned HTTP " + sent.Value.StatusCode);
+        }
+
+        try
+        {
+            TResponse? parsed = JsonSerializer.Deserialize<TResponse>(sent.Value.Payload.Span, PeerV2Protocol.JsonOptions);
+            return parsed is null
+                ? Result<TResponse, string>.Failure("peer returned an empty response body")
+                : Result<TResponse, string>.Success(parsed);
+        }
+        catch (JsonException exception)
+        {
+            return Result<TResponse, string>.Failure("peer returned invalid JSON: " + exception.Message);
+        }
+    }
+
+    public async Task<RemoteSwitchReconciliation> ReconcileOrphansAsync(CancellationToken cancellationToken)
+    {
+        string transitRoot = Path.Combine(
+            Path.GetFullPath(storage.Options.ProfilesRoot),
+            FileSystemCredentialPairStore.TransitDirectoryName);
+        if (!Directory.Exists(transitRoot))
+        {
+            return new RemoteSwitchReconciliation("no remote hand-off in flight", Resolved: true);
+        }
+
+        List<string> outcomes = [];
+        bool allResolved = true;
+        foreach (string machineDir in Directory.EnumerateDirectories(transitRoot))
+        {
+            Result<MachineId, string> machine = MachineId.Parse(Path.GetFileName(machineDir));
+            if (machine.IsFailure)
+            {
+                continue;
+            }
+
+            (List<string> machineOutcomes, bool machineResolved) =
+                await ReconcileOrphanMachineAsync(machine.Value, machineDir, cancellationToken);
+            outcomes.AddRange(machineOutcomes);
+            allResolved &= machineResolved;
+        }
+
+        return outcomes.Count == 0
+            ? new RemoteSwitchReconciliation("no remote hand-off in flight", Resolved: true)
+            : new RemoteSwitchReconciliation(string.Join("; ", outcomes), allResolved);
+    }
+
+    public async Task<Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>> SelectIncomingSlotAsync(
+        AccountEmail account,
+        string accountFolder,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        IReadOnlyList<SessionFamilyId> familyIds = Directory.Exists(accountFolder)
+            ? SessionFamilyStore.ListFamilyIds(accountFolder)
+            : [SessionFamilyId.Default];
+        SessionFamilySelector.SelectionContext context = new(storage.Pairs, storage.Recovery, storage.Logins, storage.Quota, now);
+        HashSet<SwitchRefusal> refusals = [];
+        foreach (SessionFamilyId familyId in familyIds)
+        {
+            string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
+            Result<CredentialPair, SwitchRefusal> read = await ReadIncomingSlotAsync(account, slotPath, context, cancellationToken);
+            if (read.IsSuccess)
+            {
+                return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Success((slotPath, read.Value));
+            }
+
+            refusals.Add(read.Error);
+        }
+
+        return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(
+            _incomingSlotRefusalOrder.FirstOrDefault(refusals.Contains, SwitchRefusal.TargetHasNoCredentials));
+    }
+
+    public async Task<string> ResolveOutgoingSlotPathAsync(
+        TargetId target,
+        AccountEmail leaving,
+        CancellationToken cancellationToken)
+    {
+        string accountFolder = storage.Profiles.FolderPathFor(leaving);
+        if (Directory.Exists(accountFolder))
+        {
+            foreach (SessionFamilyId familyId in SessionFamilyStore.ListFamilyIds(accountFolder))
+            {
+                string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
+                HolderRecord? holder = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
+                if (holder is not null && IsHeldBy(holder, target))
+                {
+                    return slotPath;
+                }
+            }
+        }
+
+        return accountFolder;
+    }
+
+    public static void RenameOnSameVolume(string sourcePath, string destinationPath)
+    {
+        int result = SameVolume.MoveByRename(sourcePath, destinationPath, rename: null);
+        if (result != 0)
+        {
+            throw new IOException("Refusing cross-volume or failed rename (" + result + ") from " + sourcePath + " to " + destinationPath);
+        }
     }
 
     private async Task StampIncomingHolderCompletionLockedAsync(
@@ -46,7 +233,7 @@ internal sealed partial class RemotePeerSwitch
 
         await HolderRecordFile.WriteAsync(
             entry.Incoming.FolderPath,
-            holder with { Since = _clock.GetUtcNow() },
+            holder with { Since = clock.GetUtcNow() },
             CancellationToken.None);
     }
 
@@ -84,11 +271,11 @@ internal sealed partial class RemotePeerSwitch
             return;
         }
 
-        await _storage.Profiles.EnsureFolderAsync(outgoing.Email, cancellationToken);
-        string accountRoot = _storage.Profiles.FolderPathFor(outgoing.Email);
+        await storage.Profiles.EnsureFolderAsync(outgoing.Email, cancellationToken);
+        string accountRoot = storage.Profiles.FolderPathFor(outgoing.Email);
         if (PeerV2Protocol.AccountBlockNaming(outgoing.AccountBlock, outgoing.Email) is JsonObject block)
         {
-            await _storage.Profiles.WriteProfileAsync(accountRoot, OAuthAccountBlock.FromJson(block), cancellationToken);
+            await storage.Profiles.WriteProfileAsync(accountRoot, OAuthAccountBlock.FromJson(block), cancellationToken);
         }
 
         if (File.Exists(exportPath))
@@ -128,7 +315,7 @@ internal sealed partial class RemotePeerSwitch
         {
             bool matchesTarget = superseded.Side == target.Side
                 && (superseded.Machine is null || superseded.Machine == target.Machine);
-            if (_storage.Logins.IsRunningAgainst(outgoing.FolderPath)
+            if (storage.Logins.IsRunningAgainst(outgoing.FolderPath)
                 && (superseded.Fingerprint == outgoing.Fingerprint || matchesTarget))
             {
                 return true;
@@ -142,16 +329,16 @@ internal sealed partial class RemotePeerSwitch
 
     private async Task<bool> IsReplacementLiveLocallyAsync(RemoteSwitchSlotRef outgoing, CancellationToken cancellationToken)
     {
-        CredentialPair? localLive = await _storage.Pairs.ReadLiveAsync(cancellationToken);
+        CredentialPair? localLive = await storage.Pairs.ReadLiveAsync(cancellationToken);
         if (localLive is null || localLive.Fingerprint == outgoing.Fingerprint)
         {
             return false;
         }
 
-        OAuthAccountBlock? stateBlock = await new ClaudeStateFile(_storage.Options.StateFilePath).ReadAccountBlockAsync(cancellationToken);
-        LiveOwner? liveOwner = await new LiveOwnerRecord(_storage.Options.AppDataDirectory, _clock, NullLogger.Instance)
+        OAuthAccountBlock? stateBlock = await new ClaudeStateFile(storage.Options.StateFilePath).ReadAccountBlockAsync(cancellationToken);
+        LiveOwner? liveOwner = await new LiveOwnerRecord(storage.Options.AppDataDirectory, clock, NullLogger.Instance)
             .ResolveAsync(localLive.Fingerprint, stateBlock, cancellationToken);
-        SessionFamilyId outgoingFamily = SessionFamilyStore.FamilyIdFor(_storage.Options.ProfilesRoot, outgoing.FolderPath);
+        SessionFamilyId outgoingFamily = SessionFamilyStore.FamilyIdFor(storage.Options.ProfilesRoot, outgoing.FolderPath);
         SessionFamilyId liveFamily = liveOwner?.EffectiveSessionFamily ?? SessionFamilyId.Default;
         return (liveOwner?.Email ?? stateBlock?.Email) == outgoing.Email && liveFamily == outgoingFamily;
     }
@@ -178,7 +365,7 @@ internal sealed partial class RemotePeerSwitch
             return;
         }
 
-        CredentialPair? existingParked = await _storage.Pairs.ReadParkedAsync(outgoing.FolderPath, cancellationToken);
+        CredentialPair? existingParked = await storage.Pairs.ReadParkedAsync(outgoing.FolderPath, cancellationToken);
         CredentialPair? exported = await StagedImportCredentialPairStore.ReadFreshAsync(exportPath, cancellationToken);
         if (exported is not null && existingParked is not null && exported.Fingerprint != existingParked.Fingerprint)
         {
@@ -196,117 +383,13 @@ internal sealed partial class RemotePeerSwitch
         RefreshTokenFingerprint fingerprint,
         CancellationToken cancellationToken)
     {
-        string folderName = SessionFamilyStore.SlotKey(_storage.Options.ProfilesRoot, folderPath);
+        string folderName = SessionFamilyStore.SlotKey(storage.Options.ProfilesRoot, folderPath);
         string quarantineDir = Path.Combine(
-            _storage.Options.SupersededQuarantineDirectory,
+            storage.Options.SupersededQuarantineDirectory,
             folderName,
             fingerprint.Sha256Hex[..12]);
         string destination = Path.Combine(quarantineDir, FileSystemCredentialPairStore.FileName);
         await StagedImportCredentialPairStore.QuarantineAsync(sourcePath, destination, cancellationToken);
-    }
-
-    private async Task UnclaimAsync(RemoteSwitchJournalEntry entry, CancellationToken cancellationToken)
-    {
-        using IDisposable permit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
-        string claimedPath = RemoteClaimedPath(entry.Target, entry.Incoming.FolderPath);
-        string slotPairPath = Path.Combine(entry.Incoming.FolderPath, FileSystemCredentialPairStore.FileName);
-        if (File.Exists(claimedPath) && !File.Exists(slotPairPath))
-        {
-            RenameOnSameVolume(claimedPath, slotPairPath);
-        }
-
-        if (entry.Outgoing is RemoteSwitchSlotRef outgoing)
-        {
-            StagedImportCredentialPairStore.DeleteIfPresent(RemoteExportPath(entry.Target, outgoing.FolderPath));
-        }
-
-        await HolderRecordFile.DeleteAsync(entry.Incoming.FolderPath, cancellationToken);
-        await _storage.Journal.ClearAsync(cancellationToken);
-    }
-
-    private Task<Result<PeerV2Protocol.PeerV2ImportStatusView, string>> QueryImportStatusAsync(
-        TargetId target,
-        AccountEmail email,
-        RefreshTokenFingerprint fingerprint,
-        CancellationToken cancellationToken)
-    {
-        string operation = "GET /api/peer/import-status?email="
-            + Uri.EscapeDataString(email.Value)
-            + "&side=" + Uri.EscapeDataString(target.Side.Value)
-            + "&fingerprint=" + Uri.EscapeDataString(fingerprint.Sha256Hex);
-        return SendJsonAsync<PeerV2Protocol.PeerV2ImportStatusView>(target, operation, body: null, cancellationToken);
-    }
-
-    private async Task SendAbortAsync(TargetId target, AccountEmail email, CancellationToken cancellationToken)
-    {
-        PeerV2Protocol.PeerV2CommitBody body = new() { Email = email.Value, TargetSide = target.Side.Value };
-        _ = await SendJsonAsync<JsonObject>(target, "POST /api/peer/import/abort", body, cancellationToken);
-    }
-
-    private async Task<Result<TResponse, string>> SendJsonAsync<TResponse>(
-        TargetId target,
-        string operation,
-        object? body,
-        CancellationToken cancellationToken)
-    {
-        byte[] payload = body is null
-            ? []
-            : JsonSerializer.SerializeToUtf8Bytes(body, PeerV2Protocol.JsonOptions);
-        Result<PeerTransportResponse, string> sent = await _transport.SendAsync(
-            new PeerTransportRequest(target, operation, payload, _clock.GetUtcNow()),
-            cancellationToken);
-        if (sent.IsFailure)
-        {
-            return Result<TResponse, string>.Failure(sent.Error);
-        }
-
-        if (sent.Value.StatusCode is < 200 or >= 300)
-        {
-            return Result<TResponse, string>.Failure("peer returned HTTP " + sent.Value.StatusCode);
-        }
-
-        try
-        {
-            TResponse? parsed = JsonSerializer.Deserialize<TResponse>(sent.Value.Payload.Span, PeerV2Protocol.JsonOptions);
-            return parsed is null
-                ? Result<TResponse, string>.Failure("peer returned an empty response body")
-                : Result<TResponse, string>.Success(parsed);
-        }
-        catch (JsonException exception)
-        {
-            return Result<TResponse, string>.Failure("peer returned invalid JSON: " + exception.Message);
-        }
-    }
-
-    private async Task<RemoteSwitchReconciliation> ReconcileOrphansAsync(CancellationToken cancellationToken)
-    {
-        string transitRoot = Path.Combine(
-            Path.GetFullPath(_storage.Options.ProfilesRoot),
-            FileSystemCredentialPairStore.TransitDirectoryName);
-        if (!Directory.Exists(transitRoot))
-        {
-            return new RemoteSwitchReconciliation("no remote hand-off in flight", Resolved: true);
-        }
-
-        List<string> outcomes = [];
-        bool allResolved = true;
-        foreach (string machineDir in Directory.EnumerateDirectories(transitRoot))
-        {
-            Result<MachineId, string> machine = MachineId.Parse(Path.GetFileName(machineDir));
-            if (machine.IsFailure)
-            {
-                continue;
-            }
-
-            (List<string> machineOutcomes, bool machineResolved) =
-                await ReconcileOrphanMachineAsync(machine.Value, machineDir, cancellationToken);
-            outcomes.AddRange(machineOutcomes);
-            allResolved &= machineResolved;
-        }
-
-        return outcomes.Count == 0
-            ? new RemoteSwitchReconciliation("no remote hand-off in flight", Resolved: true)
-            : new RemoteSwitchReconciliation(string.Join("; ", outcomes), allResolved);
     }
 
     private async Task<(List<string> Outcomes, bool Resolved)> ReconcileOrphanMachineAsync(
@@ -353,7 +436,7 @@ internal sealed partial class RemotePeerSwitch
         foreach (string path in Directory.EnumerateFiles(sideDir))
         {
             string name = Path.GetFileName(path);
-            if (!SessionFamilyStore.TryResolveMailboxSlot(_storage.Options.ProfilesRoot, name, out string slotFolder, out AccountEmail email, out bool isExport))
+            if (!SessionFamilyStore.TryResolveMailboxSlot(storage.Options.ProfilesRoot, name, out string slotFolder, out AccountEmail email, out bool isExport))
             {
                 continue;
             }
@@ -399,7 +482,7 @@ internal sealed partial class RemotePeerSwitch
 
             if (asked.Value.Imported)
             {
-                using IDisposable removePermit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+                using IDisposable removePermit = await storage.Gate.AcquireAsync(storage.Options.MutationGateTimeout, cancellationToken);
                 StagedImportCredentialPairStore.DeleteIfPresent(claimedPath);
                 return ("removed redundant remote claim for " + email.Value + " already imported on " + target.Machine.Value, true);
             }
@@ -412,7 +495,7 @@ internal sealed partial class RemotePeerSwitch
             clearHolder = true;
         }
 
-        using IDisposable permit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+        using IDisposable permit = await storage.Gate.AcquireAsync(storage.Options.MutationGateTimeout, cancellationToken);
         if (File.Exists(slotPairPath))
         {
             return ("orphaned remote claim for " + email.Value + " cannot overwrite an occupied slot", false);
@@ -420,7 +503,7 @@ internal sealed partial class RemotePeerSwitch
 
         if (File.Exists(claimedPath))
         {
-            await _storage.Profiles.EnsureFolderAsync(email, cancellationToken);
+            await storage.Profiles.EnsureFolderAsync(email, cancellationToken);
             Directory.CreateDirectory(folder);
             RenameOnSameVolume(claimedPath, slotPairPath);
         }
@@ -452,7 +535,7 @@ internal sealed partial class RemotePeerSwitch
             return ("orphaned remote export for " + email.Value + " could not be read", false);
         }
 
-        Result<RemoteMachineStatus, string> remoteStatus = await ReadDashboardAsync(target.Machine, cancellationToken);
+        Result<RemoteMachineStatus, string> remoteStatus = await readDashboardAsync(target.Machine, cancellationToken);
         if (remoteStatus.IsFailure)
         {
             return ("orphaned remote export for " + email.Value + " kept while remote peer is unreachable", false);
@@ -470,12 +553,12 @@ internal sealed partial class RemotePeerSwitch
             || string.Equals(sideView.LiveFingerprint, verified.Fingerprint.Sha256Hex, StringComparison.OrdinalIgnoreCase);
         if (remoteStillHolds)
         {
-            using IDisposable discardPermit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+            using IDisposable discardPermit = await storage.Gate.AcquireAsync(storage.Options.MutationGateTimeout, cancellationToken);
             StagedImportCredentialPairStore.DeleteIfPresent(exportPath);
             return ("discarded orphaned remote export for " + email.Value + " because remote target still holds it live", true);
         }
 
-        using IDisposable permit = await _storage.Gate.AcquireAsync(_storage.Options.MutationGateTimeout, cancellationToken);
+        using IDisposable permit = await storage.Gate.AcquireAsync(storage.Options.MutationGateTimeout, cancellationToken);
         if (File.Exists(slotPairPath))
         {
             return ("orphaned remote export for " + email.Value + " cannot overwrite an occupied slot", false);
@@ -483,7 +566,7 @@ internal sealed partial class RemotePeerSwitch
 
         if (File.Exists(exportPath))
         {
-            await _storage.Profiles.EnsureFolderAsync(email, cancellationToken);
+            await storage.Profiles.EnsureFolderAsync(email, cancellationToken);
             Directory.CreateDirectory(folder);
             RenameOnSameVolume(exportPath, slotPairPath);
         }
@@ -493,48 +576,13 @@ internal sealed partial class RemotePeerSwitch
         return ("parked orphaned remote export for " + email.Value + " back into its slot", true);
     }
 
-    private async Task<Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>> SelectIncomingSlotAsync(
-        AccountEmail account,
-        string accountFolder,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
-    {
-        IReadOnlyList<SessionFamilyId> familyIds = Directory.Exists(accountFolder)
-            ? SessionFamilyStore.ListFamilyIds(accountFolder)
-            : [SessionFamilyId.Default];
-        SessionFamilySelector.SelectionContext context = new(_storage.Pairs, _storage.Recovery, _storage.Logins, _storage.Quota, now);
-        HashSet<SwitchRefusal> refusals = [];
-        foreach (SessionFamilyId familyId in familyIds)
-        {
-            string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
-            Result<CredentialPair, SwitchRefusal> read = await ReadIncomingSlotAsync(account, slotPath, context, cancellationToken);
-            if (read.IsSuccess)
-            {
-                return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Success((slotPath, read.Value));
-            }
-
-            refusals.Add(read.Error);
-        }
-
-        return Result<(string SlotPath, CredentialPair Pair), SwitchRefusal>.Failure(
-            _incomingSlotRefusalOrder.FirstOrDefault(refusals.Contains, SwitchRefusal.TargetHasNoCredentials));
-    }
-
-    private static readonly SwitchRefusal[] _incomingSlotRefusalOrder =
-    [
-        SwitchRefusal.LoginInProgress,
-        SwitchRefusal.TargetStrandedInRecovery,
-        SwitchRefusal.TargetLoginExpired,
-        SwitchRefusal.HeldByOtherSide,
-    ];
-
     private async Task<Result<CredentialPair, SwitchRefusal>> ReadIncomingSlotAsync(
         AccountEmail account,
         string slotPath,
         SessionFamilySelector.SelectionContext context,
         CancellationToken cancellationToken)
     {
-        if (_storage.Logins.IsRunningAgainst(slotPath))
+        if (storage.Logins.IsRunningAgainst(slotPath))
         {
             return Result<CredentialPair, SwitchRefusal>.Failure(SwitchRefusal.LoginInProgress);
         }
@@ -544,12 +592,12 @@ internal sealed partial class RemotePeerSwitch
             return Result<CredentialPair, SwitchRefusal>.Failure(SwitchRefusal.HeldByOtherSide);
         }
 
-        if (_storage.Recovery.HasRecoveryFor(slotPath))
+        if (storage.Recovery.HasRecoveryFor(slotPath))
         {
             return Result<CredentialPair, SwitchRefusal>.Failure(SwitchRefusal.TargetStrandedInRecovery);
         }
 
-        if (await _storage.Pairs.TryReadParkedAsync(slotPath, cancellationToken) is not CredentialPair pair)
+        if (await storage.Pairs.TryReadParkedAsync(slotPath, cancellationToken) is not CredentialPair pair)
         {
             return Result<CredentialPair, SwitchRefusal>.Failure(SwitchRefusal.TargetHasNoCredentials);
         }
@@ -559,42 +607,11 @@ internal sealed partial class RemotePeerSwitch
             : Result<CredentialPair, SwitchRefusal>.Failure(SwitchRefusal.TargetLoginExpired);
     }
 
-    private async Task<string> ResolveOutgoingSlotPathAsync(
-        TargetId target,
-        AccountEmail leaving,
-        CancellationToken cancellationToken)
-    {
-        string accountFolder = _storage.Profiles.FolderPathFor(leaving);
-        if (Directory.Exists(accountFolder))
-        {
-            foreach (SessionFamilyId familyId in SessionFamilyStore.ListFamilyIds(accountFolder))
-            {
-                string slotPath = SessionFamilyStore.SlotPathFor(accountFolder, familyId);
-                HolderRecord? holder = await HolderRecordFile.ReadAsync(slotPath, cancellationToken);
-                if (holder is not null && IsHeldBy(holder, target))
-                {
-                    return slotPath;
-                }
-            }
-        }
-
-        return accountFolder;
-    }
-
     private static void DeleteDirectoryIfEmpty(string path)
     {
         if (Directory.Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any())
         {
             Directory.Delete(path);
-        }
-    }
-
-    private static void RenameOnSameVolume(string sourcePath, string destinationPath)
-    {
-        int result = SameVolume.MoveByRename(sourcePath, destinationPath, rename: null);
-        if (result != 0)
-        {
-            throw new IOException("Refusing cross-volume or failed rename (" + result + ") from " + sourcePath + " to " + destinationPath);
         }
     }
 }
