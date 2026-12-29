@@ -4,6 +4,11 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 
+internal sealed record VolumeCalls(Func<string, long?> DeviceId, Func<string, string, int>? Rename = null)
+{
+    public static VolumeCalls Platform { get; } = new(SameVolume.DeviceId);
+}
+
 internal static partial class SameVolume
 {
     private const int UnixErrorNoEntry = 2;

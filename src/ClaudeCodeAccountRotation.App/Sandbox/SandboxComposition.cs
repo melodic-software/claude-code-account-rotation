@@ -187,7 +187,11 @@ internal static class SandboxComposition
 
             if (account.HasCredentials)
             {
-                await SeedCredentialsAsync(config, account.IsLive ? null : folder, email, accountBlock, scenario.GeneratedAt, cancellationToken);
+                await SeedCredentialsAsync(account.IsLive ? config.LiveConfigDirectory : folder, email, scenario.GeneratedAt, cancellationToken);
+                if (account.IsLive)
+                {
+                    await SeedLiveStateAsync(config.StateFilePath, accountBlock, cancellationToken);
+                }
             }
 
             await SeedSecondaryHoldersAsync(folder, email, account.SecondaryHolders ?? [], scenario.GeneratedAt, cancellationToken);
@@ -209,30 +213,27 @@ internal static class SandboxComposition
     }
 
     private static async Task SeedCredentialsAsync(
-        ClaudeCodeAccountRotationConfiguration config,
-        string? parkedFolder,
+        string folder,
         AccountEmail email,
-        JsonObject accountBlock,
         DateTimeOffset generatedAt,
-        CancellationToken cancellationToken)
-    {
+        CancellationToken cancellationToken) =>
         await AtomicJsonFile.WriteAsync(
-            Path.Combine(parkedFolder ?? config.LiveConfigDirectory, FileSystemCredentialPairStore.FileName),
+            Path.Combine(folder, FileSystemCredentialPairStore.FileName),
             BuildCredentialJson(
                 SandboxRuntime.InitialAccessToken(email.Value),
                 SandboxRuntime.InitialRefreshToken(email.Value),
                 generatedAt),
             cancellationToken);
-        if (parkedFolder is null)
+
+    private static async Task SeedLiveStateAsync(string stateFilePath, JsonObject accountBlock, CancellationToken cancellationToken)
+    {
+        JsonObject stateJson = new()
         {
-            JsonObject stateJson = new()
-            {
-                ["numStartups"] = 3,
-                ["hasCompletedOnboarding"] = true,
-                ["oauthAccount"] = accountBlock.DeepClone(),
-            };
-            await AtomicJsonFile.WriteAsync(config.StateFilePath, stateJson, cancellationToken);
-        }
+            ["numStartups"] = 3,
+            ["hasCompletedOnboarding"] = true,
+            ["oauthAccount"] = accountBlock.DeepClone(),
+        };
+        await AtomicJsonFile.WriteAsync(stateFilePath, stateJson, cancellationToken);
     }
 
     private static async Task SeedSecondaryHoldersAsync(
@@ -264,23 +265,24 @@ internal static class SandboxComposition
         ArgumentNullException.ThrowIfNull(runtime);
 
         return HydrateLiveStateAsync(
-            services.GetService<QuotaState>(),
-            services.GetService<RosterFile>(),
-            services.GetService<LaneCatalogStore>(),
-            services.GetService<UsageSnapshotCache>(),
+            new LiveStateStores(
+                services.GetService<QuotaState>(),
+                services.GetService<RosterFile>(),
+                services.GetService<LaneCatalogStore>(),
+                services.GetService<UsageSnapshotCache>()),
             runtime,
             cancellationToken);
     }
 
-    internal static async Task HydrateLiveStateAsync(
-        QuotaState? quota,
-        RosterFile? rosterFile,
-        LaneCatalogStore? laneCatalog,
-        UsageSnapshotCache? cache,
+    private sealed record LiveStateStores(QuotaState? Quota, RosterFile? RosterFile, LaneCatalogStore? LaneCatalog, UsageSnapshotCache? Cache);
+
+    private static async Task HydrateLiveStateAsync(
+        LiveStateStores stores,
         SandboxRuntime runtime,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(runtime);
+        (QuotaState? quota, RosterFile? rosterFile, LaneCatalogStore? laneCatalog, UsageSnapshotCache? cache) = stores;
 
         DateTimeOffset now = runtime.Clock.GetUtcNow();
         if (quota is not null)
@@ -453,7 +455,7 @@ internal static class SandboxComposition
         UsageSnapshotCache cache) : IHostedService
     {
         public Task StartAsync(CancellationToken cancellationToken) =>
-            HydrateLiveStateAsync(quota, rosterFile, laneCatalog, cache, runtime, cancellationToken);
+            HydrateLiveStateAsync(new LiveStateStores(quota, rosterFile, laneCatalog, cache), runtime, cancellationToken);
 
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }

@@ -344,7 +344,8 @@ public sealed class LiveAlertsAndSseTests
         {
             var clock = new TestClock(new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero));
             using var bus = new AppEventBus(clock, NullLogger<AppEventBus>.Instance, webhookUrlResolver: static () => null);
-            using var fileA = new RosterFile(dirA, clock, localMachine: MachineId.Parse("machine-a").Value, eventBus: bus);
+            using var fileA = new RosterFile(dirA, clock, localMachine: MachineId.Parse("machine-a").Value);
+            fileA.AttachEventBus(bus);
             using var fileB = new RosterFile(dirB, clock, localMachine: MachineId.Parse("machine-b").Value);
 
             AccountEmail alice = AccountEmail.Parse("alice@example.com").Value;

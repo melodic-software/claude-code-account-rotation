@@ -75,9 +75,11 @@ internal static class RefreshEndpoints
                     await rosterFile.ReadAsync(cancellationToken),
                     state,
                     timeProvider.GetUtcNow(),
-                    all == true,
-                    elapsedMs,
-                    waitLimitSeconds),
+                    all == true) with
+                {
+                    ElapsedMs = elapsedMs,
+                    WaitLimitSeconds = waitLimitSeconds,
+                },
                 statusCode: finished ? StatusCodes.Status200OK : StatusCodes.Status202Accepted);
         });
 

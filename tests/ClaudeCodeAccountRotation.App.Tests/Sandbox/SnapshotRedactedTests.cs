@@ -150,10 +150,7 @@ public sealed class SnapshotRedactedTests : IDisposable
 
         int exit = await CliSnapshotCommand.RunSnapshotRedactedAsync(
             [],
-            client,
-            ("http://127.0.0.1:48211", "leader-token"),
-            stdout,
-            stderr,
+            new CliEnvironment(client, ("http://127.0.0.1:48211", "leader-token"), stdout, stderr),
             ct);
 
         exit.ShouldBe(0, stderr.ToString());
@@ -205,20 +202,14 @@ public sealed class SnapshotRedactedTests : IDisposable
         string outFile = Path.Combine(_root, "out", "snapshot.json");
         int ok = await CliSnapshotCommand.RunSnapshotRedactedAsync(
             ["--output", outFile],
-            client,
-            ("http://127.0.0.1:48211", "tok"),
-            stdout,
-            stderr,
+            new CliEnvironment(client, ("http://127.0.0.1:48211", "tok"), stdout, stderr),
             ct);
         ok.ShouldBe(0, stderr.ToString());
         File.Exists(outFile).ShouldBeTrue();
 
         int bad = await CliSnapshotCommand.RunSnapshotRedactedAsync(
             ["--bogus"],
-            client,
-            ("http://127.0.0.1:48211", "tok"),
-            stdout,
-            stderr,
+            new CliEnvironment(client, ("http://127.0.0.1:48211", "tok"), stdout, stderr),
             ct);
         bad.ShouldBe(2);
     }

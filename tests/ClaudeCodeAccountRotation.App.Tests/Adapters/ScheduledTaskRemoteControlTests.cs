@@ -50,12 +50,11 @@ public sealed class ScheduledTaskRemoteControlTests
                 script.RunAsync,
                 script.RunAsync,
                 _ => Task.FromResult(table),
-                (killer ?? new Killer()).KillAsync),
+                (killer ?? new Killer()).KillAsync)
+            { ExpandEnvironment = Expand },
             TimeProvider.System,
-            stopBound ?? TimeSpan.FromSeconds(5),
-            TimeSpan.FromMilliseconds(1),
-            NullLogger<ScheduledTaskRemoteControl>.Instance,
-            Expand);
+            new ScheduledTaskStopWait(stopBound ?? TimeSpan.FromSeconds(5), TimeSpan.FromMilliseconds(1)),
+            NullLogger<ScheduledTaskRemoteControl>.Instance);
 
     private static Script Restartable() => new Script()
         .Answer("/XML", 0, TaskXml)

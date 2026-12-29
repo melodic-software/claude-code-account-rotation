@@ -126,10 +126,7 @@ public sealed class PeerAutomationMcpParityTests
         int cliStatusCode = await CliCommands.ExecuteAsync(
             "status",
             ["--machine", "laptop-01"],
-            desktopClient,
-            (desktopUrl, desktopToken),
-            stdout,
-            stderr,
+            new CliEnvironment(desktopClient, (desktopUrl, desktopToken), stdout, stderr),
             Token);
         cliStatusCode.ShouldBe(0, stderr.ToString());
         JsonNode.Parse(stdout.ToString())!["machineId"]!.GetValue<string>().ShouldBe("laptop-01");
@@ -139,10 +136,7 @@ public sealed class PeerAutomationMcpParityTests
         int cliDiagCode = await CliCommands.ExecuteAsync(
             "diagnostics",
             ["--machine", "laptop-01", "--limit", "5"],
-            desktopClient,
-            (desktopUrl, desktopToken),
-            diagOut,
-            diagErr,
+            new CliEnvironment(desktopClient, (desktopUrl, desktopToken), diagOut, diagErr),
             Token);
         cliDiagCode.ShouldBe(0, diagErr.ToString());
         JsonNode.Parse(diagOut.ToString())!["machineId"]!.GetValue<string>().ShouldBe("laptop-01");

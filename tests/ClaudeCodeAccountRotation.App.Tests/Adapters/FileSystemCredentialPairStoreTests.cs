@@ -290,7 +290,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
     public async Task AMoveOnOneInjectedDeviceRenamesThePair()
     {
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        var store = new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System, static _ => 1L);
+        var store = new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System, new VolumeCalls(static _ => 1L));
 
         await store.MoveLiveToParkedAsync(Folder("a"), TestContext.Current.CancellationToken);
 
@@ -306,7 +306,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
         Func<string, long?> deviceId = path =>
             Path.GetFullPath(path).StartsWith(_liveDirectory + Path.DirectorySeparatorChar, StringComparison.Ordinal) ? 1L : 2L;
-        var store = new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System, deviceId);
+        var store = new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System, new VolumeCalls(deviceId));
 
         InvalidOperationException refusal = await Should.ThrowAsync<InvalidOperationException>(
             () => store.MoveLiveToParkedAsync(Folder("a"), TestContext.Current.CancellationToken));
@@ -324,8 +324,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
             _liveDirectory,
             _profilesRoot,
             TimeProvider.System,
-            static _ => 1L,
-            static (_, _) => SameVolume.CrossDeviceError);
+            new VolumeCalls(static _ => 1L, static (_, _) => SameVolume.CrossDeviceError));
 
         InvalidOperationException refusal = await Should.ThrowAsync<InvalidOperationException>(
             () => store.MoveLiveToParkedAsync(Folder("a"), TestContext.Current.CancellationToken));
@@ -339,7 +338,7 @@ public sealed class FileSystemCredentialPairStoreTests : IDisposable
     public async Task AMoveIsRefusedWhenTheDeviceIdCannotBeReadAndNoSecondFileIsCreated()
     {
         await CredentialFiles.WriteAsync(_liveDirectory, "refresh-a", TestContext.Current.CancellationToken);
-        var store = new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System, static _ => null);
+        var store = new FileSystemCredentialPairStore(_liveDirectory, _profilesRoot, TimeProvider.System, new VolumeCalls(static _ => null));
 
         await Should.ThrowAsync<InvalidOperationException>(() => store.MoveLiveToParkedAsync(Folder("a"), TestContext.Current.CancellationToken));
 

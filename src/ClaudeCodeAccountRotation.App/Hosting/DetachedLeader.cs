@@ -11,6 +11,8 @@ namespace ClaudeCodeAccountRotation.App.Hosting;
 
 internal delegate Task<bool> LeaderProbe(string url, string token, CancellationToken cancellationToken);
 
+internal sealed record LeaderProcess(LeaderChildFactory Start, LeaderProbe Probe);
+
 internal static class DetachedLeader
 {
     public static readonly TimeSpan StartBound = TimeSpan.FromSeconds(30);
@@ -48,15 +50,14 @@ internal static class DetachedLeader
     }
 
     public static async Task<Result<(string Url, string Token), string>> StartAsync(
-        LeaderChildFactory start,
+        LeaderProcess process,
         IReadOnlyList<string> arguments,
         string appDataDirectory,
-        LeaderProbe probe,
         TimeSpan bound,
         CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(start);
-        ArgumentNullException.ThrowIfNull(probe);
+        ArgumentNullException.ThrowIfNull(process);
+        (LeaderChildFactory start, LeaderProbe probe) = process;
         Result<ILeaderChild, string> started = start(ChildArguments(arguments));
         if (started.IsFailure)
         {

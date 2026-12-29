@@ -58,9 +58,7 @@ public abstract class ClaudeCliUsageTest : ClaudeCliTestWorkspace
         File.WriteAllText(answer, (usage ?? new JsonObject()).ToJsonString());
         return new ClaudeCliUsageReader(
             new ClaudeExecutable(node, [script, mode, answer, RecordPath]),
-            LiveDirectory,
-            Path.Combine(LiveDirectory, ".claude.json"),
-            Root,
+            ClaudeCliUsageReader.ConfigDirectoryFor(LiveDirectory, Path.Combine(LiveDirectory, ".claude.json"), Root),
             WorkingDirectory,
             timeout ?? TimeSpan.FromSeconds(30),
             TimeProvider.System);
@@ -170,9 +168,7 @@ public sealed class ClaudeCliUsageReaderTests : ClaudeCliUsageTest
     {
         ClaudeCliUsageReader reader = new(
             new ClaudeExecutable(Path.Combine(Root, "no-such-claude"), []),
-            LiveDirectory,
-            Path.Combine(LiveDirectory, ".claude.json"),
-            Root,
+            ClaudeCliUsageReader.ConfigDirectoryFor(LiveDirectory, Path.Combine(LiveDirectory, ".claude.json"), Root),
             WorkingDirectory,
             TimeSpan.FromSeconds(5),
             TimeProvider.System);

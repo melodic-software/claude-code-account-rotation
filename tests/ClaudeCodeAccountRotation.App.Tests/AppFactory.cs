@@ -253,12 +253,12 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
                 new LoginCommands(
                     LoginChild.Start,
                     provider.GetRequiredService<IClaudeCliAuthStatus>(),
-                    provider.GetRequiredService<IClaudeCliLogout>()),
+                    provider.GetRequiredService<IClaudeCliLogout>(),
+                    provider.GetRequiredService<SubscriptionTierPolicy>()),
                 provider.GetRequiredService<LoginFolders>(),
                 provider.GetRequiredService<CredentialMutationGate>(),
                 Clock,
-                provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>(),
-                provider.GetRequiredService<SubscriptionTierPolicy>())));
+                provider.GetRequiredService<ILogger<ClaudeCliLoginSessionRunner>>())));
             services.Replace(ServiceDescriptor.Singleton<ILoginSessionRunner>(static provider => provider.GetRequiredService<ClaudeCliLoginSessionRunner>()));
             services.Replace(ServiceDescriptor.Singleton<ISessionFamilyLoginRunner>(static provider => provider.GetRequiredService<ClaudeCliLoginSessionRunner>()));
             services.Replace(ServiceDescriptor.Singleton<ICiSecretWriter>(Secrets));

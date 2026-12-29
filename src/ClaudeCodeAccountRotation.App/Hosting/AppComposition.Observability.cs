@@ -56,10 +56,7 @@ internal static partial class AppComposition
         int exitCode = await CliCommands.ExecuteAsync(
             arguments.Subcommand,
             arguments.SubcommandArgs ?? [],
-            cliClient,
-            ResolveLeader(),
-            Console.Out,
-            Console.Error,
+            new CliEnvironment(cliClient, ResolveLeader(), Console.Out, Console.Error),
             cancellationToken);
         Environment.ExitCode = exitCode;
         return true;
@@ -160,8 +157,10 @@ internal static partial class AppComposition
             app.Services.GetRequiredService<QuotaState>(),
             app.Services.GetRequiredService<TimeProvider>(),
             app.Services.GetRequiredService<CiLaneAttributionStore>(),
-            app.Services.GetService<RemotePeerRegistry>(),
-            app.Services.GetService<PeerTelemetryCache>());
+            app.Services.GetService<RemotePeerRegistry>() is RemotePeerRegistry remotePeers
+                && app.Services.GetService<PeerTelemetryCache>() is PeerTelemetryCache peerTelemetry
+                ? new PeerGaugeSources(remotePeers, peerTelemetry)
+                : null);
 
         AppEventBus eventBus = app.Services.GetRequiredService<AppEventBus>();
         eventBus.RegisterHandler(app.Services.GetRequiredService<LocalAutoRotator>().HandleAsync);

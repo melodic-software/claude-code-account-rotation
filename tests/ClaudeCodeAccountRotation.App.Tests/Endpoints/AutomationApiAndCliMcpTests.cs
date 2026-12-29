@@ -211,10 +211,7 @@ public sealed class AutomationApiAndCliMcpTests
         int exitCode = await CliCommands.ExecuteAsync(
             "status",
             [],
-            client,
-            (baseUrl, token),
-            stdout,
-            stderr,
+            new CliEnvironment(client, (baseUrl, token), stdout, stderr),
             TestContext.Current.CancellationToken);
         exitCode.ShouldBe(0, stderr.ToString());
         JsonNode.Parse(stdout.ToString())!["activeSides"].ShouldNotBeNull();
@@ -223,10 +220,7 @@ public sealed class AutomationApiAndCliMcpTests
         int rotateExitCode = await CliCommands.ExecuteAsync(
             "rotate-ci",
             ["--dry-run"],
-            client,
-            (baseUrl, token),
-            rotateOut,
-            stderr,
+            new CliEnvironment(client, (baseUrl, token), rotateOut, stderr),
             TestContext.Current.CancellationToken);
         rotateExitCode.ShouldBe(0, stderr.ToString());
 

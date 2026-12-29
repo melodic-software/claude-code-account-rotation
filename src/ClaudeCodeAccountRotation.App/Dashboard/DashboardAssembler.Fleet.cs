@@ -90,14 +90,12 @@ internal sealed partial class DashboardAssembler
     }
 
     private static AccountCardView EnrichCardWithFleet(
-        AccountCardView card,
-        AccountEmail email,
+        RemoteSwitchSource source,
         IReadOnlyList<WslSideState> localSides,
         FleetDashboardSnapshot fleet,
-        bool cliLoggedOut,
-        bool slotsEnabled,
-        bool hasUsableParkedFamily)
+        bool slotsEnabled)
     {
+        (AccountCardView card, AccountEmail email, bool cliLoggedOut, _) = source;
         PeerPresence presence = ReadPeerPresence(email, fleet);
         IReadOnlyList<AccountHolderView> holders = [.. LocalHolders(card, email, localSides, fleet), .. presence.Holders];
         IReadOnlyList<string> activeHolders = card.ActiveHolders ?? [];
@@ -127,8 +125,7 @@ internal sealed partial class DashboardAssembler
                 .Distinct(StringComparer.OrdinalIgnoreCase)]
             : card.OfferedTo;
 
-        List<RemoteSwitchTargetView> remoteTargets = BuildRemoteSwitchTargets(
-            new RemoteSwitchSource(card, email, cliLoggedOut, hasUsableParkedFamily), fleet);
+        List<RemoteSwitchTargetView> remoteTargets = BuildRemoteSwitchTargets(source, fleet);
 
         return card with
         {

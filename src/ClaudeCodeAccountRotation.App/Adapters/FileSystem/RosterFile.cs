@@ -33,8 +33,7 @@ internal sealed partial class RosterFile : IDisposable
         TimeProvider? clock = null,
         ILogger<RosterFile>? logger = null,
         MachineId? localMachine = null,
-        IPeerSyncNotifier? syncTrigger = null,
-        IAppEventPublisher? eventBus = null)
+        IPeerSyncNotifier? syncTrigger = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appDataDirectory);
         _path = Path.Combine(Path.GetFullPath(appDataDirectory), FileName);
@@ -42,7 +41,6 @@ internal sealed partial class RosterFile : IDisposable
         _logger = logger ?? NullLogger<RosterFile>.Instance;
         _localMachine = localMachine ?? MachineId.Local;
         _syncTrigger = syncTrigger;
-        _eventBus = eventBus;
         History = new LaneHistoryFile(appDataDirectory, _logger);
     }
 

@@ -8,6 +8,8 @@ using ClaudeCodeAccountRotation.Core;
 
 namespace ClaudeCodeAccountRotation.App.Cli;
 
+internal sealed record CliEnvironment(HttpClient Client, (string Url, string Token)? RunningLeader, TextWriter Stdout, TextWriter Stderr);
+
 internal static class CliCommands
 {
     internal const string SmartSwitchPath = "/api/local/smart-switch";
@@ -20,21 +22,17 @@ internal static class CliCommands
     public static async Task<int> ExecuteAsync(
         string command,
         IReadOnlyList<string> args,
-        HttpClient client,
-        (string Url, string Token)? running,
-        TextWriter stdout,
-        TextWriter stderr,
+        CliEnvironment environment,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(command);
         ArgumentNullException.ThrowIfNull(args);
-        ArgumentNullException.ThrowIfNull(client);
-        ArgumentNullException.ThrowIfNull(stdout);
-        ArgumentNullException.ThrowIfNull(stderr);
+        ArgumentNullException.ThrowIfNull(environment);
+        (HttpClient client, (string Url, string Token)? running, TextWriter stdout, TextWriter stderr) = environment;
 
         if (string.Equals(command, CliSnapshotCommand.SubcommandName, StringComparison.Ordinal))
         {
-            return await CliSnapshotCommand.RunSnapshotRedactedAsync(args, client, running, stdout, stderr, cancellationToken);
+            return await CliSnapshotCommand.RunSnapshotRedactedAsync(args, environment, cancellationToken);
         }
 
         Result<CliRequest, string> built = BuildRequest(command, args);

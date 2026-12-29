@@ -19,20 +19,21 @@ internal static class SandboxPathGuard
     public static Result<string, string> Validate(string? sandboxDir, string? realConfigPath = null) =>
         Validate(
             sandboxDir,
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"),
+            new UserDirectories(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR")),
             realConfigPath);
+
+    internal sealed record UserDirectories(string Home, string LocalAppData, string? RoamingAppData, string? ClaudeConfig);
 
     internal static Result<string, string> Validate(
         string? sandboxDir,
-        string homeDirectory,
-        string localAppDataDirectory,
-        string? roamingAppDataDirectory,
-        string? claudeConfigDirectory,
+        UserDirectories user,
         string? realConfigPath = null)
     {
+        (string homeDirectory, string localAppDataDirectory, string? roamingAppDataDirectory, string? claudeConfigDirectory) = user;
         if (string.IsNullOrWhiteSpace(sandboxDir))
         {
             return Result<string, string>.Failure("sandbox directory must be a non-empty path");

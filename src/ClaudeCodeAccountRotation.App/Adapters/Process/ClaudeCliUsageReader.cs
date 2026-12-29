@@ -34,9 +34,7 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
 
     public ClaudeCliUsageReader(
         ClaudeExecutable executable,
-        string liveConfigDirectory,
-        string stateFilePath,
-        string homeDirectory,
+        Result<string?, string> configDirectory,
         string workingDirectory,
         TimeSpan timeout,
         TimeProvider timeProvider)
@@ -44,7 +42,7 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
         ArgumentNullException.ThrowIfNull(executable);
         ArgumentException.ThrowIfNullOrWhiteSpace(workingDirectory);
         _executable = executable;
-        _configDirectory = ConfigDirectoryFor(liveConfigDirectory, stateFilePath, homeDirectory);
+        _configDirectory = configDirectory;
         _workingDirectory = workingDirectory;
         _timeout = timeout;
         _timeProvider = timeProvider;
