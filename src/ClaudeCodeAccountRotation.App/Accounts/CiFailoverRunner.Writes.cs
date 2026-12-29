@@ -27,7 +27,7 @@ internal sealed partial class CiFailoverRunner
         foreach (RosterEntry entry in search.Roster.Entries)
         {
             IReadOnlyList<UsageLimit> limits = ci.Quota.MergedLimitsFor(entry.Email);
-            RefreshFailureReason refreshFailure = ci.Quota.OutcomeFor(entry.Email)?.EffectiveFailureReason ?? RefreshFailureReason.None;
+            RefreshFailureReason refreshFailure = ci.Quota.DisqualifyingFailureFor(entry.Email);
             DateTimeOffset? capturedAt = ci.Quota.MergedFor(entry.Email)?.Card.CapturedAt;
             candidates.Add(BurnCandidate.From(entry, limits, search.Now, rosterOrder: candidates.Count) with
             {

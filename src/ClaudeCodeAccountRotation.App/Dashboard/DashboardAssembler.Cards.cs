@@ -180,7 +180,7 @@ internal sealed partial class DashboardAssembler
             && !stranded;
         RefreshFailureReason refreshFailure = stranded
             ? RefreshFailureReason.Stranded
-            : quota.OutcomeFor(card.Email)?.EffectiveFailureReason ?? RefreshFailureReason.None;
+            : quota.DisqualifyingFailureFor(card.Email);
 
         return new BurnCandidate(
             card.Email,

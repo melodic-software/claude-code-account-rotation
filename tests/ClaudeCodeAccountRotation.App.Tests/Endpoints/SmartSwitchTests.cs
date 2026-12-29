@@ -187,6 +187,7 @@ public sealed class SmartSwitchTests
         QuotaState quota = factory.Services.GetRequiredService<QuotaState>();
         quota.RecordSnapshot(WeeklySnapshot(failedRead, now, 0, now.AddHours(1)));
         quota.RecordOutcome(failedRead, new RefreshOutcome(RefreshOutcomeKind.ReadFailed, "403", null, now, RefreshFailureReason.ReadFailed));
+        quota.RecordOutcome(failedRead, new RefreshOutcome(RefreshOutcomeKind.BudgetRefused, "cooldown", null, now.AddSeconds(5), RefreshFailureReason.BudgetRefused));
         quota.RecordSnapshot(WeeklySnapshot(canceled, now, 0, now.AddHours(2)));
         quota.RecordSnapshot(WeeklySnapshot(healthy, now, 40, now.AddDays(3)));
 
@@ -195,6 +196,12 @@ public sealed class SmartSwitchTests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         JsonNode body = JsonNode.Parse(await response.Content.ReadAsStringAsync(Token))!;
         body["targetAccount"]!.GetValue<string>().ShouldBe(healthy.Value);
+
+        quota.RecordOutcome(failedRead, new RefreshOutcome(RefreshOutcomeKind.Read, "read just now", null, now.AddMinutes(2), RefreshFailureReason.None));
+        using HttpResponseMessage recovered = await client.PostAsJsonAsync(_switch, new { dryRun = true }, Token);
+        recovered.StatusCode.ShouldBe(HttpStatusCode.OK);
+        JsonNode recoveredBody = JsonNode.Parse(await recovered.Content.ReadAsStringAsync(Token))!;
+        recoveredBody["targetAccount"]!.GetValue<string>().ShouldBe(failedRead.Value);
 
         using HttpResponseMessage patch = await client.PatchAsJsonAsync(
             new Uri("/api/accounts/" + Uri.EscapeDataString(healthy.Value), UriKind.Relative),

@@ -134,6 +134,36 @@ public sealed class ActiveUsageRefreshLoopTests
     }
 
     [Fact]
+    public async Task LocalOnlyPassRefreshesLiveKeyOnlyCiHolderWhileSkippingTokenBackedCiHolder()
+    {
+        await using var factory = new AppFactory();
+        factory.EditConfiguration(static config => config["localAutomation"] = new JsonObject { ["enabled"] = true });
+        AccountEmail keyOnlyLive = RefreshHarness.Email("key-only@example.com");
+        AccountEmail tokenBackedParked = RefreshHarness.Email("token-backed@example.com");
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        CiRole evals = new("EVALS", CiSecretScope.Organization, "octo");
+        CiRole reviews = new("REVIEWS", CiSecretScope.Organization, "octo");
+
+        await factory.MakeLiveAsync(keyOnlyLive.Value, Token);
+        await factory.ParkedProfileAsync(tokenBackedParked.Value, "refresh-token", Token);
+        await factory.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            roster => roster
+                .With(new RosterEntry(keyOnlyLive).ClaimingKey(evals, today, now))
+                .With(new RosterEntry(tokenBackedParked).ClaimingToken(reviews, today, now)),
+            Token);
+
+        factory.LiveUsage.Answers.Enqueue(ScriptedLiveUsage.Ok(now));
+        QuotaState state = factory.Services.GetRequiredService<QuotaState>();
+
+        (await Loop(factory).TryStartAsync(Token)).ShouldBeTrue();
+        await state.CurrentRun.WaitAsync(Token);
+        state.OutcomeFor(keyOnlyLive)!.Kind.ShouldBe(RefreshOutcomeKind.Read);
+        state.OutcomeFor(tokenBackedParked).ShouldBeNull();
+        factory.Outbound.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task LocalOnlyPassExcludesParkedCiRolesEvenWhenTheirLoginIsExpired()
     {
         await using var factory = new AppFactory();

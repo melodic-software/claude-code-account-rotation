@@ -273,7 +273,7 @@ internal static partial class AutomationEndpoints
             }
 
             IReadOnlyList<UsageLimit> limits = quota.MergedLimitsFor(parsed.Value);
-            RefreshFailureReason refreshFailure = quota.OutcomeFor(parsed.Value)?.EffectiveFailureReason ?? RefreshFailureReason.None;
+            RefreshFailureReason refreshFailure = quota.DisqualifyingFailureFor(parsed.Value);
             bool subscriptionActive = card.Roster is null
                 || SubscriptionStatuses.ParseOrDefault(card.Roster.SubscriptionStatus) == SubscriptionStatus.Active;
             if (card.Roster is not { Paused: true }
@@ -355,7 +355,7 @@ internal static partial class AutomationEndpoints
         int order = 0;
         foreach (RosterEntry entry in roster.Entries)
         {
-            RefreshFailureReason refreshFailure = services.Quota.OutcomeFor(entry.Email)?.EffectiveFailureReason ?? RefreshFailureReason.None;
+            RefreshFailureReason refreshFailure = services.Quota.DisqualifyingFailureFor(entry.Email);
             DateTimeOffset? capturedAt = services.Quota.MergedFor(entry.Email)?.Card.CapturedAt;
             candidates.Add(BurnCandidate.From(entry, services.Quota.MergedLimitsFor(entry.Email), now, rosterOrder: order++) with
             {

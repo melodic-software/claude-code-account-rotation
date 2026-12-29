@@ -282,7 +282,7 @@ internal sealed class LocalAutoRotator(
         {
             if ((!requested.HasValue || entry.Email == requested) && !entry.HasTokenHalf && available.Contains(entry.Email.Value))
             {
-                RefreshFailureReason refreshFailure = quota.OutcomeFor(entry.Email)?.EffectiveFailureReason ?? RefreshFailureReason.None;
+                RefreshFailureReason refreshFailure = quota.DisqualifyingFailureFor(entry.Email);
                 DateTimeOffset? capturedAt = quota.MergedFor(entry.Email)?.Card.CapturedAt;
                 candidates.Add(BurnCandidate.From(entry, quota.MergedLimitsFor(entry.Email), now, candidates.Count) with
                 {

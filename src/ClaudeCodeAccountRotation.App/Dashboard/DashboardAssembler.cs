@@ -176,7 +176,7 @@ internal sealed partial class DashboardAssembler(
             roster,
             _quota.MergedLimitsFor,
             capturedAt,
-            email => _quota.OutcomeFor(email)?.EffectiveFailureReason ?? RefreshFailureReason.None);
+            _quota.DisqualifyingFailureFor);
         IReadOnlyList<UsageAlert> liveAlerts = UsageAlerts.Evaluate(usage);
 
         return new DashboardView(

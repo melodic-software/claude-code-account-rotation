@@ -97,7 +97,7 @@ internal sealed partial class ActiveUsageRefreshLoop(
 
         foreach (AccountEmail email in BurnOrderPlanner.OnlineLiveHolderAccounts(holders))
         {
-            if (roster.Find(email) is not ({ IsRotationExcluded: true } or { BacksCiRole: true })
+            if (roster.Find(email) is not ({ IsRotationExcluded: true } or { HasTokenHalf: true })
                 && !(state.LatestFor(email)?.CapturedAt >= staleBefore || state.ObservedFor(email)?.CapturedAt >= staleBefore))
             {
                 accounts.Add(email);

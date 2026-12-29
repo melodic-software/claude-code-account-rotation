@@ -14,6 +14,7 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
     private readonly Dictionary<AccountEmail, UsageBucketState> _latest = [];
     private readonly Dictionary<AccountEmail, UsageSnapshot> _observed = [];
     private readonly Dictionary<AccountEmail, RefreshOutcome> _outcomes = [];
+    private readonly Dictionary<AccountEmail, RefreshFailureReason> _disqualifyingFailures = [];
     private readonly Dictionary<AccountEmail, Dictionary<RefreshTokenFingerprint, DateTimeOffset?>> _deadLogins = [];
     private readonly Dictionary<AccountEmail, Dictionary<RefreshTokenFingerprint, int>> _badRequests = [];
     private readonly Dictionary<string, string> _recoveryWarnings =
@@ -296,11 +297,28 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
         }
     }
 
-    public void RecordOutcome(AccountEmail account, RefreshOutcome outcome)
+    public RefreshFailureReason DisqualifyingFailureFor(AccountEmail account)
     {
         lock (_mutex)
         {
+            return _disqualifyingFailures.GetValueOrDefault(account, RefreshFailureReason.None);
+        }
+    }
+
+    public void RecordOutcome(AccountEmail account, RefreshOutcome outcome)
+    {
+        ArgumentNullException.ThrowIfNull(outcome);
+        lock (_mutex)
+        {
             _outcomes[account] = outcome;
+            if (outcome.Kind == RefreshOutcomeKind.Read)
+            {
+                _ = _disqualifyingFailures.Remove(account);
+            }
+            else if (RefreshFailureReasons.DisqualifiesRotation(outcome.EffectiveFailureReason))
+            {
+                _disqualifyingFailures[account] = outcome.EffectiveFailureReason;
+            }
         }
     }
 
