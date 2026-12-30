@@ -10,7 +10,6 @@ workflows:
         - 'actions/setup-node@v7'
         - 'actions/upload-artifact@v7'
         - 'melodic-software/ci-workflows@main'
-    '.github/workflows/maintenance-run-mutation-dotnet.yml': []
     '.github/workflows/maintenance-scan-codeql.yml': []
     '.github/workflows/on-ad-hoc-agent.yml': []
     '.github/workflows/on-command-label.yml': []
