@@ -1,0 +1,10 @@
+{
+  "homes": [
+    {
+      "repository": "https://github.com/melodic-software/standards",
+      "commit": "28f868d91647fa6acf82e198b36330a7138fece9",
+      "to": ".shared-files/standards",
+      "paths": ["components/configuration-switches/switches.json"]
+    }
+  ]
+}

@@ -29,3 +29,6 @@ lefthook-local.yml
 
 # Personal overrides beside tracked convention layers (docs/conventions/ecosystems/bash.local.yaml)
 docs/conventions/**/*.local.*
+
+# Files of other repositories, fetched at the commits that shared-files.json records
+/.shared-files/
