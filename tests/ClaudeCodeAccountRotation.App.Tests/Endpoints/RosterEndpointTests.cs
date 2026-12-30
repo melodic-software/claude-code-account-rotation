@@ -513,6 +513,7 @@ public sealed class RosterEndpointTests
     [Theory]
     [InlineData("{ not json", "it is not valid JSON at line 1")]
     [InlineData("""{ "accounts": [ { "alias": "home" } ] }""", "account 1 has no valid email address")]
+    [InlineData("""{ "accounts": [ { "email": "a@example.com", "email": "b@example.com" } ] }""", "it names a field twice in one entry")]
     public async Task TheDashboardSaysWhyTheRosterFileCannotBeReadAndWhatToDo(string json, string reason)
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);

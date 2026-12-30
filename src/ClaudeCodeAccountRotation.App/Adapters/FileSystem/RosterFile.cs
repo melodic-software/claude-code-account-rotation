@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.Core;
@@ -70,7 +71,7 @@ internal sealed partial class RosterFile : IDisposable
     public async Task<Roster> ReadAsync(CancellationToken cancellationToken) =>
         (await ReadWithProblemAsync(cancellationToken)).Snapshot.Roster;
 
-    public async Task<Roster> ReadForUpdateAsync(CancellationToken cancellationToken) =>
+    public async Task<Roster> ReadCompleteAsync(CancellationToken cancellationToken) =>
         Complete(await ReadWithProblemAsync(cancellationToken)).Roster;
 
     public async Task<RosterSnapshot> ReadSnapshotAsync(CancellationToken cancellationToken) =>
@@ -666,11 +667,15 @@ internal sealed partial class RosterFile : IDisposable
         JsonNode? parsed;
         try
         {
-            parsed = JsonNode.Parse(await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken));
+            parsed = ParseFile(await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken));
         }
         catch (JsonException exception)
         {
-            return Unreadable(RosterSnapshot.Empty, "it is not valid JSON at line " + ((exception.LineNumber ?? 0) + 1).ToString(CultureInfo.InvariantCulture));
+            return Unreadable(
+                RosterSnapshot.Empty,
+                exception.LineNumber is long line
+                    ? "it is not valid JSON at line " + (line + 1).ToString(CultureInfo.InvariantCulture)
+                    : "it names a field twice in one entry");
         }
 
         if (DeserializeFleetSnapshot(parsed) is not RosterSnapshot snapshot)
@@ -683,6 +688,11 @@ internal sealed partial class RosterFile : IDisposable
             ? (snapshot, null)
             : Unreadable(snapshot, "account " + (invalid + 1).ToString(CultureInfo.InvariantCulture) + " has no valid email address");
     }
+
+    private static JsonNode? ParseFile(ReadOnlySpan<byte> json) =>
+        JsonNode.Parse(
+            json.StartsWith(Encoding.UTF8.Preamble) ? json[Encoding.UTF8.Preamble.Length..] : json,
+            documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false });
 
     private (RosterSnapshot Snapshot, string? Problem) Unreadable(RosterSnapshot readable, string reason)
     {

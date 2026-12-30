@@ -213,6 +213,27 @@ public sealed class LocalAutoRotatorTests
     }
 
     [Fact]
+    public async Task ARosterThatCannotBeReadInFullIsNamedAsTheReasonInsteadOfAnExhaustedFleet()
+    {
+        await using var factory = new AppFactory();
+        await factory.MakeLiveAsync(_hot.Value, Token);
+        await factory.ParkedProfileAsync(_spare.Value, "refresh-spare", Token);
+        await SeedAsync(factory);
+        await EnableAsync(factory);
+        await File.WriteAllTextAsync(
+            Path.Combine(factory.AppData, RosterFile.FileName),
+            """{ "accounts": [ { "email": "hot@example.com" }, { "email": "spare.example.com" } ] }""",
+            Token);
+        AppEventBus events = factory.Services.GetRequiredService<AppEventBus>();
+
+        await factory.Services.GetRequiredService<LocalAutoRotator>().HandleAsync(Update(factory, _hot), Token);
+
+        events.Recent().ShouldNotContain(evt => evt.Type == AppEventTypes.FleetExhausted);
+        events.Recent().Single(evt => evt.Type == AppEventTypes.LocalRotationFailed)
+            .Payload["refusal"]!.GetValue<string>().ShouldBe("RosterUnreadable");
+    }
+
+    [Fact]
     public async Task KeyOnlyCiHolderIsEligibleForLocalRotationWhileTokenHolderIsReserved()
     {
         await using var factory = new AppFactory();

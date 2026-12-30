@@ -70,6 +70,44 @@ public sealed class SmartHybridCiDelegationTests
         laptopHistory.ShouldContain(static h => h.Account == AlphaEmail && h.Role.Prefix == "MAIN");
     }
 
+    [Theory]
+    [InlineData("/api/accounts/alpha@example.com/assign", """{ "role": { "prefix": "MAIN", "organization": "acme-org" }, "halves": "token" }""")]
+    [InlineData("/api/assign", """{ "rows": [ { "account": "alpha@example.com", "role": { "prefix": "MAIN", "organization": "acme-org" }, "halves": "token" } ] }""")]
+    public async Task ARosterThatCannotBeReadInFullIsNotTakenForAMissingSecretAndNoPeerIsAsked(string route, string body)
+    {
+        var desktopStore = new InMemorySecretStore();
+        var laptopStore = new InMemorySecretStore();
+        var gh = new StubGhApiReader();
+        gh.SetSecretAccess(OrgName, "MAIN_CLAUDE_CODE_OAUTH_TOKEN");
+        await using var mesh = InProcessPeerMesh.Create(
+            desktop: new MeshSide(Overrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(desktopStore));
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(gh));
+            }),
+            laptop: new MeshSide(Overrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(laptopStore));
+                services.Replace(ServiceDescriptor.Singleton<IGhApiReader>(gh));
+            }));
+        await SeedDesktopCiTokenAsync(mesh, desktopStore, SetupTokenScript.FakeToken('D', 60));
+        await laptopStore.WriteAsync(SecretKind.CiToken, AccountEmail.Parse(AlphaEmail).Value, SetupTokenScript.FakeToken('L', 60), Token);
+        const string damaged = """{ "accounts": [ { "email": "alpha.example.com", "ciTokenStoredOn": "2026-09-07" } ] }""";
+        string rosterPath = Path.Combine(mesh.Laptop.AppData, RosterFile.FileName);
+        await File.WriteAllTextAsync(rosterPath, damaged, Token);
+
+        using HttpClient laptopClient = mesh.Laptop.CreateMutatingClient();
+        using StringContent content = new(body, System.Text.Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await laptopClient.PostAsync(new Uri(route, UriKind.Relative), content, Token);
+        string answer = await response.Content.ReadAsStringAsync(Token);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict, answer);
+        JsonNode.Parse(answer)!["refusal"]!.GetValue<string>().ShouldBe("RosterUnreadable");
+        mesh.Desktop.Secrets.Sets.ShouldBeEmpty();
+        mesh.Laptop.Secrets.Sets.ShouldBeEmpty();
+        (await File.ReadAllTextAsync(rosterPath, Token)).ShouldBe(damaged);
+    }
+
     [Fact]
     public async Task BatchAssignDelegatesAndProxiesJobStatusPolling()
     {

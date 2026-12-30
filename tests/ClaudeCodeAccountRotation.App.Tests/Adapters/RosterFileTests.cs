@@ -92,6 +92,8 @@ public sealed class RosterFileTests : IDisposable
     [InlineData("""{ "accounts": [ { "email": "a@example.com", "alias": "work" }, { "email": "b@exam""")]
     [InlineData("[]")]
     [InlineData("""{ "accounts": { "email": "a@example.com" } }""")]
+    [InlineData("""{ "accounts": [ { "email": "a@example.com" } ], "accounts": [] }""")]
+    [InlineData("""{ "accounts": [ { "email": "a@example.com", "alias": "work", "alias": "home" } ] }""")]
     [InlineData("""{ "accounts": [ { "email": "a@example.com", "alias": "work" }, { "email": "b.example.com", "alias": "home" } ] }""")]
     public async Task AFileThatCannotBeReadInFullIsNeverOverwritten(string json)
     {
@@ -107,6 +109,23 @@ public sealed class RosterFileTests : IDisposable
 
         update.Message.ShouldContain(RosterFile.FileName);
         (await File.ReadAllTextAsync(Path.Combine(_appData, RosterFile.FileName), TestContext.Current.CancellationToken)).ShouldBe(json);
+    }
+
+    [Fact]
+    public async Task AFileWithAByteOrderMarkIsReadAndCanBeUpdated()
+    {
+        Directory.CreateDirectory(_appData);
+        await File.WriteAllTextAsync(
+            Path.Combine(_appData, RosterFile.FileName),
+            """{ "accounts": [ { "email": "a@example.com", "alias": "work" } ] }""",
+            System.Text.Encoding.UTF8,
+            TestContext.Current.CancellationToken);
+        using RosterFile file = new(_appData);
+
+        (await FindAAsync(file)).Alias.ShouldBe("work");
+        await file.UpdateAsync(static roster => roster.With(new RosterEntry(Email("b@example.com"))), TestContext.Current.CancellationToken);
+
+        (await FindAAsync(file)).Alias.ShouldBe("work");
     }
 
     [Fact]

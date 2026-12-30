@@ -20,7 +20,7 @@ internal sealed partial class ApiKeyAutoRotator
             return new ApiKeyAutoRotationPassResult(false, false, accountsCleared, 0, 0, 0, 0, "Skipped: lane catalog unreadable.", keyedRead.Error);
         }
 
-        Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
+        Roster roster = await ci.RosterFile.ReadCompleteAsync(cancellationToken);
         Dictionary<string, List<CiRole>> rolesByOrg = KeyedRolesByOrganization(roster, keyedRead.Value);
         if (rolesByOrg.Count == 0)
         {
@@ -132,7 +132,7 @@ internal sealed partial class ApiKeyAutoRotator
             return;
         }
 
-        Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
+        Roster roster = await ci.RosterFile.ReadCompleteAsync(cancellationToken);
         List<CiRole> exhaustedRoles = [.. check.Roles.Where(role => roster.HolderOf(role, keyHalf: true) is RosterEntry holder && ApiCreditPool.IsExhausted(holder, pass.Now))];
         if (exhaustedRoles.Count == 0)
         {
@@ -204,7 +204,7 @@ internal sealed partial class ApiKeyAutoRotator
 
     private async Task ReenableAsync(RotationPass pass, OrganizationCheck check, CancellationToken cancellationToken)
     {
-        Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
+        Roster roster = await ci.RosterFile.ReadCompleteAsync(cancellationToken);
         if (await SelectTopSpareAsync(roster, pass.IsKeyed, pass.Now, cancellationToken) is not (RosterEntry account, string apiKey))
         {
             return;
