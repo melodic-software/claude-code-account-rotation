@@ -756,7 +756,7 @@ fail-closed switches read at repository scope (such as `AUTOMATION_LANES_REPO_EN
 `DEPENDABOT_REVIEW_ENABLED`, and repository overrides of `QUEUE_REUSE_ENABLED`) show `not set, or
 not visible to this sign-in` as a warning (set `AUTOMATION_LANES_REPO_ENABLED` to `false` to stop
 a repository).
-Default-on `*_DISABLED` opt-outs and circuit breakers show running when `false` or absent and
+Default-on `*_DISABLED` opt-outs and kill switches show running when `false` or absent and
 stopped when `true`. Use lowercase `true` or `false`: any other value shows `unexpected value
 (<value>)`, as a warning. Each organization switch that exists has a Stop or Start button that asks
 first; one with an unexpected value has only Stop. The button then reads the variable's visibility
