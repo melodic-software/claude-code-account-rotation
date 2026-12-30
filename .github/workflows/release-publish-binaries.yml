@@ -37,6 +37,9 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+      - name: Fetch shared files
+        if: steps.version.outputs.version
+        uses: melodic-software/ci-workflows/.github/actions/download-shared-files@main
       - name: Publish
         if: steps.version.outputs.version
         env:

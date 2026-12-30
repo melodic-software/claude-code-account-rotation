@@ -26,9 +26,9 @@ public sealed partial class ConfigurationSwitchCatalogTests
                 "Names that end in _ENABLED or _DISABLED are for switches in the switch catalog. "
                 + "Correct the name, or stop using a switch that was removed. "
                 + "For a new switch, add it to components/configuration-switches/switches.json in melodic-software/standards. "
-                + "After that merges, wait until the standards sync pull request has merged here, then update your branch from main. "
+                + "After that merges, record its commit in shared-files.json, or wait until the standards sync does so on main. "
                 + "For an environment variable of another program, write the name directly in Environment[\"NAME\"], GetEnvironmentVariable(\"NAME\") or SetEnvironmentVariable(\"NAME\", ...). "
-                + "Changing the copy here by hand fails the managed-files guard, so it is not a fix. Excluding the name from this test is not a fix either.");
+                + "Editing the fetched file reaches nobody else, so it is not a fix. Excluding the name from this test is not a fix either.");
     }
 
     [Theory]
