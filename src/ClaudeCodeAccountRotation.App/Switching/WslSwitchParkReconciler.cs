@@ -114,20 +114,23 @@ internal sealed partial class WslSwitchParkReconciler
         await _journal.ClearAsync(cancellationToken);
     }
 
-    public WslReconciliation InTransitBanner(WslSwitchJournalEntry entry, string why)
+    public WslReconciliation InTransitBanner(WslSwitchJournalEntry entry, string why, SwitchRefusal? refusal = null)
     {
+        bool importOpen = refusal is SwitchRefusal.AbortNotConfirmed or SwitchRefusal.CommitNotConfirmed;
+        string settles = importOpen ? "that side ends the import" : "that side answers";
         TimeSpan age = _timeProvider.GetUtcNow() - entry.StartedAt;
         string stuck = age < WslSwitch.StuckAfter
             ? string.Empty
             : " It has been in transit for " + ((int)age.TotalHours).ToString(CultureInfo.InvariantCulture)
-                + " hours: nothing clears an in-transit state by itself, so it stands until that side answers or you cancel it.";
+                + " hours: nothing clears an in-transit state by itself, so it stands until " + settles + " or you cancel it.";
         string direction = entry.IsRelease ? " from " : " to ";
         string holds = entry.IsRelease
-            ? " it stays with that side until it answers."
-            : " it stays claimed until that side answers.";
+            ? " it stays with that side until " + settles + "."
+            : " it stays claimed until " + settles + ".";
+        string advice = importOpen ? " The app tries again by itself; if this message stays, restart the app on that side." : string.Empty;
         return new WslReconciliation(
             "the hand-off of " + entry.Subject.Value + direction + entry.Side.Value + " is at " + entry.StepReached + " and " + why,
-            entry.Subject.Value + " is in transit" + direction + entry.Side.Value + " (" + why + ");" + holds + stuck);
+            entry.Subject.Value + " is in transit" + direction + entry.Side.Value + " (" + why + ");" + holds + advice + stuck);
     }
 
     public WslSwitchOutcome Outcome(WslSwitchJournalEntry entry) =>
@@ -136,6 +139,8 @@ internal sealed partial class WslSwitchParkReconciler
     public static string Stalled(SwitchRefusal refusal, WslSwitchJournalEntry entry) => refusal switch
     {
         SwitchRefusal.SideOffline => "the side stopped answering mid-hand-off",
+        SwitchRefusal.AbortNotConfirmed => "the login that side exported failed its check, and that side did not cancel the import",
+        SwitchRefusal.CommitNotConfirmed => "that side has not finished the import",
         SwitchRefusal.ExportNotVerified =>
             "that side has already imported it and exported a pair for an account other than " + (entry.Outgoing?.Value ?? "none")
                 + ", so nothing here can name a slot for it; the exported pair is in the mailbox and no code path will park it",

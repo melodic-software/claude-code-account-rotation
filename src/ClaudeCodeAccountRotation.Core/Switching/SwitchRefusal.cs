@@ -47,4 +47,8 @@ public enum SwitchRefusal
     LoginRetryNotSent,
 
     NoFreeSessionFamily,
+
+    AbortNotConfirmed,
+
+    CommitNotConfirmed,
 }
