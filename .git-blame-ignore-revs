@@ -3,3 +3,9 @@
 
 # bash-format (shfmt) cleanup
 e31385229329bdd4c64066efa51b9c395091f57f
+
+# YAML format (#906)
+c11e32851beddc98acca844f27d674eba9c673fd
+
+# Code layout (#953); it also names a step or a type in one file and puts one test on a mocked clock
+79913d1cf37c6d5192a5902c7cf9d0bc406a3978
