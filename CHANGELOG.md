@@ -13,9 +13,9 @@ All notable changes to this project are documented in this file. The format foll
   replaced the login anyway, and the account had to sign in again. The app now leaves the login alone, tries again by
   itself, and says what happened and what to do. API callers see the new refusals `AbortNotConfirmed` and
   `CommitNotConfirmed` (#970).
-- **A damaged `roster.json` is no longer overwritten:** if the file could not be read in full, the next change saved it
-  without the accounts that were missing. The app now refuses changes to the roster until the file is corrected, and the
-  dashboard names the problem and what to do. API callers see `409 RosterUnreadable` (#972).
+- **A damaged `roster.json` is no longer overwritten:** if the file could not be read in full or listed an account
+  twice, the next change saved it without some of its entries. The app now refuses changes to the roster until the file
+  is corrected, and the dashboard names the problem and what to do. API callers see `409 RosterUnreadable` (#972).
 - **Checks of documents before a merge:** a pull request that changes only documents now runs the tests that look for
   personal addresses, private host names and rejected terms. Before, it was merged without them. The app itself does
   not change (#971).

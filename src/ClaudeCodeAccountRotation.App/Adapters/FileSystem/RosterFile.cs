@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Unicode;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -664,10 +665,18 @@ internal sealed partial class RosterFile : IDisposable
             return (RosterSnapshot.Empty, null);
         }
 
+        byte[] json = await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken);
+        if (!Utf8.IsValid(json))
+        {
+            return Unreadable(RosterSnapshot.Empty, "it is not valid UTF-8 text");
+        }
+
         JsonNode? parsed;
+        RosterSnapshot? read;
         try
         {
-            parsed = ParseFile(await SharedFileReader.ReadAllBytesAsync(_path, cancellationToken));
+            parsed = ParseFile(json);
+            read = DeserializeFleetSnapshot(parsed);
         }
         catch (JsonException exception)
         {
@@ -677,16 +686,28 @@ internal sealed partial class RosterFile : IDisposable
                     ? "it is not valid JSON at line " + (line + 1).ToString(CultureInfo.InvariantCulture)
                     : "it names a field twice in one entry");
         }
+        catch (InvalidOperationException)
+        {
+            return Unreadable(RosterSnapshot.Empty, "it holds an incomplete character escape");
+        }
 
-        if (DeserializeFleetSnapshot(parsed) is not RosterSnapshot snapshot)
+        if (read is not RosterSnapshot snapshot)
         {
             return Unreadable(RosterSnapshot.Empty, "it has no list of accounts");
         }
 
-        int invalid = parsed!["accounts"]!.AsArray().ToList().FindIndex(static account => FromJson(account) is null);
-        return invalid < 0
+        List<RosterEntry?> accounts = [.. parsed!["accounts"]!.AsArray().Select(FromJson)];
+        int invalid = accounts.FindIndex(static account => account is null);
+        if (invalid >= 0)
+        {
+            return Unreadable(snapshot, "account " + (invalid + 1).ToString(CultureInfo.InvariantCulture) + " has no valid email address");
+        }
+
+        HashSet<AccountEmail> seen = [];
+        int repeated = accounts.FindIndex(account => !seen.Add(account!.Email));
+        return repeated < 0
             ? (snapshot, null)
-            : Unreadable(snapshot, "account " + (invalid + 1).ToString(CultureInfo.InvariantCulture) + " has no valid email address");
+            : Unreadable(snapshot, "account " + (repeated + 1).ToString(CultureInfo.InvariantCulture) + " has the same email address as an account before it");
     }
 
     private static JsonNode? ParseFile(ReadOnlySpan<byte> json) =>
