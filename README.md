@@ -910,11 +910,20 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
 
 ### Proactive rotation
 
-Configure one leader for the fleet in **Theme & policy studio**. See
-[docs/proactive-rotation.md](docs/proactive-rotation.md) for local and CI rotation rules, hysteresis
-ceilings, scheduled active reads, and dry-run previews, and
-[docs/statusline-usage-state.md](docs/statusline-usage-state.md) for the versioned `usageStateDirectory`
-statusline contract and real-time follower push.
+Configure one leader for the fleet in **Theme & policy studio**. A [statusline file](#statusline-files) that names its account can start an evaluation without an API call.
+
+- **Local sides (`localAutomation.enabled`):** an open window at or above its exit threshold (by default 88% of the 5-hour and 94% of the 7-day window) can start a switch. `admitFiveHourMaxPercent` and `admitSevenDayMaxPercent` can set a lower ceiling for the spare, so that a switch never lands on an account that is nearly full. A remote side also needs `includeRemotePeers` and an online, unpaused `FullOperator` peer that permits it.
+- **Choice of the spare:** the leader takes a parked login in burn order, fresh figures first. Only when no spare has fresh figures does it take the best stale one and refresh it in the background. It never takes an account that is on an online side, backs a CI role with its token, is paused, on hold or canceled, or whose last read failed.
+- **CI roles (`ciAutomation`):** a secret write needs `oauthCiAutoRotationEnabled` or `apiKeyAutoRotationEnabled`, and an evaluation on a statusline change needs `statuslineFailoverEnabled`. A window without its own threshold uses `rotateThresholdPercent`. Failover first looks for a spare below both thresholds that no local side holds, that is not paused, on hold or canceled, and whose last read did not fail. With `allowOverlapFallback` it may then take the account with the most headroom below `overlapMaxUsedPercent`, if its highest usage is at least 5 percentage points below that of the current account.
+- **Cooldown and alerts:** `localAutomation.cooldownMinutes` applies to each side, and to each role moved by overlap. Switches retry after each cooldown, but an alert (`local_threshold_hit`, `fleet_exhausted`, `local_rotation_failed`) is sent once per window and refusal. A CI alert is sent again only after the refusal, the role assignment or the window changes, or a rotation succeeds.
+- **Scheduled reads:** local rotation refreshes online sides without a fresh figure. Only `ciAutomation.activeRefreshEnabled` also reads the accounts of CI roles, which can refresh parked logins. With both on, the shorter `activeRefreshIntervalMinutes` applies. Reads share the manual budget, stop at HTTP 429 and skip paused, on-hold and canceled subscriptions.
+- **Previews:** `switch --dry-run` shows what automatic switching would choose. `rotate-ci --dry-run` previews a manual rotation: it ignores automation grants, cooldowns, overlap fallback and `METERED_API_KEYS_ENABLED`, and avoids accounts on online sides unless `--allow-overlap` is set.
+
+#### Statusline files
+
+A Claude Code status line writes `<usageStateDirectory>/instances/<key>/rate-limits.json` in the form of the [schema](docs/schemas/usage-state.schema.json). Any `<key>` works: the reader compares `config_directory` with `liveConfigDirectory`. The directory is the first of `usageStateDirectory` in `config.json`, `$XDG_STATE_HOME/claude-statusline` when that variable is an absolute path (on every OS), and `%LOCALAPPDATA%\claude-statusline\state` on Windows or `~/.local/state/claude-statusline` elsewhere.
+
+The older files `rate-limits/rate-limits.json` and `statusline/rate-limits.json` under `liveConfigDirectory` are still read, and the newest `captured_at` wins. A follower pushes each change of its own files that names an account to the leader.
 
 ## Build
 

@@ -29,7 +29,8 @@
       "properties": {
         "email": {
           "type": "string",
-          "format": "email"
+          "format": "email",
+          "description": "Email of the account that the figures belong to. Without it the observation starts no automatic rotation."
         }
       },
       "required": ["email"],
