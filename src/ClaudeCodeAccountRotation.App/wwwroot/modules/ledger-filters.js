@@ -316,10 +316,7 @@ export function buildActiveFilterPills(state, onStateChange, dashboard) {
     });
   }
   if (!state.group) {
-    pills.push({
-      label: "Ungrouped",
-      onClear: () => onStateChange({ group: true }),
-    });
+    pills.push({ label: "Ungrouped", onClear: () => onStateChange({ group: true }) });
   }
   if (!pills.length) {
     return null;

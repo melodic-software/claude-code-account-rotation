@@ -338,10 +338,7 @@ export function nearestLimit(limits) {
     }, null);
 }
 
-const PAUSED_STATUS_LABELS = {
-  canceled: "Canceled",
-  on_hold: "On hold",
-};
+const PAUSED_STATUS_LABELS = { canceled: "Canceled", on_hold: "On hold" };
 
 function standingSentence(account, chip, at) {
   if (account.standing === "exhausted") {
@@ -575,34 +572,19 @@ export function accountDiagnostic(account, dashboard, at) {
   const rawReason = refresh.failureReason || refresh.reason || null;
   const timestamp = refresh.failedAt || refresh.updatedAt || account.usage?.capturedAt || null;
   if (account.cliLoggedOut) {
-    return {
-      ...formatDiagnostic("cli_logged_out", account.cliLoggedOut),
-      timestamp,
-    };
+    return { ...formatDiagnostic("cli_logged_out", account.cliLoggedOut), timestamp };
   }
   if (rawReason && !isCooldownBudgetSkip(account)) {
-    return {
-      ...formatDiagnostic(rawReason, refresh.message),
-      timestamp,
-    };
+    return { ...formatDiagnostic(rawReason, refresh.message), timestamp };
   }
   if (isRefreshError(account)) {
-    return {
-      ...formatDiagnostic(refresh.state, refresh.message),
-      timestamp,
-    };
+    return { ...formatDiagnostic(refresh.state, refresh.message), timestamp };
   }
   if (account.loginDead || loginExpired(account, at)) {
-    return {
-      ...formatDiagnostic("login_dead"),
-      timestamp,
-    };
+    return { ...formatDiagnostic("login_dead"), timestamp };
   }
   if (account.loginPaused) {
-    return {
-      ...formatDiagnostic("login_presumed_dead"),
-      timestamp,
-    };
+    return { ...formatDiagnostic("login_presumed_dead"), timestamp };
   }
   if (
     !account.hasCredentials &&
@@ -611,10 +593,7 @@ export function accountDiagnostic(account, dashboard, at) {
     !account.peerPullAvailableFrom &&
     !hasRemoteHolder(account, dashboard)
   ) {
-    return {
-      ...formatDiagnostic("needs_login"),
-      timestamp,
-    };
+    return { ...formatDiagnostic("needs_login"), timestamp };
   }
   return null;
 }

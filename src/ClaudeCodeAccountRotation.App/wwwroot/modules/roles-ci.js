@@ -175,11 +175,7 @@ export function ciSummary(roster, badges) {
       ? "warn"
       : "ok";
   const text = `CI \u00b7 ${pluralize(count, "role")}`;
-  return {
-    kind,
-    text,
-    title: [text, ...badges.map((badge) => badge.text)].join("\n"),
-  };
+  return { kind, text, title: [text, ...badges.map((badge) => badge.text)].join("\n") };
 }
 
 export function removedCiRoles(roles, keep) {
@@ -541,12 +537,7 @@ function accountLimitStopLines(from, account) {
       (limit.windowReset || typeof limit.percent === "number"),
   );
   if (!known.length) {
-    return [
-      {
-        kind: "warn",
-        text: `${from}: no usage read yet, so its limits were not checked.`,
-      },
-    ];
+    return [{ kind: "warn", text: `${from}: no usage read yet, so its limits were not checked.` }];
   }
   const lines = [];
   for (const limit of known) {

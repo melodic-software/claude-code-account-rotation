@@ -427,12 +427,7 @@ test("accounts-view paginates lane history newest-first with cursor, filters inl
       fetchOldCredentials: async () => {
         oldCredCalls += 1;
         return [
-          {
-            path: "quarantine/alpha.json",
-            area: "quarantine",
-            ageSeconds: 3600,
-            sizeBytes: 512,
-          },
+          { path: "quarantine/alpha.json", area: "quarantine", ageSeconds: 3600, sizeBytes: 512 },
           {
             path: "recovery/stale/beta.json",
             area: "recovery-stale",
@@ -452,15 +447,9 @@ test("accounts-view paginates lane history newest-first with cursor, filters inl
             });
           }
           if (url.includes("cursor=tok-2")) {
-            return {
-              ok: true,
-              body: { entries: page2Entries, nextCursor: null, hasMore: false },
-            };
+            return { ok: true, body: { entries: page2Entries, nextCursor: null, hasMore: false } };
           }
-          return {
-            ok: true,
-            body: { entries: page1Entries, nextCursor: "tok-2", hasMore: true },
-          };
+          return { ok: true, body: { entries: page1Entries, nextCursor: "tok-2", hasMore: true } };
         }
         return { ok: true, body: {} };
       },
@@ -633,12 +622,7 @@ test("fleet-peers enriches select options, sets no-release class, shares fleet-a
       config: {
         syncPaused: false,
         remotePeers: [
-          {
-            machine: "laptop-01",
-            label: "Laptop",
-            scope: "fullOperator",
-            paused: false,
-          },
+          { machine: "laptop-01", label: "Laptop", scope: "fullOperator", paused: false },
         ],
       },
       dashboard: {
@@ -719,10 +703,7 @@ test("fleet-strip renders proactive Rotate button on active healthy chip when a 
     const burnFirst = makeAccount("burn-first@example.com");
     const activeLater = makeAccount("active-later@example.com", { isLive: true });
     const switched = [];
-    const api = {
-      ...makeStubApi(),
-      switchTo: (email) => switched.push(email),
-    };
+    const api = { ...makeStubApi(), switchTo: (email) => switched.push(email) };
     const strip = renderFleetStrip({
       dashboard: {
         capturedAt: new Date(NOW).toISOString(),

@@ -504,10 +504,7 @@ function resolveApiKeySubmission(options) {
     return { error: "Paste the key first.", field: "key" };
   }
   if (!body && !picked.length) {
-    return {
-      error: "Paste a new key, or pick a role to send the stored one to.",
-      field: "key",
-    };
+    return { error: "Paste a new key, or pick a role to send the stored one to.", field: "key" };
   }
   return { picked, body, costSettings: answered?.costSettings };
 }

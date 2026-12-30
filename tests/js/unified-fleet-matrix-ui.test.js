@@ -190,9 +190,7 @@ test("fleet-strip renders four sides with a neutral idle dot, non-live recommend
       holders: [makeHolder("laptop-01", "Laptop", "windows", false)],
       peerLoggedInMachines: ["Laptop"],
     });
-    const spare = makeAccount("spare@example.com", {
-      peerLoggedInMachines: ["Laptop"],
-    });
+    const spare = makeAccount("spare@example.com", { peerLoggedInMachines: ["Laptop"] });
     const dashboard = makeFleetDashboard([alpha, gamma, spare]);
     const sides = [{ side: "wsl", online: true, liveAccount: "alpha@example.com" }];
 
@@ -501,9 +499,7 @@ test("fleet-view deduplicates WSL, Laptop sides, and API key auto-rotation, and 
         makeHolder("desktop-01", "Desktop", "wsl", true),
       ],
     });
-    const bestSpare = makeAccount("best@example.com", {
-      peerLoggedInMachines: ["Laptop"],
-    });
+    const bestSpare = makeAccount("best@example.com", { peerLoggedInMachines: ["Laptop"] });
     const dashboard = makeFleetDashboard([busyDesktop, bestSpare], {
       apiKeyAutoRotation: {
         enabled: true,

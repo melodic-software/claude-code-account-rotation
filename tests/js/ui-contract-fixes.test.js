@@ -161,9 +161,7 @@ test("notices resolve old-credential paths against GET /api/old-credentials and 
     const listedRel = "quarantine/superseded/alice@example.com/7376710642f1/.credentials.json";
     const resolvedFromApi = await resolveOldCredentialPath(
       "D:\\appdata\\ccar\\quarantine\\superseded\\alice@example.com\\7376710642f1\\.credentials.json",
-      {
-        fetchOldCredentials: async () => [{ path: listedRel, area: "superseded" }],
-      },
+      { fetchOldCredentials: async () => [{ path: listedRel, area: "superseded" }] },
     );
     assert.equal(resolvedFromApi, listedRel);
 
@@ -179,10 +177,7 @@ test("notices resolve old-credential paths against GET /api/old-credentials and 
         mutated.push({ url, method, body });
         onDone({
           ok: true,
-          body: {
-            deleted: [],
-            refused: [{ path: body.paths[0], reason: "NotListed" }],
-          },
+          body: { deleted: [], refused: [{ path: body.paths[0], reason: "NotListed" }] },
         });
       },
       showToast: (text, kind) => toasts.push({ text, kind }),
@@ -227,10 +222,7 @@ test("assign-view passes allowLiveOverlap based on assignGuard, boot saveServerS
   assert.equal(highPolicy.staleThresholdMinutes, 1440);
   assert.equal(highPolicy.burnNowWindowHours, 168);
 
-  const lowPolicy = parseAutomationPolicy({
-    staleThresholdMinutes: 1,
-    burnNowWindowHours: 0,
-  });
+  const lowPolicy = parseAutomationPolicy({ staleThresholdMinutes: 1, burnNowWindowHours: 0 });
   assert.equal(lowPolicy.staleThresholdMinutes, 5);
   assert.equal(lowPolicy.burnNowWindowHours, 1);
 
@@ -653,10 +645,7 @@ test("studio drawer omits webhookUrl and exports only webhookConfigured in JSON 
       assert.doesNotMatch(copied[0], /super-secret/);
       assert.doesNotMatch(copied[0], /xyz999/);
     } finally {
-      Object.defineProperty(globalThis, "navigator", {
-        value: prevNav,
-        configurable: true,
-      });
+      Object.defineProperty(globalThis, "navigator", { value: prevNav, configurable: true });
     }
   });
 });
@@ -733,14 +722,8 @@ test("smartFillAssignments packs all keyed and token-only CI roles onto the sing
 
   const splitDashboard = {
     ciRecommendations: {
-      avoidLiveHolders: {
-        keyedAccount: null,
-        tokenOnlyAccount: "second@example.com",
-      },
-      allowLiveOverlap: {
-        keyedAccount: null,
-        tokenOnlyAccount: "second@example.com",
-      },
+      avoidLiveHolders: { keyedAccount: null, tokenOnlyAccount: "second@example.com" },
+      allowLiveOverlap: { keyedAccount: null, tokenOnlyAccount: "second@example.com" },
     },
   };
   const splitPicks = smartFillAssignments(

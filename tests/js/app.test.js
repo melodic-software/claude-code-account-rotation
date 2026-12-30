@@ -514,10 +514,7 @@ test("a name another account shares gives way to the address, in buttons and in 
   );
   assert.deepStrictEqual(
     promptWording({ side: null, from: "lee@example.com", to: null }, accounts),
-    {
-      text: "Lee is at its usage limit. No other account has headroom.",
-      button: null,
-    },
+    { text: "Lee is at its usage limit. No other account has headroom.", button: null },
   );
 });
 

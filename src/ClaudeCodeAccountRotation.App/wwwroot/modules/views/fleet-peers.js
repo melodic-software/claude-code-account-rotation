@@ -479,11 +479,7 @@ export function buildPairedMachinesCard(options) {
   };
   for (const peer of peers) {
     list.appendChild(
-      buildPairedPeerRow({
-        ...shared,
-        peer,
-        testOutcome: testResults?.[peer.machine] || null,
-      }),
+      buildPairedPeerRow({ ...shared, peer, testOutcome: testResults?.[peer.machine] || null }),
     );
   }
   card.appendChild(list);

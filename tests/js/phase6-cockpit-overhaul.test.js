@@ -115,12 +115,7 @@ function makeFleetDashboard(accounts, overrides = {}) {
 }
 
 function bootAppHarness(fetchHandler, options = {}) {
-  const state = {
-    toasts: [],
-    intervals: [],
-    timeouts: [],
-    api: null,
-  };
+  const state = { toasts: [], intervals: [], timeouts: [], api: null };
   const toastEl = { hidden: true, replaceChildren() {}, setAttribute() {}, textContent: "" };
   const shellEl = { hidden: true };
   const doc = {
@@ -430,10 +425,7 @@ test("keyed inFlightActions prevents double-click spam, renders spinner on activ
       groups: [group],
       dashboard: dash,
       accounts: [acct],
-      api: {
-        isBusy: () => true,
-        isActionInFlight: (k) => k === "switch:local:a@example.com",
-      },
+      api: { isBusy: () => true, isActionInFlight: (k) => k === "switch:local:a@example.com" },
       onInspect: () => {},
     });
     const btn = row.findAll((n) => n.tagName === "BUTTON")[0];

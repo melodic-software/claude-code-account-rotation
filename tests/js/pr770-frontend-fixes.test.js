@@ -211,13 +211,7 @@ test("boot.js startup UI settings hydration does not clobber existing localStora
   const configured = await runBootScenario(savedLocal, {
     ok: true,
     status: 200,
-    data: {
-      configured: true,
-      preset: "obsidian",
-      mode: "dark",
-      shell: "sidebar",
-      accentHue: 245,
-    },
+    data: { configured: true, preset: "obsidian", mode: "dark", shell: "sidebar", accentHue: 245 },
   });
   assert.equal(configured.themeAttr, "dark");
   assert.equal(configured.shellAttr, "sidebar");

@@ -81,11 +81,7 @@ function randomHex(byteLength, cryptoObj) {
 export function mintTraceContext(cryptoObj = globalThis.crypto) {
   const traceId = randomHex(TRACE_ID_BYTES, cryptoObj);
   const spanId = randomHex(SPAN_ID_BYTES, cryptoObj);
-  return {
-    traceId,
-    spanId,
-    traceparent: `00-${traceId}-${spanId}-01`,
-  };
+  return { traceId, spanId, traceparent: `00-${traceId}-${spanId}-01` };
 }
 
 function byteSizeOf(text) {
@@ -273,10 +269,7 @@ export function createClientTelemetry(options = {}) {
     }
     const ctx = mintTraceContext();
     try {
-      const pending = sendBatch(body, {
-        keepalive,
-        traceparent: ctx.traceparent,
-      });
+      const pending = sendBatch(body, { keepalive, traceparent: ctx.traceparent });
       void Promise.resolve(pending).catch(() => null);
     } catch {
       return 0;
@@ -315,13 +308,7 @@ export function createClientTelemetry(options = {}) {
   function handleWindowError(event) {
     const message = trimText(event?.message || event?.error?.message || "Window error");
     const source = trimText(event?.filename);
-    record({
-      kind: "ui.error",
-      level: "error",
-      summary: message,
-      source,
-      target: source,
-    });
+    record({ kind: "ui.error", level: "error", summary: message, source, target: source });
   }
 
   function handleUnhandledRejection(event) {
@@ -351,11 +338,7 @@ export function createClientTelemetry(options = {}) {
     if (!picked) {
       return;
     }
-    record({
-      kind: "ui.click",
-      action: picked.action,
-      target: picked.target,
-    });
+    record({ kind: "ui.click", action: picked.action, target: picked.target });
   }
 
   function start() {
@@ -419,11 +402,7 @@ export function createClientTelemetry(options = {}) {
       }),
     recordTab: (tab) => record({ kind: "ui.tab", tab, target: tab }),
     recordConfirm: (title, confirmed) =>
-      record({
-        kind: "ui.confirm",
-        action: confirmed ? "confirmed" : "cancelled",
-        summary: title,
-      }),
+      record({ kind: "ui.confirm", action: confirmed ? "confirmed" : "cancelled", summary: title }),
     recordState,
     getJsErrors: () => Object.freeze(jsErrors.slice()),
     getLastToasts: () => Object.freeze(lastToasts.slice()),

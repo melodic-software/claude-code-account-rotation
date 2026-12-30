@@ -145,11 +145,7 @@ export function startApp(runtime) {
   let pendingViewRender = false;
   let pendingNavRender = false;
   let pendingDrawerRender = false;
-  const staleDomains = {
-    housekeeping: false,
-    fleetConfig: false,
-    diagnostics: false,
-  };
+  const staleDomains = { housekeeping: false, fleetConfig: false, diagnostics: false };
 
   function pruneStaleMachineFilter(nextDashboard) {
     if (!Array.isArray(nextDashboard?.remotePeers)) {

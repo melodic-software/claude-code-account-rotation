@@ -136,10 +136,7 @@ test("readViewV2 migrates legacy ccar.view.v1 preferences when v2 is absent and 
 
 test("createStore notifies subscribers and persists view keys while keeping ephemeral search unpersisted", () => {
   const writes = [];
-  const storage = {
-    getItem: () => null,
-    setItem: (k, v) => writes.push([k, JSON.parse(v)]),
-  };
+  const storage = { getItem: () => null, setItem: (k, v) => writes.push([k, JSON.parse(v)]) };
   const store = createStore(storage);
   const seen = [];
   const unsubscribe = store.subscribe((next) => seen.push(next.tab));
@@ -295,10 +292,7 @@ test("liveHoldersMap and smartFillAssignments detect overlap and guard live hold
         keyedAccount: "spare-a@example.com",
         tokenOnlyAccount: "spare-a@example.com",
       },
-      allowLiveOverlap: {
-        keyedAccount: "win@example.com",
-        tokenOnlyAccount: "win@example.com",
-      },
+      allowLiveOverlap: { keyedAccount: "win@example.com", tokenOnlyAccount: "win@example.com" },
     },
   };
 
@@ -373,10 +367,7 @@ test("all ES modules in wwwroot/modules load cleanly via dynamic import", async 
     "views/accounts-view.js",
   ];
   const loadedMods = await Promise.all(
-    mods.map(async (mod) => ({
-      mod,
-      loaded: await loadMod(mod),
-    })),
+    mods.map(async (mod) => ({ mod, loaded: await loadMod(mod) })),
   );
   for (const { mod, loaded } of loadedMods) {
     assert.ok(Object.keys(loaded).length > 0, `module ${mod} must export symbols`);

@@ -412,10 +412,7 @@ export function bindPersistedCostGate({ wrap, account, email, costAnswersByEmail
     }
   }
   const persistGate = () => {
-    costAnswersByEmail.set(email, {
-      autoReload: boxes[0]?.checked,
-      extraUsage: boxes[1]?.checked,
-    });
+    costAnswersByEmail.set(email, { autoReload: boxes[0]?.checked, extraUsage: boxes[1]?.checked });
   };
   for (const box of boxes) {
     box.addEventListener("change", persistGate);

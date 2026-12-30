@@ -114,22 +114,14 @@ test("studio-api.js pluralizes smart-rotate counts with arrow, returns {uiSaved,
       onDone({
         ok: true,
         status: 200,
-        body: {
-          rotatedCount: 1,
-          requeuedRuns: 1,
-          targetAccount: "spare@example.com",
-        },
+        body: { rotatedCount: 1, requeuedRuns: 1, targetAccount: "spare@example.com" },
       }),
     showToast: (text, kind) => toasts.push({ text, kind }),
     confirm: async (opts) => {
       confirms.push(opts);
       return false;
     },
-    saveUiSettings: async () => ({
-      ok: false,
-      status: 500,
-      body: { error: "disk full" },
-    }),
+    saveUiSettings: async () => ({ ok: false, status: 500, body: { error: "disk full" } }),
     saveAutomationSettings: async () => ({ ok: true, status: 200, body: {} }),
   };
 

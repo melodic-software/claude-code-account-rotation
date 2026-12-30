@@ -563,11 +563,7 @@ export function createStudioDrawer(host, options = {}) {
     const parsedPolicy = parseAutomationPolicy(currentPolicy);
     const { webhookUrl, localAutomation, ...ciAutomation } = parsedPolicy;
     return JSON.stringify(
-      {
-        ui: uiPreferencesFromState(state || {}),
-        ciAutomation,
-        localAutomation,
-      },
+      { ui: uiPreferencesFromState(state || {}), ciAutomation, localAutomation },
       null,
       2,
     );

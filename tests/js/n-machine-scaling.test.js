@@ -183,10 +183,7 @@ test("ledger-grid places fix pills in account-badges, sets data-sides=1, and ena
       hasCredentials: false,
       canSwitchHere: false,
     });
-    const offRosterLive = makeAccount("adopt@example.com", {
-      isLive: true,
-      roster: null,
-    });
+    const offRosterLive = makeAccount("adopt@example.com", { isLive: true, roster: null });
     const calls = [];
     const api = {
       isBusy: () => false,
