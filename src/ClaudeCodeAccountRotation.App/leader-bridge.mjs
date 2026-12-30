@@ -61,8 +61,17 @@ function windowsTarget({ winHome, localAppData, usePollFallback, pathApi }) {
   };
 }
 
+function blankOutsideStrings(text, pattern) {
+  return text.replace(
+    new RegExp(`("(?:\\\\.|[^"\\\\])*")|${pattern.source}`, "gu"),
+    (_, string) => string ?? " ",
+  );
+}
+
+// Why: the application accepts comments and trailing commas in this file, and JSON.parse accepts neither.
 function parseConfig(raw) {
-  const cfg = JSON.parse(raw);
+  const uncommented = blankOutsideStrings(raw, /\/\/[^\r\n]*|\/\*[\s\S]*?\*\//u);
+  const cfg = JSON.parse(blankOutsideStrings(uncommented, /,(?=\s*[\]}])/u));
   if (cfg === null || typeof cfg !== "object" || Array.isArray(cfg)) {
     throw new TypeError("config root must be an object");
   }
@@ -81,7 +90,7 @@ function resolveLeaderHome(cfg, key, depth, pathApi) {
 }
 
 function resolveLeaderTarget(cfg, pathApi) {
-  if (cfg.role !== "follower") {
+  if (typeof cfg.role !== "string" || cfg.role.trim().toLowerCase() !== "follower") {
     return null;
   }
   for (const [key, depth] of LEADER_PATHS) {
@@ -95,7 +104,8 @@ function resolveLeaderTarget(cfg, pathApi) {
       usePollFallback: true,
       pathApi,
     });
-    if (isFile(target.exe)) {
+    // Why: an installer takes the old program away before it puts the new one in place.
+    if (isFile(target.exe) || isFreshMarker(target.marker, MAX_WAIT_MS)) {
       return target;
     }
   }
@@ -163,6 +173,11 @@ function readMarkerAgeMs(markerPath) {
   }
 }
 
+function isFreshMarker(markerPath, maxWaitMs) {
+  const age = readMarkerAgeMs(markerPath);
+  return age !== null && age < maxWaitMs;
+}
+
 function watchFolder(folder, onChange) {
   try {
     const watcher = fs.watch(folder, { persistent: true }, () => {
@@ -213,8 +228,7 @@ export function waitForUpgradeClear(
     };
 
     const check = () => {
-      const age = readMarkerAgeMs(markerPath);
-      if (age === null || age >= maxWaitMs) {
+      if (!isFreshMarker(markerPath, maxWaitMs)) {
         finish();
       }
     };

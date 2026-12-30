@@ -132,6 +132,85 @@ test("a fresh upgrade marker holds the start back until it is deleted", {
   assert.ok(deleted, "the binary started while the marker was there");
 });
 
+test("a start waits for the Windows binary that an installer has taken away", {
+  skip: POSIX_ONLY,
+}, async (t) => {
+  const home = makeHome(t);
+  fs.writeFileSync(
+    home.config,
+    JSON.stringify({
+      role: "follower",
+      leaderInstanceFile: path.join(home.marker, "../instance.url"),
+    }),
+  );
+  const binary = path.join(home.windows, ".local/bin", `${APP}.exe`);
+  const replacement = `${binary}.new`;
+  fs.renameSync(binary, replacement);
+  fs.writeFileSync(home.marker, "");
+  setTimeout(() => {
+    fs.renameSync(replacement, binary);
+    fs.rmSync(home.marker);
+  }, 1000);
+  assert.deepEqual(await launch(home), { stdout: "windows mcp\n", stderr: "" });
+
+  fs.rmSync(binary);
+  const tenMinutesAgo = Date.now() / 1000 - 600;
+  fs.writeFileSync(home.marker, "");
+  fs.utimesSync(home.marker, tenMinutesAgo, tenMinutesAgo);
+  assert.deepEqual(await launch(home), { stdout: "local mcp\n", stderr: "" });
+});
+
+test("comments, trailing commas and the case of the role do not change the target", {
+  skip: POSIX_ONLY,
+}, async (t) => {
+  const { resolveLaunchTarget } = await loadBridge();
+  const home = makeHome(t);
+  const windows = path.join(home.home, '* a, ] "b" \\, } *');
+  const exe = path.join(windows, ".local/bin", `${APP}.exe`);
+  fs.mkdirSync(path.dirname(exe), { recursive: true });
+  fs.writeFileSync(exe, "");
+  const read = (raw) => {
+    fs.writeFileSync(home.config, raw);
+    const warnings = [];
+    const target = resolveLaunchTarget({
+      platform: "linux",
+      env: {},
+      homeDir: home.home,
+      isWsl: true,
+      warn: (message) => warnings.push(message),
+    });
+    return { exe: target.exe, warnings };
+  };
+
+  const text = JSON.stringify;
+  const tokens = [
+    ...["{", text("url"), ":", text("https://a.example/*, ] // } \\"), ","],
+    ...[text("laneRepositories"), ":", "[", text("a/b"), "]", ","],
+    ...[text("role"), ":", text(" Follower "), ","],
+    ...[text("mailbox"), ":", text(path.join(windows, "a/b/c")), "}"],
+  ];
+  const comments = ["/**/", '/* " , } */', "/* // \n */", '// " /* , ]\n', "//\r\n"];
+  const insertAt = (isPlace, inserted) =>
+    [...tokens, ""].map((token, i) => (isPlace(i) ? inserted + token : token)).join("");
+  const isEnd = (i) => tokens[i] === "}" || tokens[i] === "]";
+  const variants = comments.flatMap((comment) => [
+    ...[...tokens, ""].map((_, place) => insertAt((i) => i === place, comment)),
+    insertAt(() => true, comment),
+    insertAt(isEnd, `,${comment}`),
+    insertAt(isEnd, `${comment} , `),
+  ]);
+  for (const raw of [tokens.join(""), insertAt(isEnd, ","), ...variants]) {
+    assert.deepEqual(read(raw), { exe, warnings: [] }, raw);
+  }
+  for (const raw of [
+    insertAt(isEnd, ",,"),
+    insertAt((i) => i === 1, "/*"),
+    `${tokens.join("")}/`,
+  ]) {
+    assert.equal(read(raw).warnings.length, 1, raw);
+  }
+});
+
 test("an upgrade marker older than the longest wait is ignored", {
   skip: POSIX_ONLY,
 }, async (t) => {
