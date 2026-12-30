@@ -38,8 +38,7 @@
       "mode": "tiered",
       "escalateOn": ["security-path", "billing"],
       "semanticClassifier": {
-        "enabled": true,
-        "mode": "advisory"
+        "enabled": true
       }
     },
     "spec-verify": {
