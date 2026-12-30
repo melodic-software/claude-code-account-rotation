@@ -22,7 +22,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Quota;
 
-public sealed class Phase2PollingAndProxyTests
+public sealed class UsageRefreshAndPeerProxyTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 

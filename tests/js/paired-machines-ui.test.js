@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { WWWROOT, loadMod, withFakeDom } = require("./fleet-test-harness.js");
-const { loadStartShell, withFakeDom: withShellDom } = require("./wave4-test-harness.js");
+const { loadStartShell, withFakeDom: withShellDom } = require("./shell-test-harness.js");
 
 const NOW = Date.parse("2026-12-21T12:00:00Z");
 
@@ -686,7 +686,7 @@ test("boot.js renders nav sync status pill, loads fleet-peers.css, and tracks pe
   });
 });
 
-test("index.html statically links fleet-peers.css and Wave 3 files respect hygiene guardrails", () => {
+test("index.html statically links fleet-peers.css and CHANGELOG.md keeps the 3.9.0 entry and starts without em dashes", () => {
   const html = fs.readFileSync(path.join(WWWROOT, "index.html"), "utf8");
   assert.ok(html.includes('href="/modules/fleet-peers.css"'));
   const changelog = fs.readFileSync(path.resolve(__dirname, "../../CHANGELOG.md"), "utf8");

@@ -13,7 +13,7 @@ const {
   mountShellDom,
   NOW,
   withFakeDom: withShellDom,
-} = require("./wave4-test-harness.js");
+} = require("./shell-test-harness.js");
 
 function makeMemoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));

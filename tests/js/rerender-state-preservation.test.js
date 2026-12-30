@@ -13,7 +13,7 @@ const {
   openFirstAccount,
   mountInstanceToken,
   runAppSource,
-} = require("./wave4-test-harness.js");
+} = require("./shell-test-harness.js");
 const { DEFAULT_VIEW_V2 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
 function flushTicks(count = 6) {

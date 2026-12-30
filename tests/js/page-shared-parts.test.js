@@ -9,7 +9,7 @@ const {
   createFakeDom,
   makeStubApi,
   makeSampleDashboard,
-} = require("./wave4-test-harness.js");
+} = require("./shell-test-harness.js");
 const {
   creditsValue,
   historyEntryParts,

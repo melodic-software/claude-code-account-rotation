@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const { loadMod, REPO, WWWROOT, withFakeDom } = require("./fleet-test-harness.js");
-const { walkFiles } = require("./wave4-test-harness.js");
+const { walkFiles } = require("./shell-test-harness.js");
 
 const NOW = Date.parse("2026-12-21T16:00:00Z");
 
