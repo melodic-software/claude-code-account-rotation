@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
-const { NOW, WWWROOT, createFakeDom, mountShellDom } = require("./wave4-test-harness.js");
+const { NOW, WWWROOT, createFakeDom, mountShellDom } = require("./shell-test-harness.js");
 const {
   DEFAULT_VIEW_V2,
   creditsValue,

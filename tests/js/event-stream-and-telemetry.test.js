@@ -13,7 +13,7 @@ const {
   loadMod,
   withFakeDom,
   mountInstanceToken,
-} = require("./wave4-test-harness.js");
+} = require("./shell-test-harness.js");
 
 const TRACEPARENT_PATTERN = /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/;
 const HTTP_OK = 200;

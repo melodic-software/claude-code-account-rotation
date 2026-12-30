@@ -9,7 +9,7 @@ const {
   makeAccount,
   makeSampleDashboard,
   makeStubApi,
-} = require("./wave4-test-harness.js");
+} = require("./shell-test-harness.js");
 
 const loadMod = (rel) => import(pathToFileURL(path.join(WWWROOT, "modules", rel)).href);
 const settle = () => new Promise((resolve) => setImmediate(resolve));

@@ -9,7 +9,7 @@ const {
   makeStubApi,
   loadMod,
   withFakeDom: harnessWithFakeDom,
-} = require("./wave4-test-harness.js");
+} = require("./shell-test-harness.js");
 
 function collectNodes(root, predicate, acc = []) {
   if (!root || typeof root !== "object") {

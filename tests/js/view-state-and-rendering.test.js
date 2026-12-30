@@ -13,7 +13,7 @@ const {
   withFakeDom,
   loadStartShell,
   openFirstAccount,
-} = require("./wave4-test-harness.js");
+} = require("./shell-test-harness.js");
 
 const {
   DEFAULT_VIEW_V2,

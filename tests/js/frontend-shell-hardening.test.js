@@ -14,7 +14,7 @@ const {
   loadMod,
   makeSampleDashboard,
   withFakeDom: harnessWithFakeDom,
-} = require("./wave4-test-harness.js");
+} = require("./shell-test-harness.js");
 
 const flushMicrotasks = () => new Promise((resolve) => setImmediate(resolve));
 

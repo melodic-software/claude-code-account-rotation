@@ -7,7 +7,7 @@ const {
   makeSampleDashboard,
   loadMod,
   withFakeDom,
-} = require("./wave4-test-harness.js");
+} = require("./shell-test-harness.js");
 
 const withDom = (fn) =>
   withFakeDom({ window: { localStorage: null, matchMedia: () => ({ matches: false }) } }, fn);
