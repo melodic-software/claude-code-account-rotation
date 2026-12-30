@@ -379,7 +379,7 @@ internal sealed class McpStdioServer(
                         ["description"] = "CI role prefixes to rotate.",
                     },
                     ["dryRun"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
-                    ["avoidLiveHolders"] = new JsonObject { ["type"] = "boolean", ["default"] = true, ["description"] = "Avoid accounts live on any online side." },
+                    ["avoidLiveHolders"] = new JsonObject { ["type"] = "boolean", ["description"] = "Avoid accounts live on any online side. Defaults to ciAutomation.avoidLocalLiveHolders." },
                     ["requeueFailedRuns"] = new JsonObject { ["type"] = "boolean", ["description"] = "Requeue recent rate-limit failed Actions runs." },
                     ["force"] = new JsonObject { ["type"] = "boolean", ["description"] = "Rotate even below threshold." },
                 },
