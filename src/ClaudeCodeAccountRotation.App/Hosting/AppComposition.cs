@@ -597,6 +597,7 @@ internal static class AppComposition
         app.UseMiddleware<LoopbackHostMiddleware>();
         app.UseMiddleware<LoopbackTokenMiddleware>();
         app.UseMiddleware<RequestTelemetryMiddleware>();
+        app.UseMiddleware<RosterUnreadableMiddleware>();
 
         bool isFollower = app.Services.GetRequiredService<ClaudeCodeAccountRotationConfiguration>().Role == RotationRole.Follower;
         ObservabilityComposition.MapHealthAndAutomationRoutes(app, isFollower);

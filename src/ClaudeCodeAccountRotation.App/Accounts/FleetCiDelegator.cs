@@ -45,7 +45,7 @@ internal sealed partial class FleetCiDelegator(
         }
 
         IReadOnlyList<(AccountEmail Account, bool WantToken, bool WantKey)> rows = [row];
-        Roster roster = await local.RosterFile.ReadAsync(cancellationToken);
+        Roster roster = await local.RosterFile.ReadCompleteAsync(cancellationToken);
         if (local.HasGitHub && await LocalHasSecretsForAllAsync(roster, local.Store, rows, cancellationToken))
         {
             return null;
@@ -94,7 +94,7 @@ internal sealed partial class FleetCiDelegator(
             return null;
         }
 
-        Roster roster = await local.RosterFile.ReadAsync(cancellationToken);
+        Roster roster = await local.RosterFile.ReadCompleteAsync(cancellationToken);
         if (local.HasGitHub && await LocalHasSecretsForAllAsync(roster, local.Store, rows, cancellationToken))
         {
             return null;

@@ -574,8 +574,7 @@ internal sealed partial class PeerSynchronizer : IDisposable
         if (payload["roster"] is JsonObject rosterObj
             && RosterFile.DeserializeFleetSnapshot(rosterObj) is RosterSnapshot remoteRoster)
         {
-            RosterMergeResult mergedRoster = await _rosterFile.MergeFromPeerAsync(remoteRoster, cancellationToken);
-            changed |= mergedRoster.Changed;
+            changed |= await MergeRosterAsync(peer.Machine, remoteRoster, cancellationToken);
         }
 
         if (payload["usageSnapshots"] is JsonArray usageArray)
@@ -623,6 +622,19 @@ internal sealed partial class PeerSynchronizer : IDisposable
         }
 
         return changed;
+    }
+
+    private async Task<bool> MergeRosterAsync(MachineId machine, RosterSnapshot remoteRoster, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await _rosterFile.MergeFromPeerAsync(remoteRoster, cancellationToken)).Changed;
+        }
+        catch (RosterUnreadableException)
+        {
+            LogRosterNotMerged(machine.Value);
+            return false;
+        }
     }
 
     internal static bool TelemetryStateChanged(PeerTelemetrySnapshot? previous, PeerTelemetrySnapshot current)
@@ -776,6 +788,9 @@ internal sealed partial class PeerSynchronizer : IDisposable
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Peer sync with {Machine} failed unexpectedly ({ExceptionType})")]
     private partial void LogPeerSyncFailed(string machine, string exceptionType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The roster of {Machine} was not merged, because the roster file here cannot be read in full")]
+    private partial void LogRosterNotMerged(string machine);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Best-effort peer sync with {Machine} failed ({ExceptionType}): {Detail}")]
     private partial void LogBestEffortSyncFailed(string machine, string exceptionType, string detail);

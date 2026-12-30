@@ -16,6 +16,7 @@ using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Peers;
+using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -272,6 +273,51 @@ public sealed class UsageRefreshAndPeerProxyTests
             scheduler.Dispose();
             await scheduler.CurrentRun.WaitAsync(TimeSpan.FromSeconds(10), Token);
         }
+    }
+
+    [Fact]
+    public async Task UsageReadWhileTheRosterCannotBeReadInFullStaysWithTheRoleOfItsAccount()
+    {
+        await using AppFactory factory = new();
+        const string email = "live@example.com";
+        await factory.MakeLiveAsync(email, Token);
+        AccountEmail live = AccountEmail.Parse(email).Value;
+        RosterFile rosterFile = factory.Services.GetRequiredService<RosterFile>();
+        await rosterFile.UpdateAsync(
+            roster => roster.With(new RosterEntry(live).ClaimingToken(new CiRole("REVIEWS", CiSecretScope.Organization, "octo"), new DateOnly(2026, 9, 1), null)),
+            Token);
+        string rosterPath = Path.Combine(factory.AppData, RosterFile.FileName);
+        string whole = await File.ReadAllTextAsync(rosterPath, Token);
+
+        await ReadWeeklyAsync(factory, live, 10);
+        await File.WriteAllTextAsync(rosterPath, whole.Replace(email, "live.example.com", StringComparison.Ordinal), Token);
+        await ReadWeeklyAsync(factory, live, 20);
+        await File.WriteAllTextAsync(rosterPath, whole, Token);
+        await ReadWeeklyAsync(factory, live, 30);
+
+        factory.Services.GetRequiredService<CiLaneAttributionStore>()
+            .GetSummary(TimeSpan.FromDays(7), factory.Clock.GetUtcNow())
+            .ShouldHaveSingleItem().DeltaPercent.ShouldBe(20);
+    }
+
+    private static async Task ReadWeeklyAsync(AppFactory factory, AccountEmail live, double percent)
+    {
+        factory.Clock.Advance(TimeSpan.FromMinutes(10));
+        DateTimeOffset now = factory.Clock.GetUtcNow();
+        JsonObject body = new()
+        {
+            ["limits"] = new JsonArray(new JsonObject
+            {
+                ["kind"] = "weekly_all",
+                ["percent"] = percent,
+                ["resets_at"] = now.Date.AddDays(3).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture),
+                ["is_active"] = true,
+            }),
+        };
+        factory.LiveUsage.Answers.Enqueue(Result<LiveUsageAnswer, string>.Success(new LiveUsageAnswer(body, now)));
+        factory.Services.GetRequiredService<QuotaRefreshWorker>().TryStart(RefreshRequest.One(live)).ShouldBeTrue();
+        await factory.Services.GetRequiredService<QuotaState>().CurrentRun.WaitAsync(TimeSpan.FromSeconds(10), Token);
+        factory.Services.GetRequiredService<QuotaState>().LatestFor(live)!.CapturedAt.ShouldBe(now);
     }
 
     [Fact]
