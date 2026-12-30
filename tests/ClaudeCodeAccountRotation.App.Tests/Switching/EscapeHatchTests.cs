@@ -221,6 +221,7 @@ public sealed class EscapeHatchTests
         fresh.ShouldNotContain("in transit for");
         stuck.ShouldNotBeNull();
         stuck.ShouldContain("in transit for 25 hours");
+        stuck.ShouldContain("or you cancel it");
         harness.MailboxFiles().ShouldHaveSingleItem();
         (await HolderRecordFile.ReadAsync(harness.FolderFor(Incoming), Token)).ShouldNotBeNull();
         File.Exists(harness.JournalPath).ShouldBeTrue();

@@ -118,11 +118,12 @@ internal sealed partial class WslSwitchParkReconciler
     {
         bool importOpen = refusal is SwitchRefusal.AbortNotConfirmed or SwitchRefusal.CommitNotConfirmed;
         string settles = importOpen ? "that side ends the import" : "that side answers";
+        string cancels = importOpen ? string.Empty : " or you cancel it";
         TimeSpan age = _timeProvider.GetUtcNow() - entry.StartedAt;
         string stuck = age < WslSwitch.StuckAfter
             ? string.Empty
             : " It has been in transit for " + ((int)age.TotalHours).ToString(CultureInfo.InvariantCulture)
-                + " hours: nothing clears an in-transit state by itself, so it stands until " + settles + " or you cancel it.";
+                + " hours: nothing clears an in-transit state by itself, so it stands until " + settles + cancels + ".";
         string direction = entry.IsRelease ? " from " : " to ";
         string holds = entry.IsRelease
             ? " it stays with that side until " + settles + "."
