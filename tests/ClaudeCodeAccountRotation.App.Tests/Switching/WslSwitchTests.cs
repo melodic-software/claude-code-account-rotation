@@ -205,6 +205,33 @@ public sealed class WslSwitchTests
         await AssertGateRefusedAsync(harness, result, incoming);
     }
 
+    [Fact]
+    public async Task ABadExportWhoseAbortIsRefusedIsNeverCommitted()
+    {
+        using WslSwitchHarness harness = new();
+        RefreshTokenFingerprint incoming = await SetUpAsync(harness);
+        harness.Side.AnswerImport("refresh-someone-else", "refresh-a", Outgoing);
+        harness.Side.OnAbort = static () =>
+            Task.FromResult(Result<Unit, string>.Failure("the connection was reset"));
+        harness.Side.Status = new ImportStatus(false, ImportStep.Exported, null, null, "an import is in flight at Exported, before the swap");
+        using WslSwitch coordinator = harness.Coordinator();
+
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
+        WslReconciliation reconciled = await coordinator.ReconcileAsync(Token);
+
+        harness.Side.Calls.ShouldNotContain("Commit");
+        result.Error.ShouldBe(SwitchRefusal.SideOffline);
+        reconciled.Banner.ShouldNotBeNull();
+        (await FingerprintAtAsync(harness.ClaimedPath(Incoming))).ShouldBe(incoming);
+
+        harness.Side.OnAbort = null;
+        await coordinator.ReconcileAsync(Token);
+
+        harness.Side.Calls.ShouldNotContain("Commit");
+        (await FingerprintAtAsync(harness.PairPath(Incoming))).ShouldBe(incoming);
+        File.Exists(harness.JournalPath).ShouldBeFalse();
+    }
+
     private static async Task AssertGateRefusedAsync(
         WslSwitchHarness harness,
         Result<WslSwitchOutcome, SwitchRefusal> result,

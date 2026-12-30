@@ -652,9 +652,7 @@ internal sealed partial class WslSwitch : IDisposable
         if (aborted.IsFailure)
         {
             LogAbortRefused(peer.Side.Value, entry.Subject.Value, aborted.Error);
-            WslSwitchJournalEntry verified = entry with { StepReached = WslSwitchStep.ExportVerified };
-            await _reconciler.JournalAsync(verified, cancellationToken);
-            return await ResumeAfterVerificationAsync(peer, verified, mayCommit: true, cancellationToken);
+            return await ResumeAfterVerificationAsync(peer, entry, mayCommit: false, cancellationToken);
         }
 
         return await UnclaimAsync(peer, entry, SwitchRefusal.ExportNotVerified, cancellationToken);
