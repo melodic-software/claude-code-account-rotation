@@ -105,7 +105,7 @@ internal static partial class CiTokenEndpoints
             return Results.BadRequest(new { error = secret.Error });
         }
 
-        RosterEntry? entry = (await services.RosterFile.ReadAsync(cancellationToken)).Find(parsed.Value);
+        RosterEntry? entry = (await services.RosterFile.ReadForUpdateAsync(cancellationToken)).Find(parsed.Value);
         if (entry is null)
         {
             return NotOnRosterForBrowser(parsed.Value);

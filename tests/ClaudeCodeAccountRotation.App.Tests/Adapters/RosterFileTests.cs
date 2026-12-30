@@ -1,5 +1,6 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core.Accounts;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Adapters;
@@ -85,5 +86,40 @@ public sealed class RosterFileTests : IDisposable
         using RosterFile file = new(_appData);
 
         (await file.ReadAsync(TestContext.Current.CancellationToken)).Entries.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("""{ "accounts": [ { "email": "a@example.com", "alias": "work" }, { "email": "b@exam""")]
+    [InlineData("[]")]
+    [InlineData("""{ "accounts": { "email": "a@example.com" } }""")]
+    [InlineData("""{ "accounts": [ { "email": "a@example.com", "alias": "work" }, { "email": "b.example.com", "alias": "home" } ] }""")]
+    public async Task AFileThatCannotBeReadInFullIsNeverOverwritten(string json)
+    {
+        await WriteRosterAsync(json);
+        using RosterFile file = new(_appData);
+        using RosterFile peer = new(Path.Combine(_appData, "peer"));
+        await peer.UpdateAsync(static roster => roster.With(new RosterEntry(Email("c@example.com"))), TestContext.Current.CancellationToken);
+        RosterSnapshot remote = await peer.ReadSnapshotAsync(TestContext.Current.CancellationToken);
+
+        IOException update = await Should.ThrowAsync<IOException>(() =>
+            file.UpdateAsync(static roster => roster.With(new RosterEntry(Email("c@example.com"))), TestContext.Current.CancellationToken));
+        await Should.ThrowAsync<IOException>(() => file.MergeFromPeerAsync(remote, TestContext.Current.CancellationToken));
+
+        update.Message.ShouldContain(RosterFile.FileName);
+        (await File.ReadAllTextAsync(Path.Combine(_appData, RosterFile.FileName), TestContext.Current.CancellationToken)).ShouldBe(json);
+    }
+
+    [Fact]
+    public async Task ACorrectedFileCanBeUpdatedAgain()
+    {
+        await WriteRosterAsync("{ not json");
+        using RosterFile file = new(_appData);
+        await Should.ThrowAsync<IOException>(() =>
+            file.UpdateAsync(static roster => roster.With(new RosterEntry(Email("b@example.com"))), TestContext.Current.CancellationToken));
+
+        await WriteRosterAsync("""{ "accounts": [ { "email": "a@example.com", "alias": "work" } ] }""");
+        await file.UpdateAsync(static roster => roster.With(new RosterEntry(Email("b@example.com"))), TestContext.Current.CancellationToken);
+
+        (await FindAAsync(file)).Alias.ShouldBe("work");
     }
 }

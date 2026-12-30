@@ -200,7 +200,7 @@ internal static partial class ApiKeyEndpoints
         }
 
         AccountEmail target = parsed.Value;
-        RosterEntry? entry = (await services.RosterFile.ReadAsync(cancellationToken)).Find(target);
+        RosterEntry? entry = (await services.RosterFile.ReadForUpdateAsync(cancellationToken)).Find(target);
         if (entry is null)
         {
             return NotOnRoster(target);
@@ -453,7 +453,7 @@ internal static partial class ApiKeyEndpoints
             return MutationInProgress();
         }
 
-        if ((await services.RosterFile.ReadAsync(cancellationToken)).Find(target) is null)
+        if ((await services.RosterFile.ReadForUpdateAsync(cancellationToken)).Find(target) is null)
         {
             return NotOnRoster(target);
         }
@@ -532,7 +532,7 @@ internal static partial class ApiKeyEndpoints
             return MutationInProgress();
         }
 
-        RosterEntry? existing = (await services.RosterFile.ReadAsync(cancellationToken)).Find(target);
+        RosterEntry? existing = (await services.RosterFile.ReadForUpdateAsync(cancellationToken)).Find(target);
         if (existing is null)
         {
             return NotOnRoster(target);

@@ -7,6 +7,7 @@ using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Configuration;
+using ClaudeCodeAccountRotation.Core.Fleet;
 using ClaudeCodeAccountRotation.Core.Identity;
 using ClaudeCodeAccountRotation.Core.Ports;
 using ClaudeCodeAccountRotation.Core.Quota;
@@ -152,7 +153,8 @@ internal sealed partial class DashboardAssembler
         (CredentialPair? livePair, bool liveUnreadable) = await ReadLivePairAsync(cancellationToken);
         IReadOnlyList<ParkedProfile> parked = await _profiles.ListAsync(cancellationToken);
         StatuslineSnapshot? snapshot = await _tee.ReadAsync(cancellationToken);
-        Roster roster = await _rosterFile.ReadAsync(cancellationToken);
+        (RosterSnapshot rosterSnapshot, string? rosterProblem) = await _rosterFile.ReadWithProblemAsync(cancellationToken);
+        Roster roster = rosterSnapshot.Roster;
         AccountEmail? liveEmail = liveAccount?.Email;
         DateTimeOffset capturedAt = _timeProvider.GetUtcNow();
         IReadOnlyList<WslSideState> sides = await _coordinator.ReadSidesAsync(cancellationToken);
@@ -161,7 +163,7 @@ internal sealed partial class DashboardAssembler
             .ResolveAsync(liveAccount, livePair?.Fingerprint, cancellationToken);
         FleetDashboardSnapshot fleet = DashboardFleetProjection.ReadFleetDashboardSnapshot(_fleet);
 
-        List<string> warnings = [];
+        List<string> warnings = rosterProblem is null ? [] : [rosterProblem];
         CardContext context = new(
             roster,
             sides,

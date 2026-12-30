@@ -65,7 +65,7 @@ internal static partial class RosterEndpoints
 
         AccountEmail email = parsed.Value;
 
-        if ((await services.RosterFile.ReadAsync(cancellationToken)).Find(email) is not null)
+        if ((await services.RosterFile.ReadForUpdateAsync(cancellationToken)).Find(email) is not null)
         {
             return Refused("AlreadyOnRoster", email.Value + " is already on the roster.");
         }
@@ -214,6 +214,7 @@ internal static partial class RosterEndpoints
             return Refused("MutationInProgress", "Another credential change is in progress; try the removal again in a moment.");
         }
 
+        _ = await rosterFile.ReadForUpdateAsync(cancellationToken);
         if ((await stateFile.ReadAccountBlockAsync(cancellationToken))?.Email == target)
         {
             return Refused("AccountIsLive", "That account is live; switch to another account first.");

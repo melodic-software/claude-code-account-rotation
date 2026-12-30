@@ -462,6 +462,27 @@ public sealed class PeerSyncEndToEndTests
     }
 
     [Fact]
+    public async Task ASyncLeavesARosterFileThatCannotBeReadAloneAndStillExchangesTheRest()
+    {
+        await using var mesh = InProcessPeerMesh.Create();
+        await mesh.Desktop.Services.GetRequiredService<RosterFile>().UpdateAsync(
+            static r => r.With(new RosterEntry(AccountEmail.Parse(AlphaEmail).Value)
+            {
+                CiRoles = [new CiRoleAssignment(new CiRole("MAIN", CiSecretScope.Organization, "acme-org"), new DateOnly(2026, 9, 1))],
+            }),
+            Token,
+            via: LaneVia.Assign);
+        string rosterPath = Path.Combine(mesh.Laptop.AppData, RosterFile.FileName);
+        await File.WriteAllTextAsync(rosterPath, "{ not json", Token);
+
+        PeerSyncOutcome synced = await mesh.Laptop.Services.GetRequiredService<PeerSynchronizer>().SyncPeerAsync(InProcessPeerMesh.DesktopId, Token);
+
+        synced.Synced.ShouldBeTrue(synced.Error);
+        (await File.ReadAllTextAsync(rosterPath, Token)).ShouldBe("{ not json");
+        (await mesh.Laptop.Services.GetRequiredService<RosterFile>().History.ReadAsync(null, Token)).ShouldNotBeEmpty();
+    }
+
+    [Fact]
     public async Task PeerPullableAccountEnablesCanSwitchHereAndClearsSetupBannerUntilPeerGoesOffline()
     {
         await using var mesh = InProcessPeerMesh.Create();

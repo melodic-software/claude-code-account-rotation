@@ -67,25 +67,21 @@ internal sealed partial class RosterFile : IDisposable
         return new ChangeObserverHandle(this, observer);
     }
 
-    public async Task<Roster> ReadAsync(CancellationToken cancellationToken)
-    {
-        await _gate.WaitAsync(cancellationToken);
-        try
-        {
-            return (await ReadSnapshotUnguardedAsync(cancellationToken)).Roster;
-        }
-        finally
-        {
-            _gate.Release();
-        }
-    }
+    public async Task<Roster> ReadAsync(CancellationToken cancellationToken) =>
+        (await ReadWithProblemAsync(cancellationToken)).Snapshot.Roster;
 
-    public async Task<RosterSnapshot> ReadSnapshotAsync(CancellationToken cancellationToken)
+    public async Task<Roster> ReadForUpdateAsync(CancellationToken cancellationToken) =>
+        Complete(await ReadWithProblemAsync(cancellationToken)).Roster;
+
+    public async Task<RosterSnapshot> ReadSnapshotAsync(CancellationToken cancellationToken) =>
+        (await ReadWithProblemAsync(cancellationToken)).Snapshot;
+
+    public async Task<(RosterSnapshot Snapshot, string? Problem)> ReadWithProblemAsync(CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            return await ReadSnapshotUnguardedAsync(cancellationToken);
+            return await ReadUnguardedAsync(cancellationToken);
         }
         finally
         {
@@ -104,7 +100,7 @@ internal sealed partial class RosterFile : IDisposable
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            RosterSnapshot beforeSnapshot = await ReadSnapshotUnguardedAsync(cancellationToken);
+            RosterSnapshot beforeSnapshot = Complete(await ReadUnguardedAsync(cancellationToken));
             Roster before = beforeSnapshot.Roster;
             Roster updated = change(before);
             if (ReferenceEquals(updated, before))
@@ -161,7 +157,7 @@ internal sealed partial class RosterFile : IDisposable
         await _gate.WaitAsync(cancellationToken);
         try
         {
-            RosterSnapshot local = await ReadSnapshotUnguardedAsync(cancellationToken);
+            RosterSnapshot local = Complete(await ReadUnguardedAsync(cancellationToken));
             result = RosterCrDT.Merge(local, remote, _clock.GetUtcNow());
             if (!result.Changed)
             {
@@ -202,11 +198,8 @@ internal sealed partial class RosterFile : IDisposable
     [LoggerMessage(Level = LogLevel.Warning, Message = "Could not append to {File}: {ExceptionType}")]
     private partial void LogHistoryAppendFailed(string file, string exceptionType);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Roster file {File} could not be parsed ({ExceptionType}): {Detail}")]
-    private partial void LogRosterParseFailed(string file, string exceptionType, string detail);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Roster file {File} had an invalid structure and was treated as empty")]
-    private partial void LogRosterStructureInvalid(string file);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Roster file {File} could not be parsed in full: {Reason}")]
+    private partial void LogRosterUnreadable(string file, string reason);
 
     internal static JsonObject SerializeFleetSnapshot(RosterSnapshot snapshot)
     {
@@ -660,11 +653,14 @@ internal sealed partial class RosterFile : IDisposable
     private static BrowserFamily? ParseBrowser(string? value) =>
         Enum.TryParse(value, ignoreCase: true, out BrowserFamily browser) ? browser : null;
 
-    private async Task<RosterSnapshot> ReadSnapshotUnguardedAsync(CancellationToken cancellationToken)
+    private static RosterSnapshot Complete((RosterSnapshot Snapshot, string? Problem) read) =>
+        read.Problem is null ? read.Snapshot : throw new RosterUnreadableException(read.Problem);
+
+    private async Task<(RosterSnapshot Snapshot, string? Problem)> ReadUnguardedAsync(CancellationToken cancellationToken)
     {
         if (!File.Exists(_path))
         {
-            return RosterSnapshot.Empty;
+            return (RosterSnapshot.Empty, null);
         }
 
         JsonNode? parsed;
@@ -674,17 +670,25 @@ internal sealed partial class RosterFile : IDisposable
         }
         catch (JsonException exception)
         {
-            LogRosterParseFailed(FileName, exception.GetType().Name, exception.Message);
-            return RosterSnapshot.Empty;
+            return Unreadable(RosterSnapshot.Empty, "it is not valid JSON at line " + ((exception.LineNumber ?? 0) + 1).ToString(CultureInfo.InvariantCulture));
         }
 
-        if (DeserializeFleetSnapshot(parsed) is RosterSnapshot snapshot)
+        if (DeserializeFleetSnapshot(parsed) is not RosterSnapshot snapshot)
         {
-            return snapshot;
+            return Unreadable(RosterSnapshot.Empty, "it has no list of accounts");
         }
 
-        LogRosterStructureInvalid(FileName);
-        return RosterSnapshot.Empty;
+        int invalid = parsed!["accounts"]!.AsArray().ToList().FindIndex(static account => FromJson(account) is null);
+        return invalid < 0
+            ? (snapshot, null)
+            : Unreadable(snapshot, "account " + (invalid + 1).ToString(CultureInfo.InvariantCulture) + " has no valid email address");
+    }
+
+    private (RosterSnapshot Snapshot, string? Problem) Unreadable(RosterSnapshot readable, string reason)
+    {
+        LogRosterUnreadable(FileName, reason);
+        return (readable, FileName + " in the app data directory cannot be read in full: " + reason
+            + ". Accounts can be missing here, and nothing is saved to the file as it is. Correct it, or move it away to start with an empty roster.");
     }
 
     private void NotifyChanged(Roster before, Roster after, bool rolesChanged, string source, string? via)
