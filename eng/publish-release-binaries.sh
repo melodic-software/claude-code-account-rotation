@@ -16,7 +16,7 @@ pids=()
 for rid in "${rids[@]}"; do
   rid_dir="$work_root/$rid"
   mkdir -p "$rid_dir"
-  cp -a src eng Directory.Build.props Directory.Build.targets Directory.Packages.props global.json nuget.config "$rid_dir/"
+  cp -a .shared-files src eng Directory.Build.props Directory.Build.targets Directory.Packages.props global.json nuget.config "$rid_dir/"
   rm -rf "$rid_dir"/src/*/bin "$rid_dir"/src/*/obj
   (
     cd "$rid_dir"

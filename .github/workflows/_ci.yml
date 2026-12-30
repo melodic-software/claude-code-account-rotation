@@ -54,6 +54,7 @@ jobs:
               global.json
               nuget.config
               .editorconfig
+              shared-files.json
               src/**
               tests/ClaudeCodeAccountRotation.App.Tests/**
               tests/ClaudeCodeAccountRotation.Core.Tests/**
@@ -84,6 +85,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Fetch shared files
+        uses: melodic-software/ci-workflows/.github/actions/download-shared-files@main
       - name: Build
         uses: melodic-software/ci-workflows/.github/actions/dotnet-build@main
         with:
@@ -117,6 +120,8 @@ jobs:
         with:
           cache: true
           cache-dependency-path: "**/packages.lock.json"
+      - name: Fetch shared files
+        uses: melodic-software/ci-workflows/.github/actions/download-shared-files@main
       - name: Build without duplicate analyzers on Windows
         shell: bash
         run: dotnet build ClaudeCodeAccountRotation.slnx --configuration Release --nologo -p:RestoreLockedMode=true -p:RunAnalyzers=false
