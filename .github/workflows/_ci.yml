@@ -67,7 +67,6 @@ jobs:
               src/ClaudeCodeAccountRotation.App/wwwroot/**
               tests/js/**
               CHANGELOG.md
-              .node-version
               package.json
               .github/workflows/pr-require-checks.yml
               .github/workflows/_ci.yml
@@ -190,7 +189,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version-file: .node-version
+          node-version-file: package.json
       - name: Page script tests
         run: node --test tests/js/*.test.js
 
