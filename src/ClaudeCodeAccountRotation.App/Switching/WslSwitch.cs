@@ -336,7 +336,7 @@ internal sealed partial class WslSwitch : IDisposable
         WslSwitchJournalEntry? standing = await _journal.ReadOpenAsync(cancellationToken);
         return standing is null
             ? new WslReconciliation("the hand-off of " + entry.Subject.Value + " was unwound from " + entry.StepReached + ": " + resumed.Error, null)
-            : _reconciler.InTransitBanner(standing, WslSwitchParkReconciler.Stalled(resumed.Error, standing));
+            : _reconciler.InTransitBanner(standing, WslSwitchParkReconciler.Stalled(resumed.Error, standing), resumed.Error);
     }
 
     private async Task<WslSideState> ReadSideAsync(Peer peer, CancellationToken cancellationToken)
@@ -445,7 +445,7 @@ internal sealed partial class WslSwitch : IDisposable
             case WslSwitchStep.Claimed:
                 return await ImportAsync(peer, entry, cancellationToken);
             case WslSwitchStep.ExportVerified:
-                return await ResumeAfterVerificationAsync(peer, entry, mayCommit: true, cancellationToken);
+                return await ResumeAfterVerificationAsync(peer, entry, whenStillOpen: null, cancellationToken);
             case WslSwitchStep.Imported:
                 return await _reconciler.ParkAsync(peer, entry, cancellationToken);
             default:
@@ -493,22 +493,23 @@ internal sealed partial class WslSwitch : IDisposable
             return await _reconciler.ParkAsync(peer, await ImportedAsync(entry, done, CancellationToken.None), CancellationToken.None);
         }
 
-        if (answer.ExportedFingerprint is RefreshTokenFingerprint exported)
-        {
-            if (await ExportProblemAsync(peer, entry, exported) is string problem)
-            {
-                LogGateRefused(peer.Side.Value, entry.Subject.Value, problem);
-                return await AbortAndUnclaimAsync(peer, entry, CancellationToken.None);
-            }
+        return await CheckAndCommitAsync(peer, entry, answer.ExportedFingerprint);
+    }
 
-            LogGatePassed(peer.Side.Value, exported.Sha256Hex[..12]);
+    private async Task<Result<WslSwitchOutcome, SwitchRefusal>> CheckAndCommitAsync(Peer peer, WslSwitchJournalEntry entry, RefreshTokenFingerprint? exported)
+    {
+        if (await ExportProblemAsync(peer, entry, exported) is string problem)
+        {
+            LogGateRefused(peer.Side.Value, entry.Subject.Value, problem);
+            return await AbortAndUnclaimAsync(peer, entry, CancellationToken.None);
         }
 
-        WslSwitchJournalEntry verified = entry with
+        if (exported is RefreshTokenFingerprint passed)
         {
-            StepReached = WslSwitchStep.ExportVerified,
-            OutgoingFingerprint = answer.ExportedFingerprint ?? entry.OutgoingFingerprint,
-        };
+            LogGatePassed(peer.Side.Value, passed.Sha256Hex[..12]);
+        }
+
+        WslSwitchJournalEntry verified = entry with { StepReached = WslSwitchStep.ExportVerified, OutgoingFingerprint = exported };
         await _reconciler.JournalAsync(verified, CancellationToken.None);
         return await CommitAsync(peer, verified, CancellationToken.None);
     }
@@ -544,8 +545,15 @@ internal sealed partial class WslSwitch : IDisposable
         }
     }
 
-    private async Task<string?> ExportProblemAsync(Peer peer, WslSwitchJournalEntry entry, RefreshTokenFingerprint exported)
+    private async Task<string?> ExportProblemAsync(Peer peer, WslSwitchJournalEntry entry, RefreshTokenFingerprint? named)
     {
+        if (named is not RefreshTokenFingerprint exported)
+        {
+            return entry.Outgoing is null && !File.Exists(ExportPathFor(entry, peer.Side))
+                ? null
+                : "the side has an outgoing login but named no exported pair";
+        }
+
         if (entry.OutgoingFolderPath is not string outgoingFolder)
         {
             return "the side exported a pair but named no outgoing account at plan time";
@@ -591,7 +599,7 @@ internal sealed partial class WslSwitch : IDisposable
         if (committed.IsFailure)
         {
             LogCommitFailed(peer.Side.Value, entry.Subject.Value, committed.Error);
-            return await ResumeAfterVerificationAsync(peer, entry, mayCommit: false, cancellationToken);
+            return await ResumeAfterVerificationAsync(peer, entry, SwitchRefusal.CommitNotConfirmed, cancellationToken);
         }
 
         return await _reconciler.ParkAsync(peer, await ImportedAsync(entry, committed.Value, CancellationToken.None), CancellationToken.None);
@@ -613,7 +621,7 @@ internal sealed partial class WslSwitch : IDisposable
         return imported;
     }
 
-    private async Task<Result<WslSwitchOutcome, SwitchRefusal>> ResumeAfterVerificationAsync(Peer peer, WslSwitchJournalEntry entry, bool mayCommit, CancellationToken cancellationToken)
+    private async Task<Result<WslSwitchOutcome, SwitchRefusal>> ResumeAfterVerificationAsync(Peer peer, WslSwitchJournalEntry entry, SwitchRefusal? whenStillOpen, CancellationToken cancellationToken)
     {
         Result<ImportStatus, string> asked = await peer.Instance.ImportStatusAsync(entry.Subject, cancellationToken);
         if (asked.IsFailure)
@@ -632,9 +640,9 @@ internal sealed partial class WslSwitch : IDisposable
 
         if (status.JournalStep == ImportStep.Exported)
         {
-            return mayCommit
-                ? await CommitAsync(peer, entry, cancellationToken)
-                : RefuseSwitch(SwitchRefusal.SideOffline);
+            return whenStillOpen is SwitchRefusal refusal
+                ? RefuseSwitch(refusal)
+                : await CheckAndCommitAsync(peer, entry, entry.OutgoingFingerprint);
         }
 
         // Only a definite "not imported" allows this: a side that swapped holds the pair live, and its export is the only outgoing pair:
@@ -652,7 +660,7 @@ internal sealed partial class WslSwitch : IDisposable
         if (aborted.IsFailure)
         {
             LogAbortRefused(peer.Side.Value, entry.Subject.Value, aborted.Error);
-            return await ResumeAfterVerificationAsync(peer, entry, mayCommit: false, cancellationToken);
+            return await ResumeAfterVerificationAsync(peer, entry, SwitchRefusal.AbortNotConfirmed, cancellationToken);
         }
 
         return await UnclaimAsync(peer, entry, SwitchRefusal.ExportNotVerified, cancellationToken);

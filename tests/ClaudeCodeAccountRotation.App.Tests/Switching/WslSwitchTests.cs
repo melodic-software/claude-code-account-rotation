@@ -1,4 +1,5 @@
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
+using ClaudeCodeAccountRotation.App.Dashboard;
 using ClaudeCodeAccountRotation.App.Switching;
 using ClaudeCodeAccountRotation.Core;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -220,8 +221,13 @@ public sealed class WslSwitchTests
         WslReconciliation reconciled = await coordinator.ReconcileAsync(Token);
 
         harness.Side.Calls.ShouldNotContain("Commit");
-        result.Error.ShouldBe(SwitchRefusal.SideOffline);
-        reconciled.Banner.ShouldNotBeNull();
+        var refusal = SwitchRefusalView.Of(result.Error);
+        refusal.Refusal.ShouldBe("AbortNotConfirmed");
+        refusal.Message.ShouldContain("failed its check");
+        refusal.Message.ShouldContain("restart the app on that side");
+        reconciled.Banner.ShouldNotBeNull().ShouldContain("failed its check");
+        reconciled.Banner.ShouldContain("restart the app on that side");
+        reconciled.Banner.ShouldNotContain("answer");
         (await FingerprintAtAsync(harness.ClaimedPath(Incoming))).ShouldBe(incoming);
 
         harness.Side.OnAbort = null;
@@ -230,6 +236,66 @@ public sealed class WslSwitchTests
         harness.Side.Calls.ShouldNotContain("Commit");
         (await FingerprintAtAsync(harness.PairPath(Incoming))).ShouldBe(incoming);
         File.Exists(harness.JournalPath).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ACommitThatSideRefusesWhileItsImportIsOpenIsNotReportedAsAnOfflineSide()
+    {
+        using WslSwitchHarness harness = new();
+        await SetUpAsync(harness);
+        harness.Side.OnCommit = static () =>
+            Task.FromResult(Result<ImportResult, string>.Failure("not imported: a live CLI usage read is actively renewing the live token pair"));
+        harness.Side.Status = new ImportStatus(false, ImportStep.Exported, null, null, "an import is in flight at Exported, before the swap");
+        using WslSwitch coordinator = harness.Coordinator();
+
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
+        WslReconciliation reconciled = await coordinator.ReconcileAsync(Token);
+
+        var refusal = SwitchRefusalView.Of(result.Error);
+        refusal.Refusal.ShouldBe("CommitNotConfirmed");
+        refusal.Message.ShouldContain("has not finished the import");
+        refusal.Message.ShouldContain("restart the app on that side");
+        reconciled.Banner.ShouldNotBeNull().ShouldContain("has not finished the import");
+        reconciled.Banner.ShouldNotContain("stopped answering");
+    }
+
+    [Theory]
+    [InlineData("refresh-someone-else")]
+    [InlineData(null)]
+    public async Task ARestartAtExportVerifiedChecksTheExportAgainBeforeTheCommit(string? exported)
+    {
+        using WslSwitchHarness harness = new();
+        RefreshTokenFingerprint incoming = await SetUpClaimedAsync(harness);
+        if (exported is not null)
+        {
+            await harness.WriteExportAsync(Outgoing, exported, Token);
+        }
+
+        await JournalAtAsync(harness, WslSwitchStep.ExportVerified, incoming);
+        harness.Side.Status = new ImportStatus(false, ImportStep.Exported, null, null, "the hold is still open");
+        using WslSwitch coordinator = harness.Coordinator();
+
+        WslReconciliation reconciled = await coordinator.ReconcileAsync(Token);
+
+        harness.Side.Calls.ShouldBe(["Dashboard", "Status", "Abort"]);
+        reconciled.Outcome.ShouldContain(nameof(SwitchRefusal.ExportNotVerified));
+        (await FingerprintAtAsync(harness.PairPath(Incoming))).ShouldBe(incoming);
+        File.Exists(harness.JournalPath).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task ASideThatNamesAnOutgoingAccountWithoutAnExportIsNeverSentACommit()
+    {
+        using WslSwitchHarness harness = new();
+        RefreshTokenFingerprint incoming = await SetUpAsync(harness);
+        harness.Side.OnImport = static _ => Task.FromResult(Result<ImportAnswer, string>.Success(
+            new ImportAnswer(null, WslSwitchHarness.Email(Outgoing), false, null)));
+        using WslSwitch coordinator = harness.Coordinator();
+
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
+
+        harness.Side.Calls.ShouldNotContain("Commit");
+        await AssertGateRefusedAsync(harness, result, incoming);
     }
 
     private static async Task AssertGateRefusedAsync(
