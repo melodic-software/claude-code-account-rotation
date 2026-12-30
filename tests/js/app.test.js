@@ -2057,7 +2057,7 @@ test("canonical switches render with clear polarity and read-only labels", () =>
       name: "ANTHROPIC_PROVIDER_DISABLED",
       value: "false",
       toggleValue: "true",
-      kind: "circuit-breaker",
+      kind: "kill-switch",
     },
     { ...repoSwitch("octo/lanes", "true", "running"), kind: "safety-brake" },
   ];

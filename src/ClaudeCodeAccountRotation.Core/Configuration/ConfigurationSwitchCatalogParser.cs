@@ -40,7 +40,7 @@ internal static partial class ConfigurationSwitchCatalogParser
         "cost-gate",
         "capability-opt-in",
         "stage-opt-out",
-        "circuit-breaker",
+        "kill-switch",
     };
 
     public static Result<ConfigurationSwitchCatalog, string> Parse(string json)
