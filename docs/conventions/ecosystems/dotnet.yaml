@@ -3,7 +3,7 @@ requires:
   test-cmd:
     - name: Node.js
       probe: "command -v node"
-      hint: "install the version that .node-version names (https://nodejs.org)"
+      hint: "install the version that engines in package.json allows (https://nodejs.org)"
     - name: the Claude Code CLI
       probe: "command -v claude"
       hint: "https://code.claude.com/docs/en/setup"
@@ -15,4 +15,4 @@ gates:
     requires:
       - name: Node.js
         probe: "command -v node"
-        hint: "install the version that .node-version names (https://nodejs.org)"
+        hint: "install the version that engines in package.json allows (https://nodejs.org)"
