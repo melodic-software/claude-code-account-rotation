@@ -30,10 +30,10 @@ public sealed class GhApiReaderCatalogTests
         Answers reader = new(Result<JsonNode, GhApiFailure>.Success(File(Catalog)));
 
         Result<LaneCatalog, GhApiFailure> read = await reader.ReadLaneCatalogAsync(
-            new LaneCatalogSource("melodic-software/claude-code-plugins", ".github/lane-funding.json", "feat/lane-funding-catalog"),
+            new LaneCatalogSource("octo/lanes", ".github/lane-funding.json", "feat/lane-funding-catalog"),
             TestContext.Current.CancellationToken);
 
-        reader.Paths.ShouldBe(["repos/melodic-software/claude-code-plugins/contents/.github/lane-funding.json?ref=feat%2Flane-funding-catalog"]);
+        reader.Paths.ShouldBe(["repos/octo/lanes/contents/.github/lane-funding.json?ref=feat%2Flane-funding-catalog"]);
         read.Value.Organization.ShouldBe("octo");
         read.Value.Roles.Single().Prefix.ShouldBe("INTAKE");
     }

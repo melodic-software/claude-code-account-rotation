@@ -49,9 +49,9 @@ public sealed class LaneCatalogConfigurationTests : IDisposable
     public async Task TheCatalogNamesItsRepositoryPathAndRef()
     {
         Result<ClaudeCodeAccountRotationConfiguration, string> loaded = await _workspace.LoadAsync(
-            """{"laneCatalog": {"repository": " melodic-software/claude-code-plugins ", "path": ".github/lane-funding.json", "ref": "feat/lane-funding-catalog"}}""");
+            """{"laneCatalog": {"repository": " octo/lanes ", "path": ".github/lane-funding.json", "ref": "feat/lane-funding-catalog"}}""");
 
-        loaded.Value.LaneCatalog.ShouldBe(new LaneCatalogSource("melodic-software/claude-code-plugins", ".github/lane-funding.json", "feat/lane-funding-catalog"));
+        loaded.Value.LaneCatalog.ShouldBe(new LaneCatalogSource("octo/lanes", ".github/lane-funding.json", "feat/lane-funding-catalog"));
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public sealed class LaneCatalogConfigurationTests : IDisposable
         Validate(new LaneCatalogSource(repository, path, reference)).Error.ShouldContain("laneCatalog");
 
     [Theory]
-    [InlineData("melodic-software/claude-code-plugins", ".github/lane-funding.json", null)]
+    [InlineData("octo/lanes", ".github/lane-funding.json", null)]
     [InlineData("octo/lanes", "lane-funding.json", "feat/lane-funding-catalog")]
     [InlineData("octo/lanes", "a/b_c-d.json", "v2.5.0")]
     public void ACatalogSourceIsAccepted(string repository, string path, string? reference)
