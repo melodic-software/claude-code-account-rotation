@@ -66,7 +66,7 @@ jobs:
             text:
               *.md
               docs/**
-              tests/js/**
+              tests/**
               .github/workflows/_ci.yml
             repo-checks:
               eng/**
@@ -204,7 +204,7 @@ jobs:
         with:
           project: tests/ClaudeCodeAccountRotation.App.Tests/ClaudeCodeAccountRotation.App.Tests.csproj
           cache: "true"
-      - name: Test the text of documents and page script tests
+      - name: Test the text of documents and tests
         run: >-
           dotnet test --project tests/ClaudeCodeAccountRotation.App.Tests -c Release --no-build --minimum-expected-tests 2
           --filter-class "*.PublicHygieneContractTests" --filter-class "*.GlossaryTokenFamilyLoginContractTests"
