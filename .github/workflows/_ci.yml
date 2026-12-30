@@ -36,6 +36,7 @@ jobs:
             CI / Build And Test Linux
             CI / Build Windows
             CI / Test Windows
+            CI / Test Text
             CI / Check Repository
 
       - name: Detect relevant jobs
@@ -62,6 +63,11 @@ jobs:
               .github/workflows/pr-require-checks.yml
               .github/workflows/_ci.yml
               automation.json
+            text:
+              *.md
+              docs/**
+              tests/**
+              .github/workflows/_ci.yml
             repo-checks:
               eng/**
               hooks/**
@@ -177,6 +183,31 @@ jobs:
           CCAR_REQUIRE_REAL_CLI_TESTS: "1"
         run: |
           & tests/ClaudeCodeAccountRotation.App.Tests/bin/Release/net11.0/ClaudeCodeAccountRotation.App.Tests.exe -noLogo -namespace- ClaudeCodeAccountRotation.App.Tests.Adapters -namespace- ClaudeCodeAccountRotation.App.Tests.Switching -namespace- ClaudeCodeAccountRotation.App.Tests.Fleet -namespace- ClaudeCodeAccountRotation.App.Tests.Quota
+
+  test-text:
+    name: Test Text
+    needs: detect-changes
+    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"text":"false"') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch shared files
+        uses: melodic-software/ci-workflows/.github/actions/download-shared-files@main
+      - name: Build
+        uses: melodic-software/ci-workflows/.github/actions/dotnet-build@main
+        with:
+          project: tests/ClaudeCodeAccountRotation.App.Tests/ClaudeCodeAccountRotation.App.Tests.csproj
+          cache: "true"
+      - name: Test the text of documents and tests
+        run: >-
+          dotnet test --project tests/ClaudeCodeAccountRotation.App.Tests -c Release --no-build --minimum-expected-tests 2
+          --filter-class "*.PublicHygieneContractTests" --filter-class "*.GlossaryTokenFamilyLoginContractTests"
 
   check-repository:
     name: Check Repository

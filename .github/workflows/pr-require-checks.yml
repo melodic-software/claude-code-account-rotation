@@ -56,6 +56,7 @@ jobs:
                 "build-and-test": "code",
                 "build-windows": "code",
                 "test-windows": "code",
+                "test-text": "text",
                 "check-repository": "repo-checks"
               }
             }
