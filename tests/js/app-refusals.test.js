@@ -9,11 +9,7 @@ const {
 const { loadMod, WWWROOT, withFakeDom } = require("./fleet-test-harness.js");
 
 function jsonRes(body, status = 200) {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    text: async () => JSON.stringify(body),
-  };
+  return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(body) };
 }
 
 const BOOT_RESPONSES = {
@@ -54,12 +50,7 @@ function makeAppHarness(fetchHandler, confirmAnswers = []) {
     documentListeners: new Set(),
     api: null,
   };
-  const toastEl = {
-    hidden: true,
-    replaceChildren() {},
-    setAttribute() {},
-    textContent: "",
-  };
+  const toastEl = { hidden: true, replaceChildren() {}, setAttribute() {}, textContent: "" };
   const shellEl = { hidden: true };
   const doc = {
     hidden: false,
@@ -478,7 +469,8 @@ test("fleet view shortens 40-char build SHAs while preserving the full version i
   const fullVersion = "3.8.1+0123456789abcdef0123456789abcdef01234567";
   await withFakeDom(async () => {
     const mod = await loadMod("views/fleet-view.js");
-    const root = mod.createFleetView().render({
+    const view = mod.createFleetView();
+    const root = view.render({
       dashboard: {
         capturedAt: "2026-06-01T12:05:00Z",
         machineLabel: "Workstation",

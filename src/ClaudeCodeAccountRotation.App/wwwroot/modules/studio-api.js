@@ -151,11 +151,7 @@ function safeGet(api, path, opts) {
   }
   const req = opts ? api.send(path, "GET", null, opts) : api.send(path, "GET", null);
   return req
-    .then((res) => ({
-      ok: Boolean(res?.ok),
-      status: res?.status || 0,
-      data: res?.body,
-    }))
+    .then((res) => ({ ok: Boolean(res?.ok), status: res?.status || 0, data: res?.body }))
     .catch(() => ({ ok: false, status: 0 }));
 }
 
@@ -163,11 +159,9 @@ function safePut(api, path, body) {
   if (typeof api.send !== "function") {
     return Promise.resolve({ ok: false, status: 0 });
   }
-  return api.send(path, "PUT", body).catch((e) => ({
-    ok: false,
-    status: 0,
-    body: { error: String(e?.message || e) },
-  }));
+  return api
+    .send(path, "PUT", body)
+    .catch((e) => ({ ok: false, status: 0, body: { error: String(e?.message || e) } }));
 }
 
 async function clearApiKeyImpl(api, email, admin) {
@@ -362,20 +356,14 @@ function reportSettingsSaveOutcome(api, calls) {
   }
   if (failedCalls.every((item) => item.res?.status === HTTP_NOT_FOUND)) {
     api.showToast?.("Saved locally (server settings endpoint not enabled yet).", "ok");
-    return {
-      uiSaved: callSucceeded(uiCall, true),
-      policySaved: callSucceeded(policyCall, true),
-    };
+    return { uiSaved: callSucceeded(uiCall, true), policySaved: callSucceeded(policyCall, true) };
   }
   if (okCalls.length > 0) {
     api.showToast?.(
       `Saved ${okCalls.map((item) => item.label).join(" and ")}, but failed to save ${failedCalls.map(describeSettingsFailure).join(", ")}.`,
       "warn",
     );
-    return {
-      uiSaved: callSucceeded(uiCall, false),
-      policySaved: callSucceeded(policyCall, false),
-    };
+    return { uiSaved: callSucceeded(uiCall, false), policySaved: callSucceeded(policyCall, false) };
   }
   api.showToast?.(
     `Could not save settings: ${failedCalls.map(describeSettingsFailure).join(", ")}.`,
@@ -391,10 +379,7 @@ export function saveServerSettings(api, uiPrefs, policy) {
       calls.push({ label: "theme", res: await api.saveUiSettings(uiPrefs) });
     }
     if (policy != null && typeof api.saveAutomationSettings === "function") {
-      calls.push({
-        label: "policy",
-        res: await api.saveAutomationSettings(policy),
-      });
+      calls.push({ label: "policy", res: await api.saveAutomationSettings(policy) });
     }
     return reportSettingsSaveOutcome(api, calls);
   };

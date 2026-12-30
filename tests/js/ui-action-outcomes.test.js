@@ -82,11 +82,7 @@ async function firePeerActions(ok) {
   const [scope, target] = paired.findAll((node) => node.tagName === "SELECT");
   scope.dispatch("change");
   await clickButtonsSequentially(paired, ["Pause", "Unpair", "Switch", "Release"]);
-  return {
-    toasts: api.toasts,
-    reloads,
-    candidates: target.children.map((option) => option.value),
-  };
+  return { toasts: api.toasts, reloads, candidates: target.children.map((option) => option.value) };
 }
 
 test("fleet actions report their own success text, reload the config, and rank candidates", async () => {

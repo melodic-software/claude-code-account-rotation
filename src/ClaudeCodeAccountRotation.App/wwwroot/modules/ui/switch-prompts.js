@@ -151,14 +151,7 @@ export function buildSwitchPromptsSection(options) {
   list.dataset.scrollKey = "burn-switch-prompts-list";
   for (const prompt of prompts) {
     list.appendChild(
-      buildPromptRowItem({
-        prompt,
-        accounts,
-        dashboard,
-        at,
-        staleThresholdMinutes,
-        api,
-      }),
+      buildPromptRowItem({ prompt, accounts, dashboard, at, staleThresholdMinutes, api }),
     );
   }
   section.appendChild(list);

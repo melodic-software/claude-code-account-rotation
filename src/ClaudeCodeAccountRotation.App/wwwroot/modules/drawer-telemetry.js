@@ -196,13 +196,7 @@ export function buildActiveSubpanel(options) {
     });
   }
   if (subpanel === "quick-assign") {
-    return buildQuickAssignPanel({
-      account,
-      dashboard,
-      api,
-      onClose: onCloseSubpanel,
-      onRerender,
-    });
+    return buildQuickAssignPanel({ account, dashboard, api, onClose: onCloseSubpanel, onRerender });
   }
   return null;
 }

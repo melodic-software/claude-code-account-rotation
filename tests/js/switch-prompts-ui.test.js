@@ -171,9 +171,7 @@ test("switch-prompts ribbon shows 'Switch now to <name>' when live account is at
     const dashboard = makePromptDashboard([live, spare]);
 
     const calls = [];
-    const api = makeApiStub({
-      switchTo: (email) => calls.push(["switchTo", email]),
-    });
+    const api = makeApiStub({ switchTo: (email) => calls.push(["switchTo", email]) });
 
     const section = buildSwitchPromptsSection({ dashboard, sides: [], policy: null, api });
     assert.ok(section, "Switch prompts ribbon should render when live account is at limit");

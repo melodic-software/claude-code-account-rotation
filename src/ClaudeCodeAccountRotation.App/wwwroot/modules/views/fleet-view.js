@@ -194,15 +194,7 @@ function buildPeersCard({ sides, dashboard, policy, at, api, selectedLocalTarget
   const list = el("ul", "peer-list");
   for (const side of sides) {
     list.appendChild(
-      buildPeerRow({
-        side,
-        accounts,
-        dashboard,
-        policy,
-        at,
-        api,
-        selectedLocalTargets,
-      }),
+      buildPeerRow({ side, accounts, dashboard, policy, at, api, selectedLocalTargets }),
     );
   }
   peersCard.appendChild(list);
@@ -501,11 +493,7 @@ function readOptionalEndpoint(api, path, signal) {
   }
   const req = signal ? api.send(path, "GET", null, { signal }) : api.send(path, "GET", null);
   return req
-    .then((res) => ({
-      ok: Boolean(res?.ok),
-      status: res?.status || 0,
-      data: res?.body,
-    }))
+    .then((res) => ({ ok: Boolean(res?.ok), status: res?.status || 0, data: res?.body }))
     .catch(() => ({ ok: false, status: 0 }));
 }
 

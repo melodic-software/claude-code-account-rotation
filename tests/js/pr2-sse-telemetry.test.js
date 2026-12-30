@@ -193,11 +193,7 @@ function bootAppInSandbox(fetchHandler) {
     __capture: readyResolve,
   };
   vm.runInNewContext(code, context);
-  return {
-    ready: () => readyPromise,
-    intervals,
-    fetchCalls,
-  };
+  return { ready: () => readyPromise, intervals, fetchCalls };
 }
 
 function parseServerEventTypes() {
@@ -338,10 +334,7 @@ test("app.js skips /api/sides when embedded, sanitizes X-CCAR-Action without lea
   });
 
   const rt = await sandbox.ready();
-  rt.api.setHooks({
-    onDashboard() {},
-    onToast: (text, kind) => toasts.push({ text, kind }),
-  });
+  rt.api.setHooks({ onDashboard() {}, onToast: (text, kind) => toasts.push({ text, kind }) });
   assert.deepEqual(JSON.parse(JSON.stringify(rt.initialSides)), embeddedSides);
   assert.equal(sandbox.fetchCalls.filter((c) => c.url === "/api/sides").length, 0);
 

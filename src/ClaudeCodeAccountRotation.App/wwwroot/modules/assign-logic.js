@@ -21,9 +21,7 @@ export function refused(body) {
 
 export function costSettingsBody(autoReload, extraUsage, email) {
   if (!autoReload || !extraUsage) {
-    return {
-      error: `Answer both: is auto-reload off, and is extra usage off, for ${email}?`,
-    };
+    return { error: `Answer both: is auto-reload off, and is extra usage off, for ${email}?` };
   }
   if (autoReload === "on" || extraUsage === "on") {
     return {
@@ -64,10 +62,7 @@ export function ciTokenBadge(roster) {
 export function apiKeyBadge(roster) {
   const setOn = roster?.consoleApiKeySetOn;
   return setOn
-    ? {
-        text: "API key",
-        title: `Console API key stored in this machine's OS store on ${setOn}.`,
-      }
+    ? { text: "API key", title: `Console API key stored in this machine's OS store on ${setOn}.` }
     : null;
 }
 
@@ -193,10 +188,7 @@ export function jobSummary(job) {
   if (job.failedRows) {
     return { text: `${job.failedRows} of ${count} role changes failed.`, tone: "warn" };
   }
-  return {
-    text: `Applied ${pluralize(count, "role change")}.`,
-    tone: "ok",
-  };
+  return { text: `Applied ${pluralize(count, "role change")}.`, tone: "ok" };
 }
 
 export function seedValue(accounts, last, liveHolders, guard) {
@@ -302,10 +294,7 @@ export function assignGroups(roles) {
     for (const keyed of [true, false]) {
       const indexes = collectGroupIndexes(list, where, keyed);
       if (indexes.length) {
-        groups.push({
-          title: `${prefix}${keyed ? "Token + key" : "Token only"}`,
-          indexes,
-        });
+        groups.push({ title: `${prefix}${keyed ? "Token + key" : "Token only"}`, indexes });
       }
     }
   }

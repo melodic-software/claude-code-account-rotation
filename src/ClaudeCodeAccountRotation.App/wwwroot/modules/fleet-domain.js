@@ -234,11 +234,7 @@ export function fleetSyncSummary(dashboard, at) {
   }
   const activePeers = peers.filter((peer) => !peer.paused);
   if (activePeers.length === 0) {
-    return {
-      tone: "muted",
-      label: "Peer sync paused",
-      title: "All paired machines are paused",
-    };
+    return { tone: "muted", label: "Peer sync paused", title: "All paired machines are paused" };
   }
   const onlinePeers = activePeers.filter((peer) => peer.online);
   const offlinePeers = activePeers.filter((peer) => !peer.online);
