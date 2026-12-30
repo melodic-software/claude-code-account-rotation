@@ -12,6 +12,7 @@ workflows:
         - 'melodic-software/ci-workflows@main'
     '.github/workflows/maintenance-scan-codeql.yml': []
     '.github/workflows/on-ad-hoc-agent.yml': []
+    '.github/workflows/on-automation-event.yml': []
     '.github/workflows/on-command-label.yml': []
     '.github/workflows/on-gardening-schedule.yml': []
     '.github/workflows/on-issue-triage.yml': []
@@ -73,7 +74,7 @@ dependencies:
         repo_id: 192625955
     'melodic-software/ci-workflows@main':
         ref: 'main'
-        commit: 'sha1-f61bc3030196fabb71820c047b25eba38a7a61f5'
+        commit: 'sha1-9c3883fc4d3b93ed31808af3a314e80212360397'
         owner_id: 58273638
         repo_id: 1277198087
         uses:
