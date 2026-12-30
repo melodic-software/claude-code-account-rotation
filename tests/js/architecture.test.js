@@ -207,6 +207,7 @@ test("wwwroot JS and CSS files block reintroducing removed rejected glossary ide
     /\blineage\b/i,
     /sessionLogin/i,
     /\bsession-login\b/i,
+    /funding[-_ ]?role/i,
     /\blaneTitleOf\b/,
     /\breleaseLane\b/,
     /\bswitchLane\b/,
