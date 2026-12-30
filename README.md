@@ -275,7 +275,8 @@ The assets are `claude-code-account-rotation-win-x64.exe` (the Windows leader),
 `claude-code-account-rotation-linux-x64` and `claude-code-account-rotation-linux-arm64`
 (the Linux binaries, including the follower the WSL side runs),
 `claude-code-account-rotation-follower-log` (the wrapper the leader starts in its
-place), `SHA256SUMS`, and `config.template.json` (the template the executable embeds).
+place), `claude-code-account-rotation-leader-bridge.mjs` ([for MCP clients in WSL](#automation-api-cli-mcp-and-observability)),
+`SHA256SUMS`, and `config.template.json` (the template the executable embeds).
 
 Check each binary against the digest `SHA256SUMS` lists for it. A release download does not keep
 the executable bit, so on Linux run `chmod +x` on the matching Linux binary
@@ -894,6 +895,11 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   `CCAR_INSTANCE_FILE`, `leaderInstanceFile` in the config, `<appDataDirectory>/instance.url`.
   Point a follower at its leader's file and keep that file private, because it holds a bearer
   token. A missing or invalid file is an error. Sandbox commands ignore the environment variable.
+- **MCP client in WSL:** `node claude-code-account-rotation-leader-bridge.mjs mcp` starts the Windows leader's
+  program instead of the local one. It finds the Windows home folder from `leaderInstanceFile` or `mailbox` in
+  the follower's config, when they are in their default places, and otherwise starts the local program. While an
+  installer replaces the Windows program, a file `upgrade-in-progress` in the leader's app data directory
+  delays the start, for at most 3 minutes from the time of that file.
 - **Exit codes:** `0` success, `1` runtime or HTTP failure, `2` unknown option or invalid flag.
   Errors and notices go to `stderr`, so `stdout` stays clean for `jq` and JSON-RPC.
 - **MCP writes are off by default:** `switch_side` needs `localAutomation.allowMcpLocalSwitch`,

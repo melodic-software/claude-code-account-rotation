@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-30
+
+### Added
+
+- **Leader bridge for MCP clients in WSL:** the release now has `claude-code-account-rotation-leader-bridge.mjs`, a
+  Node.js script that starts the Windows leader's program from WSL, or the local one when there is no such leader, and
+  waits while an installer replaces it.
+
 ## [4.1.0] - 2026-12-29
 
 ### Added

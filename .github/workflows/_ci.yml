@@ -65,6 +65,7 @@ jobs:
             repo-checks:
               eng/**
               hooks/**
+              src/ClaudeCodeAccountRotation.App/leader-bridge.mjs
               src/ClaudeCodeAccountRotation.App/wwwroot/**
               tests/js/**
               CHANGELOG.md

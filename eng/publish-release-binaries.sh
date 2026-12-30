@@ -53,3 +53,4 @@ cp publish/linux-arm64/claude-code-account-rotation dist/claude-code-account-rot
 cp publish/win-x64/claude-code-account-rotation.exe dist/claude-code-account-rotation-win-x64.exe
 cp src/ClaudeCodeAccountRotation.App/config.template.json dist/config.template.json
 cp src/ClaudeCodeAccountRotation.App/follower-log dist/claude-code-account-rotation-follower-log
+cp src/ClaudeCodeAccountRotation.App/leader-bridge.mjs dist/claude-code-account-rotation-leader-bridge.mjs

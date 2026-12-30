@@ -16,5 +16,9 @@
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src/ClaudeCodeAccountRotation.App/wwwroot/**/*.js", "eng/verify-live.mjs"]
+  "include": [
+    "src/ClaudeCodeAccountRotation.App/wwwroot/**/*.js",
+    "src/ClaudeCodeAccountRotation.App/leader-bridge.mjs",
+    "eng/verify-live.mjs"
+  ]
 }
