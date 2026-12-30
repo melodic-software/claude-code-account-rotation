@@ -13,3 +13,9 @@ One leader evaluates usage and switches accounts only with operator approval for
 
 - Default out-of-the-box behavior stays 100% manual; opting in requires explicit config flags and accepts the updated `README.md` Posture.
 - Persisted `localAutomation`, extended `ciAutomation`, `leaderInstanceFile`, escalation event names, and MCP tool gates become versioned one-way-door contracts.
+
+## Confirmation
+
+- Default-off bounds: [`NewOptionsConfigurationTests.cs`](../../tests/ClaudeCodeAccountRotation.App.Tests/Configuration/NewOptionsConfigurationTests.cs), [`PostureContractTests.cs`](../../tests/ClaudeCodeAccountRotation.App.Tests/PostureContractTests.cs).
+- Rotation policy: [`ProactiveRotationPolicyTests.cs`](../../tests/ClaudeCodeAccountRotation.Core.Tests/ProactiveRotationPolicyTests.cs), [`LocalAutoRotatorTests.cs`](../../tests/ClaudeCodeAccountRotation.App.Tests/Switching/LocalAutoRotatorTests.cs), [`ProactiveCiFailoverTests.cs`](../../tests/ClaudeCodeAccountRotation.App.Tests/Accounts/ProactiveCiFailoverTests.cs).
+- Active refresh and MCP allowlist: [`ActiveUsageRefreshLoopTests.cs`](../../tests/ClaudeCodeAccountRotation.App.Tests/Quota/ActiveUsageRefreshLoopTests.cs), [`AutomationSettingsTests.cs`](../../tests/ClaudeCodeAccountRotation.App.Tests/Endpoints/AutomationSettingsTests.cs).

@@ -301,20 +301,20 @@ internal sealed class McpStdioServer(
     [
         ToolDef(
             "get_status",
-            "Returns compact high-signal fleet status (active sides, peers, alerts, burnNow, stale accounts, nextCiPick, 7d attribution). Pass machine to query a remote peer on demand.",
+            "Compact fleet status (active sides, peers, alerts, burnNow, stale accounts, nextCiPick, 7d attribution).",
             new JsonObject
             {
                 ["type"] = "object",
                 ["properties"] = new JsonObject
                 {
-                    ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Optional machine id (local or peer id) to query on demand." },
-                    ["ifNoneMatch"] = new JsonObject { ["type"] = "string", ["description"] = "Optional ETag for 304 Not Modified conditional check." },
+                    ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Local or peer machine id." },
+                    ["ifNoneMatch"] = new JsonObject { ["type"] = "string", ["description"] = "ETag for 304 Not Modified." },
                 },
             },
             annotations: ReadOnlyAnnotations()),
         ToolDef(
             "get_burn_plan",
-            "Returns the authoritative burn-order queue plus disjoint local and CI account recommendations.",
+            "Burn-order queue plus disjoint local and CI account recommendations.",
             new JsonObject
             {
                 ["type"] = "object",
@@ -323,7 +323,7 @@ internal sealed class McpStdioServer(
             annotations: ReadOnlyAnnotations()),
         ToolDef(
             "get_telemetry",
-            "Reads one loopback observability stream: diagnostics (warnings/errors/409 refusals, log retention, health; optional machine), actions (operator action ring buffer), traces (in-process OTel spans), logs (rolling JSONL log entries), events (SSE event ring buffer), or ui_snapshot (latest browser UI telemetry).",
+            "Reads one loopback observability stream (diagnostics, actions, traces, logs, events, or ui_snapshot).",
             new JsonObject
             {
                 ["type"] = "object",
@@ -334,28 +334,27 @@ internal sealed class McpStdioServer(
                     {
                         ["type"] = "string",
                         ["enum"] = new JsonArray([.. _telemetryStreams.Select(static s => (JsonNode)s)]),
-                        ["description"] = "Telemetry stream to read: diagnostics, actions, traces, logs, events, or ui_snapshot.",
                     },
-                    ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Maximum entries to return (applies to diagnostics, actions, traces, logs, events)." },
-                    ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Optional machine id (local or peer id) to query on demand (diagnostics stream)." },
-                    ["traceId"] = new JsonObject { ["type"] = "string", ["description"] = "Optional W3C traceId filter (actions, traces, logs streams)." },
-                    ["level"] = new JsonObject { ["type"] = "string", ["description"] = "Optional exact log level filter: trace, debug, info, warning, error, critical (logs stream)." },
-                    ["minLevel"] = new JsonObject { ["type"] = "string", ["description"] = "Optional minimum log severity threshold: trace, debug, info, warning, error, critical (logs stream)." },
-                    ["category"] = new JsonObject { ["type"] = "string", ["description"] = "Optional logger category substring filter (logs stream)." },
+                    ["limit"] = new JsonObject { ["type"] = "integer", ["description"] = "Max entries (all streams except ui_snapshot)." },
+                    ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Local or peer machine id (diagnostics)." },
+                    ["traceId"] = new JsonObject { ["type"] = "string", ["description"] = "W3C traceId filter (actions, traces, logs)." },
+                    ["level"] = new JsonObject { ["type"] = "string", ["description"] = "Exact log level: trace|debug|info|warning|error|critical (logs)." },
+                    ["minLevel"] = new JsonObject { ["type"] = "string", ["description"] = "Minimum log level: trace|debug|info|warning|error|critical (logs)." },
+                    ["category"] = new JsonObject { ["type"] = "string", ["description"] = "Logger category substring filter (logs)." },
                 },
             },
             annotations: ReadOnlyAnnotations()),
         ToolDef(
             "refresh_account",
-            "Triggers a budget-safe quota refresh for one account, one machine, or all accounts.",
+            "Budget-safe quota refresh for one account, one machine, or all accounts.",
             new JsonObject
             {
                 ["type"] = "object",
                 ["properties"] = new JsonObject
                 {
-                    ["email"] = new JsonObject { ["type"] = "string", ["description"] = "Optional account email to refresh." },
-                    ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Optional machine id (local or peer id)." },
-                    ["wait"] = new JsonObject { ["type"] = "boolean", ["description"] = "Wait up to 45s for the refresh pass to finish." },
+                    ["email"] = new JsonObject { ["type"] = "string", ["description"] = "Account email to refresh." },
+                    ["machine"] = new JsonObject { ["type"] = "string", ["description"] = "Local or peer machine id." },
+                    ["wait"] = new JsonObject { ["type"] = "boolean", ["description"] = "Wait up to 45s for completion." },
                 },
             },
             annotations: new JsonObject
@@ -367,7 +366,7 @@ internal sealed class McpStdioServer(
             }),
         ToolDef(
             "smart_rotate_ci",
-            "Previews (dryRun=true by default) or rotates exhausted/named CI roles to the next eligible non-local burn-order account. Non-dry-run MCP writes require ciAutomation.allowMcpSmartRotate=true.",
+            "Preview or rotate exhausted/named CI roles to the next eligible burn-order account. Execution requires ciAutomation.allowMcpSmartRotate.",
             new JsonObject
             {
                 ["type"] = "object",
@@ -377,12 +376,12 @@ internal sealed class McpStdioServer(
                     {
                         ["type"] = "array",
                         ["items"] = new JsonObject { ["type"] = "string" },
-                        ["description"] = "Optional CI role prefixes to rotate.",
+                        ["description"] = "CI role prefixes to rotate.",
                     },
-                    ["dryRun"] = new JsonObject { ["type"] = "boolean", ["description"] = "Preview planned rotation without writing secrets (defaults to true for MCP calls)." },
-                    ["avoidLiveHolders"] = new JsonObject { ["type"] = "boolean", ["description"] = "Avoid accounts currently live on any online side (default true)." },
-                    ["requeueFailedRuns"] = new JsonObject { ["type"] = "boolean", ["description"] = "Requeue recently failed rate-limit GitHub Actions runs after rotation." },
-                    ["force"] = new JsonObject { ["type"] = "boolean", ["description"] = "Rotate even when below threshold." },
+                    ["dryRun"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                    ["avoidLiveHolders"] = new JsonObject { ["type"] = "boolean", ["description"] = "Avoid accounts live on any online side. Defaults to ciAutomation.avoidLocalLiveHolders." },
+                    ["requeueFailedRuns"] = new JsonObject { ["type"] = "boolean", ["description"] = "Requeue recent rate-limit failed Actions runs." },
+                    ["force"] = new JsonObject { ["type"] = "boolean", ["description"] = "Rotate even below threshold." },
                 },
             },
             annotations: WriteAnnotations(),

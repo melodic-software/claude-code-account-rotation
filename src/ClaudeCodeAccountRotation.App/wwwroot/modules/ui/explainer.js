@@ -137,7 +137,7 @@ export function buildMatrixLegendExplainer(options = {}) {
     lines: [
       "\u2713 Active: account is currently live on that side.",
       "\u2199 Peer handoff: pulls a parked token family from another machine before switching.",
-      "+ Add token family: sign in again to add a concurrent session family.",
+      "+ Add token family: sign in again to add another token family.",
       "Click an active secondary or remote side to release it back to the parked store.",
     ],
   });
