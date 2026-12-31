@@ -134,12 +134,7 @@ export function resolveLaunchTarget({
   if (platform === "win32") {
     const winHome = env.USERPROFILE || homeDir;
     const localAppData = env.LOCALAPPDATA || pathApi.join(winHome, "AppData", "Local");
-    return windowsTarget({
-      winHome,
-      localAppData,
-      usePollFallback: false,
-      pathApi,
-    });
+    return windowsTarget({ winHome, localAppData, usePollFallback: false, pathApi });
   }
 
   const localTarget = {
@@ -246,14 +241,9 @@ export function waitForUpgradeClear(
 
 async function main() {
   const target = resolveLaunchTarget();
-  await waitForUpgradeClear(target.marker, {
-    usePollFallback: target.usePollFallback,
-  });
+  await waitForUpgradeClear(target.marker, { usePollFallback: target.usePollFallback });
 
-  const child = spawn(target.exe, process.argv.slice(2), {
-    stdio: "inherit",
-    windowsHide: true,
-  });
+  const child = spawn(target.exe, process.argv.slice(2), { stdio: "inherit", windowsHide: true });
 
   const forwardSignal = (signal) => {
     if (!child.killed) {
