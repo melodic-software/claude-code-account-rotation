@@ -30,17 +30,9 @@ function makeHome(t) {
   ]) {
     const binary = path.join(root, ".local/bin", name);
     fs.mkdirSync(path.dirname(binary), { recursive: true });
-    fs.writeFileSync(binary, `#!/bin/sh\necho "${label} $1"\n`, {
-      mode: 0o700,
-    });
+    fs.writeFileSync(binary, `#!/bin/sh\necho "${label} $1"\n`, { mode: 0o700 });
   }
-  return {
-    home,
-    windows,
-    project,
-    config,
-    marker: path.join(appData, "upgrade-in-progress"),
-  };
+  return { home, windows, project, config, marker: path.join(appData, "upgrade-in-progress") };
 }
 
 async function launch({ home, project }) {
@@ -72,15 +64,9 @@ for (const [key, value] of [
     const home = makeHome(t);
     fs.writeFileSync(
       home.config,
-      JSON.stringify({
-        role: "follower",
-        [key]: path.join(home.windows, value),
-      }),
+      JSON.stringify({ role: "follower", [key]: path.join(home.windows, value) }),
     );
-    assert.deepEqual(await launch(home), {
-      stdout: "windows mcp\n",
-      stderr: "",
-    });
+    assert.deepEqual(await launch(home), { stdout: "windows mcp\n", stderr: "" });
   });
 }
 
@@ -233,10 +219,7 @@ test("on Windows the leader binary and its marker come from the user profile", a
   assert.deepEqual(
     resolveLaunchTarget({
       platform: "win32",
-      env: {
-        USERPROFILE: "C:\\Users\\Alice",
-        LOCALAPPDATA: "C:\\Users\\Alice\\AppData\\Local",
-      },
+      env: { USERPROFILE: "C:\\Users\\Alice", LOCALAPPDATA: "C:\\Users\\Alice\\AppData\\Local" },
       isWsl: false,
     }),
     {
