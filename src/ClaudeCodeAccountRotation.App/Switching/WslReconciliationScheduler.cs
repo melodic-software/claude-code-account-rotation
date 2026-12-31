@@ -109,6 +109,13 @@ internal sealed partial class WslReconciliationScheduler : IDisposable
         }
     }
 
+    // A run past its commit point ignores cancellation and still writes here and on the peer, so the host waits for it.
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        Dispose();
+        return CurrentRun.WaitAsync(cancellationToken);
+    }
+
     public void Dispose()
     {
         lock (_lock)
