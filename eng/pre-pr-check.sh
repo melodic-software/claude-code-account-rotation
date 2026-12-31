@@ -7,7 +7,6 @@ cd "$repo_root"
 node --test tests/js/*.test.js
 
 if [[ -x node_modules/.bin/tsc ]]; then
-  # tsconfig.json extends a fetched file.
   standards="${STANDARDS_DIR:-$(git rev-parse --git-path info/lefthook-remotes/standards-main)}"
   node "$standards/components/shared-files/fetch-shared-files.mjs"
   ./node_modules/.bin/tsc --noEmit
