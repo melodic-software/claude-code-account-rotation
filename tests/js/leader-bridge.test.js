@@ -4,7 +4,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFile } = require("node:child_process");
-const { once } = require("node:events");
+const { EventEmitter, once } = require("node:events");
+const { setImmediate: nextTurn } = require("node:timers/promises");
 
 const APP = "claude-code-account-rotation";
 const BRIDGE = path.resolve(__dirname, "../../src/ClaudeCodeAccountRotation.App/leader-bridge.mjs");
@@ -239,4 +240,16 @@ test("the wait ends on the file event, without polling", async (t) => {
   setTimeout(() => fs.rmSync(marker), 100);
   await wait;
   assert.equal(fs.existsSync(marker), false);
+});
+
+test("the wait ends when the marker goes away just before the watcher starts", async (t) => {
+  const { waitForUpgradeClear } = await loadBridge();
+  const { marker } = makeHome(t);
+  fs.writeFileSync(marker, "");
+  t.mock.method(fs, "watch", () => {
+    fs.rmSync(marker);
+    return Object.assign(new EventEmitter(), { close() {} });
+  });
+  const cleared = waitForUpgradeClear(marker, { maxWaitMs: 1000 }).then(() => "cleared");
+  assert.equal(await Promise.race([cleared, nextTurn("still waiting")]), "cleared");
 });

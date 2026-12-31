@@ -68,7 +68,6 @@ function blankOutsideStrings(text, pattern) {
   );
 }
 
-// Why: the application accepts comments and trailing commas in this file, and JSON.parse accepts neither.
 function parseConfig(raw) {
   const uncommented = blankOutsideStrings(raw, /\/\/[^\r\n]*|\/\*[\s\S]*?\*\//u);
   const cfg = JSON.parse(blankOutsideStrings(uncommented, /,(?=\s*[\]}])/u));
@@ -104,7 +103,6 @@ function resolveLeaderTarget(cfg, pathApi) {
       usePollFallback: true,
       pathApi,
     });
-    // Why: an installer takes the old program away before it puts the new one in place.
     if (isFile(target.exe) || isFreshMarker(target.marker, MAX_WAIT_MS)) {
       return target;
     }
@@ -234,7 +232,6 @@ export function waitForUpgradeClear(
       pollTimer = setInterval(check, WSL_FALLBACK_POLL_MS);
     }
 
-    // Why: the marker can go away between the first read and the start of the watcher.
     check();
   });
 }

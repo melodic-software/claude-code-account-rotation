@@ -8,7 +8,6 @@
     <EmbeddedResource Include="../../.shared-files/standards/components/configuration-switches/switches.json" LogicalName="ClaudeCodeAccountRotation.Core.Configuration.switches.json" />
   </ItemGroup>
 
-  <!-- Invariant: a build in a clone never embeds a missing or older switch list; in CI a workflow step fetches it. -->
   <Target Name="FetchSharedFiles" BeforeTargets="PrepareForBuild" Condition="'$(CI)' != 'true' and '$(DesignTimeBuild)' != 'true' and Exists('$(MSBuildThisFileDirectory)../../.git')">
     <Exec Command="git rev-parse --path-format=absolute --git-path info/lefthook-remotes/standards-main" Condition="'$(STANDARDS_DIR)' == ''" WorkingDirectory="$(MSBuildThisFileDirectory)../.." ConsoleToMSBuild="true" StandardOutputImportance="low">
       <Output TaskParameter="ConsoleOutput" PropertyName="STANDARDS_DIR" />

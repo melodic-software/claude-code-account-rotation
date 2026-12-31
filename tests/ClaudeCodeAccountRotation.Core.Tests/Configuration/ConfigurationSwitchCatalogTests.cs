@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using ClaudeCodeAccountRotation.Core.Configuration;
 
 namespace ClaudeCodeAccountRotation.Core.Tests.Configuration;
@@ -41,6 +42,21 @@ public sealed partial class ConfigurationSwitchCatalogTests
     [InlineData("Environment.SetEnvironmentVariable(\"OTEL_SDK_DISABLED\", \"true\")", null)]
     public void SwitchNamesAreFoundExceptInEnvironmentVariableAccess(string source, string? expected) =>
         SwitchNamesIn(source).ShouldBe(expected is null ? [] : [expected]);
+
+    [Fact]
+    public void ABuildInACloneFetchesTheSwitchListBeforeEmbeddingIt()
+    {
+        var project = XDocument.Load(Path.Combine(LocateRepositoryRoot(), "src", "ClaudeCodeAccountRotation.Core", "ClaudeCodeAccountRotation.Core.csproj"));
+
+        XElement fetch = project.Descendants("Target")
+            .Where(static target => target.Elements("Exec").Any(static exec => ((string?)exec.Attribute("Command"))?.Contains("fetch-shared-files.mjs", StringComparison.Ordinal) == true))
+            .ShouldHaveSingleItem("Without this target, a build in a clone embeds a missing switch list, or one older than shared-files.json records.");
+
+        ((string?)fetch.Attribute("BeforeTargets")).ShouldBe("PrepareForBuild");
+        ((string?)fetch.Attribute("Condition")).ShouldBe(
+            "'$(CI)' != 'true' and '$(DesignTimeBuild)' != 'true' and Exists('$(MSBuildThisFileDirectory)../../.git')",
+            "Only CI, where a workflow step fetches the list, a design-time build and a folder that is no clone may skip the fetch.");
+    }
 
     private static readonly char[] _pathSeparators = ['/', '\\'];
 
