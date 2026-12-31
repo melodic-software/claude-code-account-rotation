@@ -3,8 +3,6 @@ using Microsoft.Extensions.Hosting;
 
 namespace ClaudeCodeAccountRotation.App.Hosting;
 
-// Ends the work a request started and nobody awaits before the host ends. It holds stop callbacks only,
-// so this hosted service reaches no switching service.
 internal sealed class DetachedWorkDrain : IHostedService
 {
     private readonly ConcurrentQueue<Func<CancellationToken, Task>> _stops = new();
