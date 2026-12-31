@@ -935,8 +935,9 @@ The older files `rate-limits/rate-limits.json` and `statusline/rate-limits.json`
 
 Requires the .NET SDK pinned in `global.json`. `lefthook install` sets up the git hooks that the
 [standards hook setup](https://github.com/melodic-software/standards/blob/main/components/lefthook/README.md) describes. The
-build needs them and Node: it fetches the switch list that `shared-files.json` records, with the
-tool in the checkout that Lefthook keeps.
+build needs them and Node: it fetches the files that `shared-files.json` records, with the
+tool in the checkout that Lefthook keeps. `tsc` extends one of those files, so build or run
+`eng/pre-pr-check.sh` once before running `tsc` by hand.
 
 ```bash
 dotnet restore --locked-mode

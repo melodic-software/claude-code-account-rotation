@@ -529,7 +529,7 @@ export async function verifyLiveInstance({
       baseUrl = parsedFile.url;
     }
     if (!resolvedToken) {
-      resolvedToken = parsedFile.token;
+      resolvedToken = parsedFile.token ?? null;
     }
   }
 

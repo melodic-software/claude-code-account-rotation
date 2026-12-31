@@ -292,7 +292,7 @@
 
   function sanitizeRoutePath(path) {
     return String(path || "")
-      .split("?")[0]
+      .replace(/\?.*/s, "")
       .replace(/\/(?:api\/)?accounts\/[^/]+/gi, (m) =>
         m.toLowerCase().startsWith("/api/") ? "/api/accounts/:account" : "/accounts/:account",
       )
@@ -316,7 +316,7 @@
       return clampAction(`${verb} ${sanitizeRoutePath(path)}`.trim()) || "request";
     }
     const route = /^(GET|POST|PUT|PATCH|DELETE|HEAD)[:\s]+(\/.*)$/i.exec(raw);
-    if (route) return clampAction(`${route[1].toUpperCase()} ${sanitizeRoutePath(route[2])}`);
+    if (route) return clampAction(`${route[1]?.toUpperCase()} ${sanitizeRoutePath(route[2])}`);
     const colon = raw.indexOf(":");
     if (colon > 0) return sanitizeColonAction(raw, colon);
     return /(@|%40|[\\/]|[^ -~])/i.test(raw)
