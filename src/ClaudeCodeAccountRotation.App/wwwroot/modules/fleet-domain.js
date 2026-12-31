@@ -28,7 +28,7 @@ export { isOnlineHolder, peerMachineId, sameEmail, shortSideLabel };
 export function shortVersion(version) {
   const text = String(version || "").trim();
   const match = BUILD_SHA_PATTERN.exec(text);
-  return match ? `${match[1]}+${match[2].slice(0, SHORT_SHA_LENGTH)}` : text;
+  return match ? `${match[1]}+${match[2]?.slice(0, SHORT_SHA_LENGTH)}` : text;
 }
 
 export function localMachineLabel(dashboard) {

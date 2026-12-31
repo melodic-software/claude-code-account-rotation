@@ -121,13 +121,15 @@ export function buildMachineFilterControl(dashboard, state, onStateChange) {
 }
 
 export function buildStatusChips(state, counts, onStateChange) {
-  const choices = [
+  /** @type {[string, string][]} */
+  const statuses = [
     ["all", "All"],
     ["usable", "Usable"],
     ["attention", "Needs attention"],
     ["spent", "Spent"],
     ["paused", "Paused"],
-  ].map(([value, label]) => [value, `${label} (${counts[value] ?? 0})`]);
+  ];
+  const choices = statuses.map(([value, label]) => [value, `${label} (${counts[value] ?? 0})`]);
   return appendFilterChips(el("div", "chip-group"), choices, state.statusFilter, (statusFilter) =>
     onStateChange({ statusFilter, page: 1 }),
   );
@@ -142,6 +144,7 @@ function appendDisplayToggles(options) {
   group.setAttribute("role", "group");
   group.setAttribute("aria-labelledby", headingId);
   const hasPeers = (dashboard?.remotePeers || []).length > 0;
+  /** @type {[string, string, string][]} */
   const toggles = [
     ["group", "Group by standing", ""],
     ["showHolder", "Show holder badges", "mobile-only-toggle"],

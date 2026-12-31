@@ -4,7 +4,10 @@
       "repository": "https://github.com/melodic-software/standards",
       "commit": "ffbf9ed85a83bfa8b1d5bf7d4bb56f7b3e5ba276",
       "to": ".shared-files/standards",
-      "paths": ["components/configuration-switches/switches.json"]
+      "paths": [
+        "components/configuration-switches/switches.json",
+        "components/tsconfig/tsconfig.json"
+      ]
     }
   ]
 }

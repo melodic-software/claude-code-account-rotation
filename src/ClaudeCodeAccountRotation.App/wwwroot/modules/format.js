@@ -150,7 +150,7 @@ export function shortSideLabel(name) {
   }
   const prefixed = SIDE_PREFIX_PATTERN.exec(clean);
   if (prefixed) {
-    const stem = prefixed[1].trim();
+    const stem = prefixed[1]?.trim();
     if (stem) {
       const stemKnown = SHORT_SIDE_LABELS[stem.toLowerCase()];
       if (stemKnown) {

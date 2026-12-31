@@ -250,6 +250,7 @@ jobs:
           .npmrc
           package.json
           package-lock.json
+          shared-files.json
           tsconfig.json
           .github/workflows/pr-require-checks.yml
           .github/workflows/_ci.yml

@@ -86,9 +86,9 @@ export function normalizeOldCredentialPath(rawPath) {
   const normalized = String(rawPath || "")
     .replace(/\\/g, "/")
     .trim();
-  const match = RELATIVE_AREA_PATTERN.exec(normalized);
-  if (match) {
-    return match[1]
+  const area = RELATIVE_AREA_PATTERN.exec(normalized)?.[1];
+  if (area) {
+    return area
       .replace(/^quarantine\//i, "quarantine/")
       .replace(/^recovery\/stale\//i, "recovery/stale/");
   }

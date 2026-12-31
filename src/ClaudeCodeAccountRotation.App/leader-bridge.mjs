@@ -269,8 +269,8 @@ async function main() {
   });
 }
 
-const isEntrypoint =
-  Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+const entryPath = process.argv[1];
+const isEntrypoint = !!entryPath && import.meta.url === pathToFileURL(path.resolve(entryPath)).href;
 
 if (isEntrypoint) {
   await main();
