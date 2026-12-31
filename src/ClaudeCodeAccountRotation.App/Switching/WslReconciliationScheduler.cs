@@ -109,6 +109,12 @@ internal sealed partial class WslReconciliationScheduler : IDisposable
         }
     }
 
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        Dispose();
+        return CurrentRun.WaitAsync(cancellationToken);
+    }
+
     public void Dispose()
     {
         lock (_lock)

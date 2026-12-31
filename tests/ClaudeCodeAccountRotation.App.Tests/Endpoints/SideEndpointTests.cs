@@ -38,6 +38,12 @@ public sealed class SideEndpointTests
 
         public string? OfflineFrom { get; set; }
 
+        public string? HoldOn { get; set; }
+
+        public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public List<(string Route, HttpStatusCode Status, bool SentOrigin, bool SentHeader)> Sent { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -46,6 +52,12 @@ public sealed class SideEndpointTests
             if (OfflineFrom is string route && request.RequestUri!.AbsolutePath == route)
             {
                 Offline = true;
+            }
+
+            if (HoldOn is string held && request.RequestUri!.AbsolutePath == held)
+            {
+                Held.TrySetResult();
+                await Release.Task.WaitAsync(TimeSpan.FromMinutes(1), CancellationToken.None);
             }
 
             if (Offline)
@@ -300,6 +312,29 @@ public sealed class SideEndpointTests
         }
 
         card["usage"]!["source"].ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task StoppingTheLeaderWaitsForTheHandOffAPollStarted()
+    {
+        await using FollowerAppFactory follower = new();
+        PeerLink link = new() { OfflineFrom = "/api/import/commit" };
+        await using AppFactory leader = LeaderOver(follower, link);
+        await SeedHandOffAsync(follower, leader);
+        using HttpClient client = leader.CreateMutatingClient();
+        (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).IsSuccessStatusCode.ShouldBeFalse();
+        link.Offline = false;
+        link.OfflineFrom = null;
+        link.HoldOn = "/api/import/commit";
+        await DashboardAsync(client);
+        await link.Held.Task.WaitAsync(Token);
+
+        Task stopping = leader.DisposeAsync().AsTask();
+        Task first = await Task.WhenAny(stopping, Task.Delay(TimeSpan.FromSeconds(1), Token));
+        link.Release.SetResult();
+        await stopping;
+
+        first.ShouldNotBe(stopping);
     }
 
     [Fact]
