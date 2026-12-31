@@ -320,6 +320,33 @@ public sealed class SideEndpointTests
         await using FollowerAppFactory follower = new();
         PeerLink link = new() { OfflineFrom = "/api/import/commit" };
         await using AppFactory leader = LeaderOver(follower, link);
+        await HoldTheCommitOfAPollAsync(follower, leader, link);
+
+        Task stopping = leader.DisposeAsync().AsTask();
+        Task first = await Task.WhenAny(stopping, Task.Delay(TimeSpan.FromSeconds(1), Token));
+        link.Release.SetResult();
+        await stopping;
+
+        first.ShouldNotBe(stopping);
+    }
+
+    [Fact]
+    public async Task AHandOffThatOutlastsTheShutdownBudgetDoesNotFailTheStop()
+    {
+        await using FollowerAppFactory follower = new();
+        PeerLink link = new() { OfflineFrom = "/api/import/commit" };
+        await using AppFactory leader = LeaderOver(follower, link);
+        await HoldTheCommitOfAPollAsync(follower, leader, link);
+        WslReconciliationScheduler scheduler = leader.Services.GetRequiredService<WslReconciliationScheduler>();
+
+        await scheduler.StopAsync(new CancellationToken(canceled: true)).ShouldNotThrowAsync();
+
+        scheduler.CurrentRun.IsCompleted.ShouldBeFalse();
+        link.Release.SetResult();
+    }
+
+    private static async Task HoldTheCommitOfAPollAsync(FollowerAppFactory follower, AppFactory leader, PeerLink link)
+    {
         await SeedHandOffAsync(follower, leader);
         using HttpClient client = leader.CreateMutatingClient();
         (await client.PostAsync(SwitchUri(Incoming), content: null, Token)).IsSuccessStatusCode.ShouldBeFalse();
@@ -328,13 +355,6 @@ public sealed class SideEndpointTests
         link.HoldOn = "/api/import/commit";
         await DashboardAsync(client);
         await link.Held.Task.WaitAsync(Token);
-
-        Task stopping = leader.DisposeAsync().AsTask();
-        Task first = await Task.WhenAny(stopping, Task.Delay(TimeSpan.FromSeconds(1), Token));
-        link.Release.SetResult();
-        await stopping;
-
-        first.ShouldNotBe(stopping);
     }
 
     [Fact]
