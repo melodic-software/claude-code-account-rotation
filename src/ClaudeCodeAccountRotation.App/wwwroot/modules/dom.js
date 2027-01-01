@@ -316,10 +316,7 @@ export function observeStickyNavHeight(navHost) {
   }
   if (typeof globalThis.MutationObserver === "function" && shell) {
     shellObserver = new globalThis.MutationObserver(sync);
-    shellObserver.observe(shell, {
-      attributes: true,
-      attributeFilter: ["data-shell"],
-    });
+    shellObserver.observe(shell, { attributes: true, attributeFilter: ["data-shell"] });
   }
   sync();
   return {

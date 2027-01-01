@@ -1,4 +1,5 @@
 {
+  "extends": "./.shared-files/standards/components/tsconfig/tsconfig.json",
   "compilerOptions": {
     "target": "esnext",
     "module": "esnext",
@@ -11,10 +12,11 @@
     "allowJs": true,
     "checkJs": true,
     "noEmit": true,
-    "strict": true,
-    "noImplicitAny": false,
-    "noImplicitReturns": true,
-    "noFallthroughCasesInSwitch": true
+    "noImplicitAny": false
   },
-  "include": ["src/ClaudeCodeAccountRotation.App/wwwroot/**/*.js", "eng/verify-live.mjs"]
+  "include": [
+    "src/ClaudeCodeAccountRotation.App/wwwroot/**/*.js",
+    "src/ClaudeCodeAccountRotation.App/leader-bridge.mjs",
+    "eng/verify-live.mjs"
+  ]
 }

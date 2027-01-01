@@ -95,6 +95,34 @@ public sealed partial class ApiKeyAutoRotationTests
     }
 
     [Fact]
+    public async Task ARosterDamagedDuringThePassNeverTurnsTheMeteredKeysOff()
+    {
+        (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) =
+            await StartAsync();
+        await using AppFactory host = factory;
+        DateTimeOffset now = clock.GetUtcNow();
+        await SeedAsync(
+            factory,
+            secretStore,
+            clock,
+            Funded("holder@example.com", resetDay: 15, exhaustedAt: now.AddMinutes(-10))
+                .ClaimingKey(_automations, DateOnly.FromDateTime(now.UtcDateTime), now.AddHours(-2)),
+            Funded("spare@example.com", resetDay: 20));
+        string rosterPath = Path.Combine(factory.AppData, RosterFile.FileName);
+        reader.OnGet[MeteredPath] = () =>
+        {
+            File.WriteAllText(rosterPath, File.ReadAllText(rosterPath).Replace("spare@example.com", "spare.example.com", StringComparison.Ordinal));
+            return Result<JsonNode, GhApiFailure>.Success(VariableJson(Metered, "true"));
+        };
+
+        Exception? refused = await Record.ExceptionAsync(() => factory.Services.GetRequiredService<ApiKeyAutoRotator>().RunPassAsync(Token));
+
+        variableWriter.Writes.ShouldBeEmpty();
+        secretWriter.Writes.ShouldBeEmpty();
+        refused.ShouldBeAssignableTo<IOException>();
+    }
+
+    [Fact]
     public async Task ReenableRefusesToOpenGateWhenExhaustedHolderWasRemovedAfterAutoDisable()
     {
         (AppFactory factory, ScriptedReader reader, ScriptedSecretWriter secretWriter, ScriptedVariableWriter variableWriter, MemorySecretStore secretStore, _, TestClock clock) =

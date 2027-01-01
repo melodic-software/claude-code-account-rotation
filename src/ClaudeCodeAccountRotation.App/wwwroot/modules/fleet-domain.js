@@ -28,7 +28,7 @@ export { isOnlineHolder, peerMachineId, sameEmail, shortSideLabel };
 export function shortVersion(version) {
   const text = String(version || "").trim();
   const match = BUILD_SHA_PATTERN.exec(text);
-  return match ? `${match[1]}+${match[2].slice(0, SHORT_SHA_LENGTH)}` : text;
+  return match ? `${match[1]}+${match[2]?.slice(0, SHORT_SHA_LENGTH)}` : text;
 }
 
 export function localMachineLabel(dashboard) {
@@ -234,11 +234,7 @@ export function fleetSyncSummary(dashboard, at) {
   }
   const activePeers = peers.filter((peer) => !peer.paused);
   if (activePeers.length === 0) {
-    return {
-      tone: "muted",
-      label: "Peer sync paused",
-      title: "All paired machines are paused",
-    };
+    return { tone: "muted", label: "Peer sync paused", title: "All paired machines are paused" };
   }
   const onlinePeers = activePeers.filter((peer) => peer.online);
   const offlinePeers = activePeers.filter((peer) => !peer.online);

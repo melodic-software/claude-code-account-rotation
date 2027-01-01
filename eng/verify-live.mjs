@@ -66,10 +66,7 @@ export function parseInstanceFile(contents) {
       "instance.url must contain the listen URL on line 1 and the Bearer token on line 2",
     );
   }
-  return {
-    url: normalizeBaseUrl(lines[0]),
-    token: lines[1],
-  };
+  return { url: normalizeBaseUrl(lines[0]), token: lines[1] };
 }
 
 const VALUE_FLAG_HANDLERS = {
@@ -407,10 +404,7 @@ export function buildInvalidHostRequestOptions(baseUrl, timeoutMs = DEFAULT_TIME
     path: "/healthz",
     method: "GET",
     timeout: timeoutMs,
-    headers: {
-      Host: "untrusted.invalid",
-      Connection: "close",
-    },
+    headers: { Host: "untrusted.invalid", Connection: "close" },
   };
 }
 
@@ -440,12 +434,7 @@ async function runCheck(name, fn) {
   try {
     const outcome = await fn();
     if (outcome?.skipped) {
-      return {
-        name,
-        ok: true,
-        skipped: true,
-        detail: outcome.detail ?? "skipped",
-      };
+      return { name, ok: true, skipped: true, detail: outcome.detail ?? "skipped" };
     }
     return {
       name,
@@ -454,12 +443,7 @@ async function runCheck(name, fn) {
       detail: outcome.error ?? outcome.detail ?? "ok",
     };
   } catch (error) {
-    return {
-      name,
-      ok: false,
-      latencyMs: null,
-      detail: errorMessage(error),
-    };
+    return { name, ok: false, latencyMs: null, detail: errorMessage(error) };
   }
 }
 
@@ -468,18 +452,10 @@ async function timedFetch(fetchImpl, url, options, timeoutMs) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const started = performance.now();
   try {
-    const response = await fetchImpl(url, {
-      ...options,
-      signal: controller.signal,
-    });
+    const response = await fetchImpl(url, { ...options, signal: controller.signal });
     const text = await response.text();
     const latencyMs = Math.round(performance.now() - started);
-    return {
-      status: response.status,
-      headers: response.headers,
-      text,
-      latencyMs,
-    };
+    return { status: response.status, headers: response.headers, text, latencyMs };
   } finally {
     clearTimeout(timer ?? undefined);
   }
@@ -489,10 +465,7 @@ function parseJsonSafe(text) {
   try {
     return { value: JSON.parse(text), error: null };
   } catch (error) {
-    return {
-      value: null,
-      error: errorMessage(error),
-    };
+    return { value: null, error: errorMessage(error) };
   }
 }
 
@@ -556,7 +529,7 @@ export async function verifyLiveInstance({
       baseUrl = parsedFile.url;
     }
     if (!resolvedToken) {
-      resolvedToken = parsedFile.token;
+      resolvedToken = parsedFile.token ?? null;
     }
   }
 
@@ -592,10 +565,7 @@ export async function verifyLiveInstance({
       if (res?.skipped) {
         return { skipped: true, detail: "non-http target" };
       }
-      return {
-        latencyMs,
-        error: validateHostGuard({ status: res.status, json: res.json }),
-      };
+      return { latencyMs, error: validateHostGuard({ status: res.status, json: res.json }) };
     }),
   );
 

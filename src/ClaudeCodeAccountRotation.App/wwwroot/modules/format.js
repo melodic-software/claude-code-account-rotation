@@ -150,7 +150,7 @@ export function shortSideLabel(name) {
   }
   const prefixed = SIDE_PREFIX_PATTERN.exec(clean);
   if (prefixed) {
-    const stem = prefixed[1].trim();
+    const stem = prefixed[1]?.trim();
     if (stem) {
       const stemKnown = SHORT_SIDE_LABELS[stem.toLowerCase()];
       if (stemKnown) {
@@ -422,12 +422,7 @@ export function historyEntryParts(entry, locale, zone) {
   const stamp = Number.isNaN(instant.getTime())
     ? String(entry.at || "")
     : shortStamp(instant, locale, zone);
-  return {
-    stamp,
-    ...historyNames(entry),
-    half: entry.half || "",
-    via: entry.via || "",
-  };
+  return { stamp, ...historyNames(entry), half: entry.half || "", via: entry.via || "" };
 }
 
 function oldCredentialSize(bytes) {
@@ -600,30 +595,15 @@ export function formatDiagnostic(code, fallbackMessage) {
   if (entry) {
     const cleanFallback =
       fallbackMessage && !isRawEnumCode(fallbackMessage) ? String(fallbackMessage).trim() : "";
-    return {
-      code: snake,
-      label: entry.label,
-      tone: entry.tone,
-      hint: cleanFallback || entry.hint,
-    };
+    return { code: snake, label: entry.label, tone: entry.tone, hint: cleanFallback || entry.hint };
   }
   const cleanMsg = String(fallbackMessage || "").trim();
   if (cleanMsg && !isRawEnumCode(cleanMsg)) {
     const label = cleanMsg.charAt(0).toUpperCase() + cleanMsg.slice(1);
-    return {
-      code: snake || "unknown",
-      label,
-      tone: "warn",
-      hint: label,
-    };
+    return { code: snake || "unknown", label, tone: "warn", hint: label };
   }
   const derived = sentenceCaseFromSnake(snake);
-  return {
-    code: snake || "unknown",
-    label: derived,
-    tone: "warn",
-    hint: derived,
-  };
+  return { code: snake || "unknown", label: derived, tone: "warn", hint: derived };
 }
 
 export function formatStaleAge(ageSeconds) {

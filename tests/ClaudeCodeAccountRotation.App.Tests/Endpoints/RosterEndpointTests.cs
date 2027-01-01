@@ -1,10 +1,14 @@
 using System.Net;
+using System.Text;
 using System.Text.Json.Nodes;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.App.Quota.State;
+using ClaudeCodeAccountRotation.App.Tests.Fleet;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Identity;
+using ClaudeCodeAccountRotation.Core.Ports;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Endpoints;
 
@@ -463,6 +467,65 @@ public sealed class RosterEndpointTests
         using HttpResponseMessage response = await client.PatchAsJsonAsync(Account(NewEmail), new { paused = true }, TestContext.Current.CancellationToken);
 
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("POST", "/accounts", """{ "email": "new@example.com" }""")]
+    [InlineData("PATCH", "/accounts/parked@example.com", """{ "paused": true }""")]
+    [InlineData("DELETE", "/accounts/parked@example.com", null)]
+    [InlineData("POST", "/accounts/live@example.com/adopt-live", null)]
+    [InlineData("PUT", "/accounts/parked@example.com/api-key", """{ "key": "sk-ant-api03-planted" }""")]
+    [InlineData("DELETE", "/accounts/parked@example.com/api-key", null)]
+    [InlineData("POST", "/accounts/parked@example.com/api-key/push", null)]
+    [InlineData("POST", "/accounts/parked@example.com/ci-token", """{ "roles": [ { "prefix": "REVIEWS", "organization": "octo" } ] }""")]
+    [InlineData("POST", "/accounts/parked@example.com/assign", """{ "role": { "prefix": "REVIEWS", "organization": "octo" }, "halves": "token" }""")]
+    [InlineData("POST", "/ci/smart-rotate", "{}")]
+    public async Task AChangeIsRefusedBeforeAnyEffectWhileTheRosterFileCannotBeReadInFull(string method, string route, string? body)
+    {
+        const string json = """{ "accounts": [ { "email": "parked@example.com" }, { "email": "damaged.example.com", "alias": "home" } ] }""";
+        await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
+        string folder = await factory.ParkedProfileAsync(ParkedEmail, "refresh-parked", TestContext.Current.CancellationToken);
+        InMemorySecretStore store = new();
+        factory.Overrides = services => services.Replace(ServiceDescriptor.Singleton<ISecretStore>(store));
+        string rosterPath = Path.Combine(factory.AppData, RosterFile.FileName);
+        await File.WriteAllTextAsync(rosterPath, json, TestContext.Current.CancellationToken);
+        using HttpClient client = factory.CreateMutatingClient();
+
+        using HttpRequestMessage request = new(new HttpMethod(method), new Uri("/api" + route, UriKind.Relative))
+        {
+            Content = body is null ? null : new StringContent(body, Encoding.UTF8, "application/json"),
+        };
+        using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        string answer = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict, answer);
+        JsonNode refusal = JsonNode.Parse(answer)!;
+        refusal["refusal"]!.GetValue<string>().ShouldBe("RosterUnreadable");
+        refusal["message"]!.GetValue<string>().ShouldContain("account 2 has no valid email address");
+        (await File.ReadAllTextAsync(rosterPath, TestContext.Current.CancellationToken)).ShouldBe(json);
+        Directory.Exists(folder).ShouldBeTrue();
+        Directory.Exists(FolderOf(factory, NewEmail)).ShouldBeFalse();
+        factory.Cli.LogoutCalls.ShouldBeEmpty();
+        store.Items.ShouldBeEmpty();
+        factory.Secrets.Sets.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("{ not json", "it is not valid JSON at line 1")]
+    [InlineData("""{ "accounts": [ { "alias": "home" } ] }""", "account 1 has no valid email address")]
+    [InlineData("""{ "accounts": [ { "email": "a@example.com", "email": "b@example.com" } ] }""", "it names a field twice in one entry")]
+    public async Task TheDashboardSaysWhyTheRosterFileCannotBeReadAndWhatToDo(string json, string reason)
+    {
+        await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(factory.AppData, RosterFile.FileName), json, TestContext.Current.CancellationToken);
+        using HttpClient client = factory.CreateMutatingClient();
+
+        JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken))!;
+
+        string warning = dashboard["warnings"]!.AsArray().Select(static item => item!.GetValue<string>())
+            .Single(static item => item.Contains(RosterFile.FileName, StringComparison.Ordinal));
+        warning.ShouldContain(reason);
+        warning.ShouldContain("Correct");
     }
 
     [Fact]

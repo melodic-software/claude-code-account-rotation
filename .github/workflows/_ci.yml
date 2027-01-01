@@ -19,30 +19,16 @@ jobs:
     timeout-minutes: 5
     cache-mode: none
     permissions:
-      actions: read
       contents: read
       pull-requests: read
     outputs:
-      run-url: ${{ steps.earlier-pass.outputs.run-url }}
       results: ${{ steps.detect.outputs.results }}
     steps:
-      - name: Detect a pass of the same checks on the same files
-        id: earlier-pass
-        if: ${{ vars.QUEUE_REUSE_ENABLED == 'true' && github.event_name == 'merge_group' }}
-        continue-on-error: true
-        uses: melodic-software/ci-workflows/.github/actions/detect-earlier-pass@main
-        with:
-          skippable-jobs: |
-            CI / Build And Test Linux
-            CI / Build Windows
-            CI / Test Windows
-            CI / Check Repository
-
       - name: Detect relevant jobs
         id: detect
-        if: ${{ !cancelled() && steps.earlier-pass.outputs.run-url == '' }}
         uses: melodic-software/ci-workflows/.github/actions/detect-changes@main
         with:
+          merge-queue-selective-ci: ${{ vars.MERGE_QUEUE_SELECTIVE_CI_ENABLED }}
           filters: |
             code:
               **/*.cs
@@ -62,9 +48,15 @@ jobs:
               .github/workflows/pr-require-checks.yml
               .github/workflows/_ci.yml
               automation.json
+            text:
+              *.md
+              docs/**
+              tests/**
+              .github/workflows/_ci.yml
             repo-checks:
               eng/**
               hooks/**
+              src/ClaudeCodeAccountRotation.App/leader-bridge.mjs
               src/ClaudeCodeAccountRotation.App/wwwroot/**
               tests/js/**
               CHANGELOG.md
@@ -74,7 +66,7 @@ jobs:
   build-and-test:
     name: Build And Test Linux
     needs: detect-changes
-    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') }}
+    if: ${{ !cancelled() && !contains(needs.detect-changes.outputs.results, '"code":"false"') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     permissions:
@@ -104,7 +96,7 @@ jobs:
   build-windows:
     name: Build Windows
     needs: detect-changes
-    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') }}
+    if: ${{ !cancelled() && !contains(needs.detect-changes.outputs.results, '"code":"false"') }}
     runs-on: windows-2025
     timeout-minutes: 15
     permissions:
@@ -136,7 +128,7 @@ jobs:
   test-windows:
     name: "Test Windows (${{ matrix.partition }})"
     needs: [detect-changes, build-windows]
-    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"code":"false"') && needs.build-windows.result == 'success' }}
+    if: ${{ !cancelled() && !contains(needs.detect-changes.outputs.results, '"code":"false"') && needs.build-windows.result == 'success' }}
     permissions:
       contents: read
     strategy:
@@ -177,10 +169,35 @@ jobs:
         run: |
           & tests/ClaudeCodeAccountRotation.App.Tests/bin/Release/net11.0/ClaudeCodeAccountRotation.App.Tests.exe -noLogo -namespace- ClaudeCodeAccountRotation.App.Tests.Adapters -namespace- ClaudeCodeAccountRotation.App.Tests.Switching -namespace- ClaudeCodeAccountRotation.App.Tests.Fleet -namespace- ClaudeCodeAccountRotation.App.Tests.Quota
 
+  test-text:
+    name: Test Text
+    needs: detect-changes
+    if: ${{ !cancelled() && !contains(needs.detect-changes.outputs.results, '"text":"false"') }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Fetch shared files
+        uses: melodic-software/ci-workflows/.github/actions/download-shared-files@main
+      - name: Build
+        uses: melodic-software/ci-workflows/.github/actions/dotnet-build@main
+        with:
+          project: tests/ClaudeCodeAccountRotation.App.Tests/ClaudeCodeAccountRotation.App.Tests.csproj
+          cache: "true"
+      - name: Test the text of documents and tests
+        run: >-
+          dotnet test --project tests/ClaudeCodeAccountRotation.App.Tests -c Release --no-build --minimum-expected-tests 2
+          --filter-class "*.PublicHygieneContractTests" --filter-class "*.GlossaryTokenFamilyLoginContractTests"
+
   check-repository:
     name: Check Repository
     needs: detect-changes
-    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' && !contains(needs.detect-changes.outputs.results, '"repo-checks":"false"') }}
+    if: ${{ !cancelled() && !contains(needs.detect-changes.outputs.results, '"repo-checks":"false"') }}
     runs-on: ${{ vars.RUNNER_ROLE_LIGHT || 'ubuntu-slim' }}
     timeout-minutes: 10
     cache-mode: none
@@ -201,7 +218,7 @@ jobs:
   run-checks:
     name: Run Checks
     needs: detect-changes
-    if: ${{ !cancelled() && needs.detect-changes.outputs.run-url == '' }}
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
       pull-requests: read
@@ -218,6 +235,7 @@ jobs:
           .npmrc
           package.json
           package-lock.json
+          shared-files.json
           tsconfig.json
           .github/workflows/pr-require-checks.yml
           .github/workflows/_ci.yml

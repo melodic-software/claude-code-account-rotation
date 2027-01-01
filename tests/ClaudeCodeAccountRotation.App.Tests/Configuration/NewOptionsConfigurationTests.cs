@@ -49,10 +49,21 @@ public sealed class NewOptionsConfigurationTests : IDisposable
 
         loaded.EffectiveObservability.OtlpEndpoint.ShouldBeNull();
         loaded.EffectiveObservability.HashAccountEmailsInMetrics.ShouldBeTrue();
+        loaded.EffectiveLocalAutomation.Enabled.ShouldBeFalse();
+        loaded.EffectiveLocalAutomation.IncludeRemotePeers.ShouldBeFalse();
+        loaded.EffectiveLocalAutomation.AllowMcpLocalSwitch.ShouldBeFalse();
+        loaded.EffectiveLocalAutomation.AllowMcpPolicyUpdates.ShouldBeFalse();
         loaded.EffectiveCiAutomation.ApiKeyAutoRotationEnabled.ShouldBeFalse();
         loaded.EffectiveCiAutomation.OAuthCiAutoRotationEnabled.ShouldBeFalse();
+        loaded.EffectiveCiAutomation.ActiveRefreshEnabled.ShouldBeFalse();
+        loaded.EffectiveCiAutomation.StatuslineFailoverEnabled.ShouldBeFalse();
+        loaded.EffectiveCiAutomation.AllowOverlapFallback.ShouldBeFalse();
+        loaded.EffectiveCiAutomation.AllowMcpSmartRotate.ShouldBeFalse();
+        loaded.EffectiveCiAutomation.WebhookEndpoint.ShouldBeNull();
         loaded.EffectiveCiAutomation.AvoidLocalLiveHolders.ShouldBeTrue();
         loaded.EffectiveCiAutomation.RequeueLimitFailedRuns.ShouldBeTrue();
+        (loaded.ApiKeyAutoRotation?.Enabled ?? false).ShouldBeFalse();
+        new ApiKeyAutoRotationConfiguration().Enabled.ShouldBeFalse();
     }
 
     [Fact]

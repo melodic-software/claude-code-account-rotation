@@ -40,11 +40,7 @@ export function buildSmartRotatePayload(alertEmail, alertRoles, extra = {}) {
         roles: cleanedRoles,
         ...extra,
       }
-    : {
-        sourceAccount: alertEmail,
-        expectedCurrentAccount: alertEmail,
-        ...extra,
-      };
+    : { sourceAccount: alertEmail, expectedCurrentAccount: alertEmail, ...extra };
 }
 
 export async function previewAndSmartRotateCi(options) {
@@ -258,16 +254,7 @@ export function buildUsageAlertsSection(options) {
   const list = el("ul", isCard ? "notice-list" : "ribbon-list");
   list.dataset.scrollKey = isCard ? "fleet-alerts-list" : "burn-alerts-list";
   for (const alert of alerts) {
-    list.appendChild(
-      buildAlertRowItem({
-        alert,
-        spareActions,
-        dashboard,
-        api,
-        policy,
-        isCard,
-      }),
-    );
+    list.appendChild(buildAlertRowItem({ alert, spareActions, dashboard, api, policy, isCard }));
   }
   section.appendChild(list);
   return section;

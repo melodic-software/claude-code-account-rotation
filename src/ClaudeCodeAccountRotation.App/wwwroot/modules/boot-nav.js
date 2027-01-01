@@ -46,10 +46,7 @@ export function createNavRenderer({
       (getDashboard().warnings || []).length +
       (getSides() || []).filter((side) => !side.online || side.versionDrift).length +
       remotePeerIssues;
-    return {
-      burn: counts.attention || 0,
-      fleet: fleetIssues,
-    };
+    return { burn: counts.attention || 0, fleet: fleetIssues };
   }
 
   function isNavActionBusy(key) {

@@ -34,8 +34,8 @@ public sealed partial class GlossaryTokenFamilyLoginContractTests
         }
 
         violations.ShouldBeEmpty(
-            "Rejected glossary terms found (see 'Token family' in GLOSSARY.md). "
-            + "Fix: rename lineage to tokenFamily and session login to tokenFamilyLogin.");
+            "Rejected glossary terms found (see 'CI role' and 'Token family' in GLOSSARY.md). "
+            + "Fix: rename lineage to tokenFamily, session login to tokenFamilyLogin, and funding role to CI role.");
     }
 
     private static IEnumerable<string> EnumerateTextFiles(string directory)
@@ -62,6 +62,6 @@ public sealed partial class GlossaryTokenFamilyLoginContractTests
         }
     }
 
-    [GeneratedRegex(@"lineage|session[-_ ]?login", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"lineage|session[-_ ]?login|funding[-_ ]?role", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RejectedGlossaryPattern();
 }

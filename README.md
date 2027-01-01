@@ -4,8 +4,8 @@ Account switching and quota dashboard for Claude Code.
 
 A single local executable that serves a loopback web page showing every one of your Claude Max
 accounts with its 5-hour and 7-day headroom, ranks them by earliest weekly reset, and switches one
-[side](https://github.com/melodic-software/dotfiles/blob/main/GLOSSARY.md#side) of a machine to the account you pick, with no browser step. Every Claude
-Code session open on that side follows the switch on its next request. The [glossary](GLOSSARY.md) explains easily misread words.
+[OS installation](https://github.com/melodic-software/dotfiles/blob/main/GLOSSARY.md#os-installation) of a machine to the account you pick, with no browser step. Every Claude
+Code session open on it follows the switch on its next request. The [glossary](GLOSSARY.md) explains easily misread words.
 
 ## Posture
 
@@ -275,7 +275,8 @@ The assets are `claude-code-account-rotation-win-x64.exe` (the Windows leader),
 `claude-code-account-rotation-linux-x64` and `claude-code-account-rotation-linux-arm64`
 (the Linux binaries, including the follower the WSL side runs),
 `claude-code-account-rotation-follower-log` (the wrapper the leader starts in its
-place), `SHA256SUMS`, and `config.template.json` (the template the executable embeds).
+place), `claude-code-account-rotation-leader-bridge.mjs` ([for MCP clients in WSL](#automation-api-cli-mcp-and-observability)),
+`SHA256SUMS`, and `config.template.json` (the template the executable embeds).
 
 Check each binary against the digest `SHA256SUMS` lists for it. A release download does not keep
 the executable bit, so on Linux run `chmod +x` on the matching Linux binary
@@ -752,9 +753,8 @@ at organization scope for each organization it read, and every switch allowed at
 for each repository listed in `laneRepositories` in `config.json` (`["owner/name", ...]`; absent
 means none). Fail-closed `*_ENABLED` switches show running when `true` and stopped when `false`;
 when GitHub answers 404, organization-scoped fail-closed switches show `stopped`, while
-fail-closed switches read at repository scope (such as `AUTOMATION_LANES_REPO_ENABLED`,
-`DEPENDABOT_REVIEW_ENABLED`, and repository overrides of `QUEUE_REUSE_ENABLED`) show `not set, or
-not visible to this sign-in` as a warning (set `AUTOMATION_LANES_REPO_ENABLED` to `false` to stop
+fail-closed switches read at repository scope (such as `AUTOMATION_LANES_REPO_ENABLED` and
+`DEPENDABOT_REVIEW_ENABLED`) show `not set, or not visible to this sign-in` as a warning (set `AUTOMATION_LANES_REPO_ENABLED` to `false` to stop
 a repository).
 Default-on `*_DISABLED` opt-outs and kill switches show running when `false` or absent and
 stopped when `true`. Use lowercase `true` or `false`: any other value shows `unexpected value
@@ -894,6 +894,11 @@ credit, set `"apiKeyAutoRotation": { "enabled": true, "pollIntervalMinutes": 15 
   `CCAR_INSTANCE_FILE`, `leaderInstanceFile` in the config, `<appDataDirectory>/instance.url`.
   Point a follower at its leader's file and keep that file private, because it holds a bearer
   token. A missing or invalid file is an error. Sandbox commands ignore the environment variable.
+- **MCP client in WSL:** `node claude-code-account-rotation-leader-bridge.mjs mcp` starts the Windows leader's
+  program instead of the local one. It finds the Windows home folder from `leaderInstanceFile` or `mailbox` in
+  the follower's config, when they are in their default places, and otherwise starts the local program. While an
+  installer replaces the Windows program, a file `upgrade-in-progress` in the leader's app data directory
+  delays the start, for at most 3 minutes from the time of that file.
 - **Exit codes:** `0` success, `1` runtime or HTTP failure, `2` unknown option or invalid flag.
   Errors and notices go to `stderr`, so `stdout` stays clean for `jq` and JSON-RPC.
 - **MCP writes are off by default:** `switch_side` needs `localAutomation.allowMcpLocalSwitch`,
@@ -929,8 +934,9 @@ The older files `rate-limits/rate-limits.json` and `statusline/rate-limits.json`
 
 Requires the .NET SDK pinned in `global.json`. `lefthook install` sets up the git hooks that the
 [standards hook setup](https://github.com/melodic-software/standards/blob/main/components/lefthook/README.md) describes. The
-build needs them and Node: it fetches the switch list that `shared-files.json` records, with the
-tool in the checkout that Lefthook keeps.
+build needs them and Node: it fetches the files that `shared-files.json` records, with the
+tool in the checkout that Lefthook keeps. `tsc` extends one of those files, so build or run
+`eng/pre-pr-check.sh` once before running `tsc` by hand.
 
 ```bash
 dotnet restore --locked-mode

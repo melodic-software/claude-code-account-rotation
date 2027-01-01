@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 
-const { NOW, WWWROOT, createFakeDom, mountShellDom } = require("./wave4-test-harness.js");
+const { NOW, WWWROOT, createFakeDom, mountShellDom } = require("./shell-test-harness.js");
 const {
   DEFAULT_VIEW_V2,
   creditsValue,
@@ -318,9 +318,7 @@ test("labeled uses horizontal check-row for checkboxes, browser labels are capit
     const formConfirmed = doc.createElement("form");
     const confirmed = costQuestions(
       formConfirmed,
-      makeAccount("b@example.com", {
-        roster: { costSettingsConfirmedOn: "2026-12-01" },
-      }),
+      makeAccount("b@example.com", { roster: { costSettingsConfirmedOn: "2026-12-01" } }),
     );
     assert.equal(confirmed.read().autoReload, "off", "previously confirmed account starts checked");
   });
@@ -547,10 +545,7 @@ test("keyboard shortcuts, URL hash sync, and flyout open preservation work clean
 
 test("app.js propagates refresh(true) force flag and shows inline 401 token error with instance.url hint", async () => {
   const win = makeWindow({
-    localStorage: {
-      getItem: () => JSON.stringify({ theme: "dark" }),
-      setItem: () => {},
-    },
+    localStorage: { getItem: () => JSON.stringify({ theme: "dark" }), setItem: () => {} },
     removeEventListener: () => {},
   });
   await withDom(async (doc) => {

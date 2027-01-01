@@ -326,11 +326,7 @@ const ACCOUNT_TARGET = {
   dataKey: "accountKey",
   attrName: "data-account-key",
 };
-const SIDE_TARGET = {
-  selector: "[data-side-key]",
-  dataKey: "sideKey",
-  attrName: "data-side-key",
-};
+const SIDE_TARGET = { selector: "[data-side-key]", dataKey: "sideKey", attrName: "data-side-key" };
 
 function stampKeyedFlashMap(root, target, flashMap, durationMs, timerSet) {
   if (!flashMap?.size) {
@@ -407,11 +403,7 @@ export function createChangeTracker(options = {}) {
       prevSides = nextSides;
       prevAlerts = nextAlerts;
       hasSnapshot = true;
-      return {
-        accountFlashes: new Map(),
-        sideFlashes: new Map(),
-        enteringAlerts: new Set(),
-      };
+      return { accountFlashes: new Map(), sideFlashes: new Map(), enteringAlerts: new Set() };
     }
 
     const result = {

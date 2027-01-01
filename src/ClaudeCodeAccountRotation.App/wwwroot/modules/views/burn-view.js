@@ -94,10 +94,7 @@ function buildFleetSummaryBar(dashboard) {
 
   const taken = figuresAsOf(accounts);
   if (taken) {
-    const stamp = new Date(taken).toLocaleTimeString([], {
-      hour: "numeric",
-      minute: "2-digit",
-    });
+    const stamp = new Date(taken).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
     const prefix = `Figures as of ${stamp} \u00b7 `;
     const asOfLine = el("span", "figures-asof", unbroken(`${prefix}${ago(taken, at)}`));
     asOfLine.dataset.liveAgo = taken;

@@ -344,7 +344,7 @@ internal static partial class AssignEndpoints
         AssignGuardOptions guards,
         CancellationToken cancellationToken)
     {
-        Roster roster = await services.RosterFile.ReadAsync(cancellationToken);
+        Roster roster = await services.RosterFile.ReadCompleteAsync(cancellationToken);
         if (await SmartRotateEndpoints.CheckGuardsAsync(rows, roster, guards, services, cancellationToken) is IResult guardRefusal)
         {
             return Result<IReadOnlyList<PreparedRow>, IResult>.Failure(guardRefusal);

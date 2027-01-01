@@ -16,11 +16,7 @@ function loadVerifyLive() {
 
 function makeLeaderDashboard() {
   return {
-    liveAccount: {
-      email: "alpha@example.com",
-      hasCredentials: true,
-      fingerprint: "abc",
-    },
+    liveAccount: { email: "alpha@example.com", hasCredentials: true, fingerprint: "abc" },
     accounts: [{ email: "alpha@example.com" }],
     banner: null,
     setup: null,
@@ -85,11 +81,7 @@ async function followerFetch(url, options = {}) {
     return makeResponse(200, makeFollowerDashboard());
   }
   if (pathname === "/api/import-status") {
-    return makeResponse(200, {
-      imported: false,
-      journalStep: null,
-      detail: "idle",
-    });
+    return makeResponse(200, { imported: false, journalStep: null, detail: "idle" });
   }
   throw new Error(`Unexpected path: ${pathname}`);
 }
@@ -134,10 +126,7 @@ test("parseInstanceFile parses URL and token across LF and CRLF files", async ()
   const mod = await loadVerifyLive();
 
   const crlf = mod.parseInstanceFile("http://127.0.0.1:48299\r\nmy-token-value\r\n");
-  assert.deepEqual(crlf, {
-    url: "http://127.0.0.1:48299",
-    token: "my-token-value",
-  });
+  assert.deepEqual(crlf, { url: "http://127.0.0.1:48299", token: "my-token-value" });
 
   assert.throws(
     () => mod.parseInstanceFile("http://127.0.0.1:48299\n"),
@@ -222,10 +211,7 @@ test("verifyLiveInstance passes full leader contract and checks auth headers cle
 
   const publicRoutes = {
     "/healthz": () =>
-      makeResponse(200, "Healthy", {
-        "cache-control": "no-store",
-        "content-type": "text/plain",
-      }),
+      makeResponse(200, "Healthy", { "cache-control": "no-store", "content-type": "text/plain" }),
     "/": () =>
       makeResponse(
         200,
@@ -311,9 +297,7 @@ test("verifyLiveInstance reads instance.url file for follower mode and surfaces 
       if (pathname === "/api/dashboard") {
         return makeResponse(200, makeFollowerDashboard());
       }
-      return followerFetch(url, {
-        headers: { Authorization: "Bearer follower-secret" },
-      });
+      return followerFetch(url, { headers: { Authorization: "Bearer follower-secret" } });
     },
     hostProbeImpl: async () => ({ status: 200, json: null }),
   });
@@ -417,8 +401,6 @@ test("verifyLiveInstance reports api-dashboard status, latency, JSON, and schema
 
 test("verify-live CLI prints usage on --help", () => {
   const scriptPath = path.resolve(__dirname, "../../eng/verify-live.mjs");
-  const out = execFileSync(process.execPath, [scriptPath, "--help"], {
-    encoding: "utf8",
-  });
+  const out = execFileSync(process.execPath, [scriptPath, "--help"], { encoding: "utf8" });
   assert.match(out, /Usage: node eng\/verify-live\.mjs/);
 });

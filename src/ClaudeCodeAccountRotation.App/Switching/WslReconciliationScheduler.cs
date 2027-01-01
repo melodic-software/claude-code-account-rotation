@@ -109,6 +109,20 @@ internal sealed partial class WslReconciliationScheduler : IDisposable
         }
     }
 
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        Dispose();
+        try
+        {
+            await CurrentRun.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException exception) when (cancellationToken.IsCancellationRequested)
+        {
+            _ = exception;
+            LogStoppedDuringRun();
+        }
+    }
+
     public void Dispose()
     {
         lock (_lock)
@@ -127,4 +141,7 @@ internal sealed partial class WslReconciliationScheduler : IDisposable
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "background WSL reconciliation failed ({ExceptionType}): {Detail}")]
     private partial void LogReconcileFailed(string exceptionType, string detail);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "the host stopped while a background WSL reconciliation was still running")]
+    private partial void LogStoppedDuringRun();
 }

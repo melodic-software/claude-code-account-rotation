@@ -320,7 +320,7 @@ internal sealed partial class CiFailoverRunner(
             };
         }
 
-        Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
+        Roster roster = await ci.RosterFile.ReadCompleteAsync(cancellationToken);
         IReadOnlyList<FleetHolder> activeHolders = await ci.Holders.ReadActiveHoldersAsync(cancellationToken);
         bool avoidLive = !request.AllowLiveOverlap && (request.AvoidLiveHolders ?? policy.AvoidLocalLiveHolders);
 

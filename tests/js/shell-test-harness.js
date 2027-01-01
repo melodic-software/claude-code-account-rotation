@@ -124,10 +124,7 @@ function createFakeDom({ withDialog = false, matches = matchesSimpleSelector } =
       this.selectionDirection = "none";
       this.listeners = {};
       this._id = "";
-      this.classList = {
-        toggle: () => {},
-        contains: () => false,
-      };
+      this.classList = { toggle: () => {}, contains: () => false };
       if (withDialog && tagName === "DIALOG") {
         this.returnValue = "";
         this.showModal = () => {
@@ -456,12 +453,7 @@ async function loadStartShell() {
   const { startApp } = await loadMod("boot.js");
   return (fakeDocument, { api, dashboard }) => {
     const dom = mountShellDom(fakeDocument);
-    startApp({
-      api,
-      initialDashboard: dashboard,
-      initialSides: [],
-      initialRemoteControl: null,
-    });
+    startApp({ api, initialDashboard: dashboard, initialSides: [], initialRemoteControl: null });
     return dom;
   };
 }

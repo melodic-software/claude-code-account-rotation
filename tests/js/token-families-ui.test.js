@@ -52,10 +52,7 @@ test("multiActiveBadge and canOfferTokenFamilyLoginForSide compute shared-burn c
   assert.equal(multiActiveBadge(makeAccount()), null);
 
   const shared = multiActiveBadge(
-    makeAccount({
-      isMultiActive: true,
-      activeHolders: ["Win", "WSL"],
-    }),
+    makeAccount({ isMultiActive: true, activeHolders: ["Win", "WSL"] }),
   );
   assert.deepEqual(shared, {
     text: "2x active",
@@ -74,9 +71,7 @@ test("multiActiveBadge and canOfferTokenFamilyLoginForSide compute shared-burn c
   );
   assert.equal(
     canOfferTokenFamilyLoginForSide(
-      makeAccount({
-        sessionFamilies: [{ id: "default", state: "transit", heldBy: "WSL" }],
-      }),
+      makeAccount({ sessionFamilies: [{ id: "default", state: "transit", heldBy: "WSL" }] }),
       true,
     ),
     false,
@@ -200,11 +195,7 @@ test("drawer-sessions lists session families, adds sessions, and removes idle ex
       isBusy: () => false,
       startTokenFamilyLogin: (email, cb) => {
         calls.push(["startTokenFamilyLogin", email]);
-        cb({
-          id: "sess-1",
-          sessionFamily: "s3",
-          signInUrl: "https://example.com/oauth/authorize",
-        });
+        cb({ id: "sess-1", sessionFamily: "s3", signInUrl: "https://example.com/oauth/authorize" });
       },
       removeSessionFamily: (email, id) => calls.push(["removeSessionFamily", email, id]),
     };
@@ -248,11 +239,7 @@ test("drawer-sessions lists session families, adds sessions, and removes idle ex
 
     const panel = buildLoginCodePanel(
       "alice@example.com",
-      {
-        id: "sess-1",
-        sessionFamily: "s3",
-        signInUrl: "https://example.com/oauth/authorize",
-      },
+      { id: "sess-1", sessionFamily: "s3", signInUrl: "https://example.com/oauth/authorize" },
       api,
       () => {},
     );

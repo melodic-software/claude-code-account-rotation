@@ -2,9 +2,12 @@
   "homes": [
     {
       "repository": "https://github.com/melodic-software/standards",
-      "commit": "c88a306f32dc5b9282fe8ee6576b7a8c9e69afd4",
+      "commit": "841d97f68ffd6b243ed6175fc2b41bcdbac3843a",
       "to": ".shared-files/standards",
-      "paths": ["components/configuration-switches/switches.json"]
+      "paths": [
+        "components/configuration-switches/switches.json",
+        "components/tsconfig/tsconfig.json"
+      ]
     }
   ]
 }

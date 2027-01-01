@@ -46,11 +46,7 @@ function normalizeHistoryBatch(payload) {
 }
 
 function buildHistoryUrl(since, cursor) {
-  const params = new URLSearchParams({
-    since,
-    limit: String(HISTORY_PAGE_LIMIT),
-    order: "desc",
-  });
+  const params = new URLSearchParams({ since, limit: String(HISTORY_PAGE_LIMIT), order: "desc" });
   if (cursor) {
     params.set("cursor", cursor);
   }
@@ -72,11 +68,7 @@ async function fetchHistoryPage(api, cursor) {
   }
   if (typeof api?.fetchLaneHistory === "function") {
     try {
-      const res = await api.fetchLaneHistory({
-        limit: HISTORY_PAGE_LIMIT,
-        order: "desc",
-        cursor,
-      });
+      const res = await api.fetchLaneHistory({ limit: HISTORY_PAGE_LIMIT, order: "desc", cursor });
       if (!res?.ok) {
         return { ok: false, status: res?.status || 0 };
       }
@@ -239,10 +231,7 @@ function buildCleanupItem(entry, selectedPaths, onSelectionChange) {
 
 async function fetchOldCredsPayload(api, signal) {
   if (typeof api?.fetchOldCredentials === "function") {
-    return {
-      ok: true,
-      value: await api.fetchOldCredentials(signal ? { signal } : undefined),
-    };
+    return { ok: true, value: await api.fetchOldCredentials(signal ? { signal } : undefined) };
   }
   if (typeof api?.send !== "function") {
     return { ok: false, value: null };
@@ -251,10 +240,7 @@ async function fetchOldCredsPayload(api, signal) {
     const res = signal
       ? await api.send("/api/old-credentials", "GET", null, { signal })
       : await api.send("/api/old-credentials", "GET", null);
-    return {
-      ok: true,
-      value: res?.ok ? res.body : { failed: res?.status || true },
-    };
+    return { ok: true, value: res?.ok ? res.body : { failed: res?.status || true } };
   } catch {
     return signal?.aborted ? { ok: false, value: null } : { ok: true, value: { failed: true } };
   }
@@ -263,10 +249,7 @@ async function fetchOldCredsPayload(api, signal) {
 function collectSelectedOldCreds(list, entries, selectedOldCredPaths) {
   const checkedBoxes = Array.from(list.querySelectorAll?.("input:checked") || []);
   if (checkedBoxes.length) {
-    return checkedBoxes.map((box) => ({
-      path: box.value,
-      area: box.dataset.area,
-    }));
+    return checkedBoxes.map((box) => ({ path: box.value, area: box.dataset.area }));
   }
   return entries
     .filter((entry) => selectedOldCredPaths.has(entry.path))

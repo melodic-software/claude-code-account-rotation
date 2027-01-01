@@ -7,7 +7,7 @@ const {
   makeSampleDashboard,
   loadMod,
   withFakeDom,
-} = require("./wave4-test-harness.js");
+} = require("./shell-test-harness.js");
 
 const HTTP_OK = 200;
 const FLASH_TEST_MS = 35;

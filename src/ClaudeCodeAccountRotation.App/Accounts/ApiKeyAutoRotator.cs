@@ -149,7 +149,7 @@ internal sealed partial class ApiKeyAutoRotator(
             return (0, false);
         }
 
-        Roster roster = await ci.RosterFile.ReadAsync(cancellationToken);
+        Roster roster = await ci.RosterFile.ReadCompleteAsync(cancellationToken);
         int detected = 0;
 
         foreach (RosterEntry entry in roster.Entries)

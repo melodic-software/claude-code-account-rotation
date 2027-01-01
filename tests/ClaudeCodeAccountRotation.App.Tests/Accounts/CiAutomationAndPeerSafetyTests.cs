@@ -33,7 +33,7 @@ using static ClaudeCodeAccountRotation.App.Tests.Quota.WeeklyUsage;
 
 namespace ClaudeCodeAccountRotation.App.Tests.Accounts;
 
-public sealed class Pr770Round2RegressionTests
+public sealed class CiAutomationAndPeerSafetyTests
 {
     private static readonly string _tokenA = SetupTokenScript.FakeToken('A', 60);
     private static readonly string _tokenB = SetupTokenScript.FakeToken('B', 60);

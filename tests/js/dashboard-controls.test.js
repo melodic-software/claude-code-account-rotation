@@ -115,12 +115,7 @@ function makeFleetDashboard(accounts, overrides = {}) {
 }
 
 function bootAppHarness(fetchHandler, options = {}) {
-  const state = {
-    toasts: [],
-    intervals: [],
-    timeouts: [],
-    api: null,
-  };
+  const state = { toasts: [], intervals: [], timeouts: [], api: null };
   const toastEl = { hidden: true, replaceChildren() {}, setAttribute() {}, textContent: "" };
   const shellEl = { hidden: true };
   const doc = {
@@ -430,10 +425,7 @@ test("keyed inFlightActions prevents double-click spam, renders spinner on activ
       groups: [group],
       dashboard: dash,
       accounts: [acct],
-      api: {
-        isBusy: () => true,
-        isActionInFlight: (k) => k === "switch:local:a@example.com",
-      },
+      api: { isBusy: () => true, isActionInFlight: (k) => k === "switch:local:a@example.com" },
       onInspect: () => {},
     });
     const btn = row.findAll((n) => n.tagName === "BUTTON")[0];
@@ -443,7 +435,7 @@ test("keyed inFlightActions prevents double-click spam, renders spinner on activ
   });
 });
 
-test("non-stacking poll guard prevents overlapping ticks, accelerates to 2s during active refresh, and switchSide handles ForeignFamily + followAssignJob timeout cap", async () => {
+test("non-stacking poll guard prevents overlapping ticks, accelerates to 2s during active refresh, and switchSide handles ForeignFamily + followAssignJob timeout cap", async (t) => {
   let dashCalls = 0;
   let pauseDash = true;
   let releaseDash;
@@ -505,12 +497,13 @@ test("non-stacking poll guard prevents overlapping ticks, accelerates to 2s duri
     return jsonRes({ accounts: [] });
   });
   const jobApi = await jobHarness.ready();
+  t.mock.timers.enable({ apis: ["Date"] });
   const jobPromise = jobApi.followAssignJob({ id: "job-1", done: false, rows: [] }, () => {}, {
     maxMs: 5,
   });
-  await new Promise((r) => setTimeout(r, 10));
   const pollTimer = jobHarness.state.timeouts.find((t) => t.ms === 1000);
   assert.ok(pollTimer, "followAssignJob scheduled next poll timer");
+  t.mock.timers.tick(5);
   pollTimer.fn();
   const capped = await jobPromise;
   assert.equal(capped, null);

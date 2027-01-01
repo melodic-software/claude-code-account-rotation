@@ -382,12 +382,7 @@ export function writeViewV2(storage, state) {
 }
 
 export function createStore(storage) {
-  let state = {
-    ...readViewV2(storage),
-    search: "",
-    inspector: null,
-    expandedEmail: null,
-  };
+  let state = { ...readViewV2(storage), search: "", inspector: null, expandedEmail: null };
   const listeners = new Set();
 
   function getState() {

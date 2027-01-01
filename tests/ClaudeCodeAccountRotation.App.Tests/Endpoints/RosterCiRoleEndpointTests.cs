@@ -89,7 +89,7 @@ public sealed class RosterCiRoleEndpointTests
     }
 
     [Fact]
-    public async Task AnEditOfAnAccountNotOnARosterThatDoesNotParseLeavesTheFileAsItWas()
+    public async Task AnEditWhileTheRosterDoesNotParseIsRefusedAndLeavesTheFileAsItWas()
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
@@ -99,7 +99,8 @@ public sealed class RosterCiRoleEndpointTests
 
         using HttpResponseMessage response = await PatchAsync(client, """{ "notes": "edited" }""");
 
-        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await response.Content.ReadFromJsonAsync<JsonObject>(TestContext.Current.CancellationToken))!["refusal"]!.GetValue<string>().ShouldBe("RosterUnreadable");
         (await File.ReadAllTextAsync(rosterPath, TestContext.Current.CancellationToken)).ShouldBe(broken);
     }
 

@@ -7,7 +7,7 @@ const {
   makeSampleDashboard,
   loadMod,
   withFakeDom,
-} = require("./wave4-test-harness.js");
+} = require("./shell-test-harness.js");
 
 const withDom = (fn) =>
   withFakeDom({ window: { localStorage: null, matchMedia: () => ({ matches: false }) } }, fn);
@@ -75,16 +75,9 @@ test("assign-view persists billing-safety checkboxes across rerenders, disables 
         ciTokenStoredOn: "2026-12-01",
         consoleApiKeySetOn: "2026-12-01",
       },
-      usage: {
-        capturedAt: new Date(NOW).toISOString(),
-        limits: [],
-        credits: { enabled: null },
-      },
+      usage: { capturedAt: new Date(NOW).toISOString(), limits: [], credits: { enabled: null } },
     });
-    const dashboard = {
-      ...makeSampleDashboard([acct]),
-      laneCatalog: makeIntakeCatalog(),
-    };
+    const dashboard = { ...makeSampleDashboard([acct]), laneCatalog: makeIntakeCatalog() };
     const view = createAssignView();
     const render = () =>
       view.render({
@@ -142,14 +135,7 @@ test("fleet-view deduplicates Usage Alerts with Burn queue link, preserves draft
     let switchedTo = null;
     const dashboard = {
       ...makeSampleDashboard([makeAccount("a@example.com")]),
-      alerts: [
-        {
-          account: "a@example.com",
-          window: "7-day",
-          level: "warn",
-          threshold: 70,
-        },
-      ],
+      alerts: [{ account: "a@example.com", window: "7-day", level: "warn", threshold: 70 }],
     };
     const view = createFleetView();
     const render = () =>
@@ -208,10 +194,7 @@ test("accounts-view disables Delete selected at 0, uses singular Delete file CTA
       },
       showToast: (text, kind) => toasts.push({ text, kind }),
       mutate: async (_url, _m, _b, onDone) => {
-        const res = {
-          ok: true,
-          body: { deleted: ["quarantine/one.json"], refused: [] },
-        };
+        const res = { ok: true, body: { deleted: ["quarantine/one.json"], refused: [] } };
         onDone?.(res);
         return res;
       },
@@ -378,13 +361,7 @@ test("fleet-peers preserves toggle and scope when api.mutate calls onDone({ok:tr
       syncPaused: false,
       apiKeyAutoRotationEnabled: false,
       remotePeers: [
-        {
-          machine: "peer-1",
-          label: "Peer 1",
-          scope: "fullOperator",
-          paused: false,
-          online: true,
-        },
+        { machine: "peer-1", label: "Peer 1", scope: "fullOperator", paused: false, online: true },
       ],
     };
 
@@ -544,11 +521,7 @@ test("fleet-view formats local times via format.js, locks loading diagnostics bu
     const retryingBtn = findButton(currentDom, "Retrying...");
     assert.ok(retryingBtn, "foreground reloadConfig must immediately render Retrying...");
     assert.equal(retryingBtn.disabled, true);
-    resolveConfig({
-      ok: true,
-      status: 200,
-      body: { machineId: "m1", remotePeers: [] },
-    });
+    resolveConfig({ ok: true, status: 200, body: { machineId: "m1", remotePeers: [] } });
     await new Promise((r) => setImmediate(r));
 
     const loadDiagBtn = currentDom.findAll((n) => n.dataset?.actionKey === "fleet:diagnostics")[0];
@@ -571,18 +544,8 @@ test("fleet-view formats local times via format.js, locks loading diagnostics bu
       status: 200,
       body: {
         entries: [
-          {
-            timestamp: "2026-12-24T12:34:56Z",
-            level: "info",
-            category: "app",
-            message: "ok",
-          },
-          {
-            timestamp: "not-a-date",
-            level: "warn",
-            category: "app",
-            message: "fallback",
-          },
+          { timestamp: "2026-12-24T12:34:56Z", level: "info", category: "app", message: "ok" },
+          { timestamp: "not-a-date", level: "warn", category: "app", message: "fallback" },
         ],
       },
     });
@@ -724,17 +687,10 @@ test("drawer-secrets API key panel attaches aria-invalid only for missing-key er
   await withDom(async (doc) => {
     const { buildApiKeyPanel } = await loadMod("drawer-secrets.js");
     const acct = makeAccount("billing@example.com", {
-      roster: {
-        alias: "Billing",
-        ciRoles: [],
-        consoleApiKeySetOn: "2026-12-01",
-      },
+      roster: { alias: "Billing", ciRoles: [], consoleApiKeySetOn: "2026-12-01" },
       usage: { capturedAt: new Date(NOW).toISOString(), limits: [], credits: { enabled: null } },
     });
-    const dashboard = {
-      ...makeSampleDashboard([acct]),
-      laneCatalog: makeIntakeCatalog(),
-    };
+    const dashboard = { ...makeSampleDashboard([acct]), laneCatalog: makeIntakeCatalog() };
     const panel = buildApiKeyPanel({
       account: acct,
       admin: false,

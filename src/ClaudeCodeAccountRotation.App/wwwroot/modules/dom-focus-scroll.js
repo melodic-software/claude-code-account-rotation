@@ -36,9 +36,7 @@ export function captureScrollState(container) {
     }
   }
   for (const selector of PRESERVED_SCROLL_SELECTORS) {
-    recordScrollPosition(saved, seen, container.querySelector(selector), {
-      selector,
-    });
+    recordScrollPosition(saved, seen, container.querySelector(selector), { selector });
   }
   return saved.length ? saved : null;
 }

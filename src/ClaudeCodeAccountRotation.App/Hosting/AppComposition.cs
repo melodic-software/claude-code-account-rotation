@@ -445,11 +445,17 @@ internal static class AppComposition
         services.AddSingleton<WslSwitchJournals>();
         services.AddSingleton<WslHandOffServices>();
         services.AddSingleton<WslSwitch>();
-        services.AddSingleton(provider => new WslReconciliationScheduler(
-            provider.GetRequiredService<WslSwitch>(),
-            banner => provider.GetRequiredService<DashboardState>().Publish(current => current with { HandOffBanner = banner }),
-            provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<ILogger<WslReconciliationScheduler>>()));
+        services.AddSingleton<DetachedWorkDrain>();
+        services.AddSingleton(provider =>
+        {
+            WslReconciliationScheduler scheduler = new(
+                provider.GetRequiredService<WslSwitch>(),
+                banner => provider.GetRequiredService<DashboardState>().Publish(current => current with { HandOffBanner = banner }),
+                provider.GetRequiredService<TimeProvider>(),
+                provider.GetRequiredService<ILogger<WslReconciliationScheduler>>());
+            provider.GetRequiredService<DetachedWorkDrain>().Add(scheduler.StopAsync);
+            return scheduler;
+        });
         Result<PeerKeyMaterial?, string> peerKeyCheck = FleetComposition.ComposeRemotePeerServices(services, configuration, fullConfigPath);
         if (peerKeyCheck.IsFailure)
         {
@@ -475,6 +481,7 @@ internal static class AppComposition
             provider.GetRequiredService<ILogger<SideSupervisor>>(),
             provider.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping));
         services.AddHostedService(static provider => provider.GetRequiredService<SideSupervisor>());
+        services.AddHostedService(static provider => provider.GetRequiredService<DetachedWorkDrain>());
         services.AddHostedService<StateFileWatcher>();
         services.AddSingleton<QuotaRefreshWorker>();
         services.AddSingleton<RefreshAccountTrigger>(static provider =>
@@ -597,6 +604,7 @@ internal static class AppComposition
         app.UseMiddleware<LoopbackHostMiddleware>();
         app.UseMiddleware<LoopbackTokenMiddleware>();
         app.UseMiddleware<RequestTelemetryMiddleware>();
+        app.UseMiddleware<RosterUnreadableMiddleware>();
 
         bool isFollower = app.Services.GetRequiredService<ClaudeCodeAccountRotationConfiguration>().Role == RotationRole.Follower;
         ObservabilityComposition.MapHealthAndAutomationRoutes(app, isFollower);

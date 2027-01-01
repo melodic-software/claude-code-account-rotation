@@ -154,7 +154,7 @@ public sealed class LaneCatalogTests
                   "category": "maintenance",
                   "lanes": [
                     { "id": "work", "workflow": "melodic-software/ci-workflows/.github/workflows/implement-work-item.yml@main", "launcher": "run-agent-stage", "currentSecrets": ["AUTOMATIONS_CLAUDE_API_KEY"] },
-                    { "id": "changelog", "workflow": "upstream-apply-changelog.yml", "launcher": "run-claude-cli", "currentSecrets": ["AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN"] }
+                    { "id": "custom", "workflow": "repo-local-maintenance.yml", "launcher": "run-claude-cli", "currentSecrets": ["AUTOMATIONS_CLAUDE_CODE_OAUTH_TOKEN"] }
                   ]
                 }
               ]
@@ -166,7 +166,7 @@ public sealed class LaneCatalogTests
 
         lanes[0].WorkflowFile.ShouldBe("implement-work-item.yml");
         lanes[0].IsCanonicalCapability.ShouldBeTrue();
-        lanes[1].WorkflowFile.ShouldBe("upstream-apply-changelog.yml");
+        lanes[1].WorkflowFile.ShouldBe("repo-local-maintenance.yml");
         lanes[1].IsCanonicalCapability.ShouldBeFalse();
         catalog.IsKeyed(Org("AUTOMATIONS", "octo")).ShouldBe(true);
     }

@@ -97,22 +97,10 @@ export function parsePairingBundleText(input) {
   }
   const pinnedPublicKey = typeof obj.pinnedPublicKey === "string" ? obj.pinnedPublicKey.trim() : "";
   if (!pinnedPublicKey.startsWith("v1:") || pinnedPublicKey.length < MIN_PINNED_PUBLIC_KEY_LENGTH) {
-    return {
-      ok: false,
-      error: "Missing pinned public key (expected v1:...).",
-    };
+    return { ok: false, error: "Missing pinned public key (expected v1:...)." };
   }
   const label = typeof obj.label === "string" && obj.label.trim() ? obj.label.trim() : machine;
-  return {
-    ok: true,
-    bundle: {
-      ...obj,
-      machine,
-      label,
-      baseUrl,
-      pinnedPublicKey,
-    },
-  };
+  return { ok: true, bundle: { ...obj, machine, label, baseUrl, pinnedPublicKey } };
 }
 
 export function fetchFleetConfig(api) {
@@ -134,11 +122,7 @@ export function pairRemotePeer(api, bundleInput, options, onDone) {
   }
   const scope = options?.scope || "fullOperator";
   const labelOverride = typeof options?.label === "string" ? options.label.trim() : "";
-  const payload = {
-    ...parsed.bundle,
-    scope,
-    ...(labelOverride ? { label: labelOverride } : {}),
-  };
+  const payload = { ...parsed.bundle, scope, ...(labelOverride ? { label: labelOverride } : {}) };
   return api.mutate(
     "/api/fleet/peers",
     "POST",

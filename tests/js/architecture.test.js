@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { WWWROOT, walkFiles } = require("./wave4-test-harness.js");
+const { WWWROOT, walkFiles } = require("./shell-test-harness.js");
 
 const MAX_ASSET_LINES = 1000;
 const PURE_DOMAIN_MODULES = [
@@ -207,6 +207,8 @@ test("wwwroot JS and CSS files block reintroducing removed rejected glossary ide
     /\blineage\b/i,
     /sessionLogin/i,
     /\bsession-login\b/i,
+    /\bsession\s+family\b/i,
+    /funding[-_ ]?role/i,
     /\blaneTitleOf\b/,
     /\breleaseLane\b/,
     /\bswitchLane\b/,

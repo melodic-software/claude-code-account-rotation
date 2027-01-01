@@ -13,7 +13,7 @@ const {
   openFirstAccount,
   mountInstanceToken,
   runAppSource,
-} = require("./wave4-test-harness.js");
+} = require("./shell-test-harness.js");
 const { DEFAULT_VIEW_V2 } = require("../../src/ClaudeCodeAccountRotation.App/wwwroot/app.js");
 
 function flushTicks(count = 6) {
@@ -489,10 +489,7 @@ test("skipped non-forced drawer refresh still updates cached context for subpane
       },
     });
     const startShell = await loadStartShell();
-    const { viewRoot, inspectorHost } = startShell(fakeDocument, {
-      api,
-      dashboard: initialDash,
-    });
+    const { viewRoot, inspectorHost } = startShell(fakeDocument, { api, dashboard: initialDash });
 
     openFirstAccount(viewRoot);
     const genBtn = inspectorHost.findAll(

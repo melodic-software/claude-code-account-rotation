@@ -98,14 +98,7 @@ function buildRowActionsCell(ctx) {
   const account = item.account;
   const actCell = buildCell("cell cell-actions");
   actCell.appendChild(
-    buildMatrixRowGroups({
-      account,
-      groups,
-      dashboard,
-      accounts,
-      api,
-      onInspect,
-    }),
+    buildMatrixRowGroups({ account, groups, dashboard, accounts, api, onInspect }),
   );
 
   const inspectBtn = el("button", "btn quiet icon-btn");
@@ -407,12 +400,7 @@ function buildLedgerBody(ctx) {
   body.setAttribute("role", "rowgroup");
   if (!paged.slice.length) {
     body.appendChild(
-      buildLedgerEmptyRow({
-        accounts,
-        colSpan,
-        onStateChange,
-        onAddAccount: ctx.onAddAccount,
-      }),
+      buildLedgerEmptyRow({ accounts, colSpan, onStateChange, onAddAccount: ctx.onAddAccount }),
     );
     return body;
   }

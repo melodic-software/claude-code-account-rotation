@@ -10,17 +10,13 @@ workflows:
         - 'actions/setup-node@v7'
         - 'actions/upload-artifact@v7'
         - 'melodic-software/ci-workflows@main'
-    '.github/workflows/maintenance-run-mutation-dotnet.yml': []
     '.github/workflows/maintenance-scan-codeql.yml': []
     '.github/workflows/on-ad-hoc-agent.yml': []
     '.github/workflows/on-command-label.yml': []
-    '.github/workflows/on-gardening-schedule.yml': []
     '.github/workflows/on-issue-triage.yml': []
     '.github/workflows/on-pull-request-review.yml': []
     '.github/workflows/on-pull-request-unblock.yml': []
-    '.github/workflows/on-red-main-recovery.yml': []
     '.github/workflows/on-telemetry-schedule.yml': []
-    '.github/workflows/on-work-admission.yml': []
     '.github/workflows/on-work-implement.yml': []
     '.github/workflows/pr-check-contract.yml':
         - 'melodic-software/ci-workflows@main'
@@ -74,7 +70,7 @@ dependencies:
         repo_id: 192625955
     'melodic-software/ci-workflows@main':
         ref: 'main'
-        commit: 'sha1-a521252ee9ec07ff2699af74a62daaa9f3c03f5f'
+        commit: 'sha1-e6f13b4e4c9a3231ba1b3302d1a5f1338457999c'
         owner_id: 58273638
         repo_id: 1277198087
         uses:

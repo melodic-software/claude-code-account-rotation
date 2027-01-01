@@ -228,10 +228,15 @@ internal sealed class LocalAutoRotator(
         }
 
         IReadOnlyList<FleetHolder> holders = await fleet.Holders.ReadActiveHoldersAsync(cancellationToken);
-        Roster roster = await fleet.Roster.ReadAsync(cancellationToken);
+        (RosterSnapshot snapshot, string? problem) = await fleet.Roster.ReadWithProblemAsync(cancellationToken);
+        if (problem is not null)
+        {
+            return Refuse("RosterUnreadable", problem);
+        }
+
         LocalAutomationOptions policy = fleet.Runtime.LocalAutomation;
         ProactiveSelectionResult selection = SelectTarget(
-            roster, holders, AvailableAccounts(local, target, here), requested, policy);
+            snapshot.Roster, holders, AvailableAccounts(local, target, here), requested, policy);
         if (selection.TargetAccount is not AccountEmail account)
         {
             return Refuse(Exhausted, selection.Reason);

@@ -54,12 +54,7 @@ export function statusGlyph(tone, burnNow, isPaused) {
     });
   }
   if (isPaused) {
-    return icon("pause", {
-      size: 14,
-      className: "glyph paused",
-      title: "Paused",
-      label: "Paused",
-    });
+    return icon("pause", { size: 14, className: "glyph paused", title: "Paused", label: "Paused" });
   }
   const dot = el("span", `dot ${tone || "ok"}`);
   dot.setAttribute("role", "img");

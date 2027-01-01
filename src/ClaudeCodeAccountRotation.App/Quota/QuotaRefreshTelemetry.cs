@@ -153,8 +153,11 @@ internal sealed partial class QuotaRefreshTelemetry
     {
         if (_context.Records.Attribution is CiLaneAttributionStore attribution)
         {
-            Roster roster = await _context.Records.RosterFile.ReadAsync(CancellationToken.None);
-            await attribution.RecordUsageSnapshotAsync(account, snapshot, roster, CancellationToken.None);
+            (RosterSnapshot roster, string? problem) = await _context.Records.RosterFile.ReadWithProblemAsync(CancellationToken.None);
+            if (problem is null)
+            {
+                await attribution.RecordUsageSnapshotAsync(account, snapshot, roster.Roster, CancellationToken.None);
+            }
         }
 
         if (_context.Records.EventBus is AppEventBus eventBus)
