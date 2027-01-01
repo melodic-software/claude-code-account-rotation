@@ -2,7 +2,7 @@
   "homes": [
     {
       "repository": "https://github.com/melodic-software/standards",
-      "commit": "ffbf9ed85a83bfa8b1d5bf7d4bb56f7b3e5ba276",
+      "commit": "841d97f68ffd6b243ed6175fc2b41bcdbac3843a",
       "to": ".shared-files/standards",
       "paths": [
         "components/configuration-switches/switches.json",
