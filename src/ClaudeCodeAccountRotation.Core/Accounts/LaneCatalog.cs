@@ -31,7 +31,6 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
         "simplify-code.yml",
         "tidy-code.yml",
         "scan-architecture.yml",
-        "run-mutation-tests.yml",
         "verify-trigger.yml",
         "run-agent-stage.yml",
     };
