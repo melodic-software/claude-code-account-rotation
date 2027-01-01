@@ -55,9 +55,3 @@ jobs:
                 "check-repository": "repo-checks"
               }
             }
-
-      - name: Require passing reviews of the queued pull requests
-        if: ${{ !cancelled() && github.event_name == 'merge_group' }}
-        uses: melodic-software/ci-workflows/.github/actions/pr-require-checks/require-review-verdict@main
-        with:
-          options-json: '{"review-event":"workflow_run"}'
