@@ -17,6 +17,7 @@ workflows:
     '.github/workflows/on-pull-request-review.yml': []
     '.github/workflows/on-pull-request-unblock.yml': []
     '.github/workflows/on-telemetry-schedule.yml': []
+    '.github/workflows/on-work-implement.yml': []
     '.github/workflows/pr-check-contract.yml':
         - 'melodic-software/ci-workflows@main'
     '.github/workflows/pr-require-checks.yml':
@@ -69,7 +70,7 @@ dependencies:
         repo_id: 192625955
     'melodic-software/ci-workflows@main':
         ref: 'main'
-        commit: 'sha1-71d24d826d93dd915f5b6bf2ad486b4e7dbee467'
+        commit: 'sha1-97f01c42e99452de573e615eb190fb8f18fc1171'
         owner_id: 58273638
         repo_id: 1277198087
         uses:
