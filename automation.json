@@ -13,9 +13,6 @@
     },
     "staticAnalysis": {
       "mode": "enforcing"
-    },
-    "codeql": {
-      "languages": ["actions", "csharp", "javascript-typescript"]
     }
   },
   "execution": {
