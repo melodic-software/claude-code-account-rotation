@@ -32,7 +32,6 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
         "tidy-code.yml",
         "scan-architecture.yml",
         "verify-trigger.yml",
-        "run-agent-stage.yml",
     };
 
     public static string WorkflowFileName(string? workflow)
