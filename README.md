@@ -753,9 +753,8 @@ at organization scope for each organization it read, and every switch allowed at
 for each repository listed in `laneRepositories` in `config.json` (`["owner/name", ...]`; absent
 means none). Fail-closed `*_ENABLED` switches show running when `true` and stopped when `false`;
 when GitHub answers 404, organization-scoped fail-closed switches show `stopped`, while
-fail-closed switches read at repository scope (such as `AUTOMATION_LANES_REPO_ENABLED`,
-`DEPENDABOT_REVIEW_ENABLED`, and repository overrides of `QUEUE_REUSE_ENABLED`) show `not set, or
-not visible to this sign-in` as a warning (set `AUTOMATION_LANES_REPO_ENABLED` to `false` to stop
+fail-closed switches read at repository scope (such as `AUTOMATION_LANES_REPO_ENABLED` and
+`DEPENDABOT_REVIEW_ENABLED`) show `not set, or not visible to this sign-in` as a warning (set `AUTOMATION_LANES_REPO_ENABLED` to `false` to stop
 a repository).
 Default-on `*_DISABLED` opt-outs and kill switches show running when `false` or absent and
 stopped when `true`. Use lowercase `true` or `false`: any other value shows `unexpected value

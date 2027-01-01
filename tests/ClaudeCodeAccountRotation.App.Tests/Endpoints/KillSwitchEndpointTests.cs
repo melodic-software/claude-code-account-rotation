@@ -225,7 +225,6 @@ public sealed class KillSwitchEndpointTests
     [Theory]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", null, "not set")]
     [InlineData("DEPENDABOT_REVIEW_ENABLED", null, "not set")]
-    [InlineData("QUEUE_REUSE_ENABLED", null, "not set")]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", "true", "running")]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", "false", "stopped")]
     [InlineData("AUTOMATION_LANES_REPO_ENABLED", "", "unexpected value")]
