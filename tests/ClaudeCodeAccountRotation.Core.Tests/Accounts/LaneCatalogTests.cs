@@ -138,6 +138,26 @@ public sealed class LaneCatalogTests
         LaneCatalog.Parse(Minimal(Role("INTAKE", currentSecrets: "\"not a name\""))).IsFailure.ShouldBeTrue();
 
     [Fact]
+    public void TheCanonicalCapabilityWorkflowsAreTheOnesThatExist() =>
+        LaneCatalog.CanonicalCapabilityWorkflows.ShouldBe(
+            [
+                "implement-work-item.yml",
+                "review-pull-request.yml",
+                "run-checks.yml",
+                "triage-work-item.yml",
+                "unblock-pull-request.yml",
+                "merge-pull-request.yml",
+                "explore.yml",
+                "research.yml",
+                "analyze-telemetry.yml",
+                "simplify-code.yml",
+                "tidy-code.yml",
+                "scan-architecture.yml",
+                "verify-trigger.yml",
+            ],
+            ignoreOrder: true);
+
+    [Fact]
     public void CatalogDistinguishesCanonicalCapabilitiesFromRepoLocalWorkflows()
     {
         string json = """

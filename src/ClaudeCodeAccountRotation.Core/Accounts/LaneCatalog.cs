@@ -26,7 +26,6 @@ public sealed record LaneCatalog(string Organization, IReadOnlyList<LaneCatalogR
         "merge-pull-request.yml",
         "explore.yml",
         "research.yml",
-        "admit-work-items.yml",
         "analyze-telemetry.yml",
         "simplify-code.yml",
         "tidy-code.yml",
