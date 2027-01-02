@@ -514,10 +514,13 @@ public sealed class RosterEndpointTests
     [InlineData("{ not json", "it is not valid JSON at line 1")]
     [InlineData("""{ "accounts": [ { "alias": "home" } ] }""", "account 1 has no valid email address")]
     [InlineData("""{ "accounts": [ { "email": "a@example.com", "email": "b@example.com" } ] }""", "it names a field twice in one entry")]
+    [InlineData("""{ "accounts": [ { "email": "a@example.com", "alias": "café" } ] }""", "it is not valid UTF-8 text")]
+    [InlineData("""{ "accounts": [ { "email": "a@example.com", "alias": "\uD800" } ] }""", "it holds an incomplete character escape")]
+    [InlineData("""{ "accounts": [ { "email": "a@example.com" }, { "email": "a@example.com" } ] }""", "account 2 has the same email address as an account before it")]
     public async Task TheDashboardSaysWhyTheRosterFileCannotBeReadAndWhatToDo(string json, string reason)
     {
         await using AppFactory factory = await LiveOnAsync(TestContext.Current.CancellationToken);
-        await File.WriteAllTextAsync(Path.Combine(factory.AppData, RosterFile.FileName), json, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(factory.AppData, RosterFile.FileName), json, Encoding.Latin1, TestContext.Current.CancellationToken);
         using HttpClient client = factory.CreateMutatingClient();
 
         JsonObject dashboard = (await client.GetFromJsonAsync<JsonObject>(new Uri("/api/dashboard", UriKind.Relative), TestContext.Current.CancellationToken))!;

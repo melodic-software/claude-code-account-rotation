@@ -228,6 +228,12 @@ public sealed class WslSwitchTests
         reconciled.Banner.ShouldNotBeNull().ShouldContain("failed its check");
         reconciled.Banner.ShouldContain("restart the app on that side");
         reconciled.Banner.ShouldNotContain("answer");
+
+        harness.Clock.Advance(WslSwitch.StuckAfter + TimeSpan.FromHours(1));
+        string stuck = (await coordinator.ReconcileAsync(Token)).Banner.ShouldNotBeNull();
+        stuck.ShouldContain("in transit for 25 hours");
+        stuck.ShouldNotContain("you cancel it");
+        (await coordinator.CancelAsync(Token)).IsFailure.ShouldBeTrue();
         (await FingerprintAtAsync(harness.ClaimedPath(Incoming))).ShouldBe(incoming);
 
         harness.Side.OnAbort = null;
@@ -295,6 +301,25 @@ public sealed class WslSwitchTests
         Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
 
         harness.Side.Calls.ShouldNotContain("Commit");
+        await AssertGateRefusedAsync(harness, result, incoming);
+    }
+
+    [Fact]
+    public async Task AnExportFileThatNoOneNamedIsNeverSentACommit()
+    {
+        using WslSwitchHarness harness = new();
+        RefreshTokenFingerprint incoming = await SetUpAsync(harness);
+        harness.Side.OutgoingEmail = null;
+        harness.Side.OnImport = static async request =>
+        {
+            await File.WriteAllTextAsync(request.ExportPath, CredentialFiles.Shape("refresh-a").ToJsonString(), Token);
+            return Result<ImportAnswer, string>.Success(new ImportAnswer(null, null, false, null));
+        };
+        using WslSwitch coordinator = harness.Coordinator();
+
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
+
+        harness.Side.Calls.ShouldBe(["Dashboard", "Import", "Abort"]);
         await AssertGateRefusedAsync(harness, result, incoming);
     }
 
@@ -419,6 +444,25 @@ public sealed class WslSwitchTests
         harness.Side.Calls.ShouldContain("Abort");
         (await FingerprintAtAsync(harness.PairPath(Incoming))).ShouldBe(CredentialFiles.Pair("refresh-b").Fingerprint);
         (await HolderRecordFile.ReadAsync(harness.FolderFor(Incoming), Token)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task AnOutgoingAccountThatChangedAndWhoseAbortIsRefusedStaysAtClaimedWithoutACommit()
+    {
+        using WslSwitchHarness harness = new();
+        RefreshTokenFingerprint incoming = await SetUpAsync(harness);
+        harness.Side.AnswerImport("refresh-c", "refresh-c", "someone-else@example.com");
+        harness.Side.OnAbort = static () =>
+            Task.FromResult(Result<Unit, string>.Failure("the connection was reset"));
+        harness.Side.Status = new ImportStatus(false, ImportStep.Exported, null, null, "an import is in flight at Exported, before the swap");
+        using WslSwitch coordinator = harness.Coordinator();
+
+        Result<WslSwitchOutcome, SwitchRefusal> result = await SwitchToIncomingAsync(coordinator);
+
+        result.Error.ShouldBe(SwitchRefusal.AbortNotConfirmed);
+        harness.Side.Calls.ShouldBe(["Dashboard", "Import", "Abort", "Status"]);
+        (await harness.Journal.ReadOpenAsync(Token))!.StepReached.ShouldBe(WslSwitchStep.Claimed);
+        (await FingerprintAtAsync(harness.ClaimedPath(Incoming))).ShouldBe(incoming);
     }
 
     [Fact]

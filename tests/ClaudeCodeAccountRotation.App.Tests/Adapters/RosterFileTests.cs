@@ -1,3 +1,4 @@
+using System.Text;
 using ClaudeCodeAccountRotation.App.Adapters.FileSystem;
 using ClaudeCodeAccountRotation.Core.Accounts;
 using ClaudeCodeAccountRotation.Core.Fleet;
@@ -19,10 +20,10 @@ public sealed class RosterFileTests : IDisposable
         }
     }
 
-    private async Task WriteRosterAsync(string json)
+    private async Task WriteRosterAsync(string json, Encoding? encoding = null)
     {
         Directory.CreateDirectory(_appData);
-        await File.WriteAllTextAsync(Path.Combine(_appData, RosterFile.FileName), json, TestContext.Current.CancellationToken);
+        await File.WriteAllTextAsync(Path.Combine(_appData, RosterFile.FileName), json, encoding ?? Encoding.Default, TestContext.Current.CancellationToken);
     }
 
     private static async Task<RosterEntry> FindAAsync(RosterFile file) =>
@@ -95,9 +96,12 @@ public sealed class RosterFileTests : IDisposable
     [InlineData("""{ "accounts": [ { "email": "a@example.com" } ], "accounts": [] }""")]
     [InlineData("""{ "accounts": [ { "email": "a@example.com", "alias": "work", "alias": "home" } ] }""")]
     [InlineData("""{ "accounts": [ { "email": "a@example.com", "alias": "work" }, { "email": "b.example.com", "alias": "home" } ] }""")]
+    [InlineData("""{ "accounts": [ { "email": "a@example.com", "alias": "café" } ] }""")]
+    [InlineData("""{ "accounts": [ { "email": "a@example.com", "alias": "\uD800" } ] }""")]
+    [InlineData("""{ "accounts": [ { "email": "a@example.com", "alias": "work" }, { "email": "a@example.com", "alias": "home" } ] }""")]
     public async Task AFileThatCannotBeReadInFullIsNeverOverwritten(string json)
     {
-        await WriteRosterAsync(json);
+        await WriteRosterAsync(json, Encoding.Latin1);
         using RosterFile file = new(_appData);
         using RosterFile peer = new(Path.Combine(_appData, "peer"));
         await peer.UpdateAsync(static roster => roster.With(new RosterEntry(Email("c@example.com"))), TestContext.Current.CancellationToken);
@@ -108,7 +112,28 @@ public sealed class RosterFileTests : IDisposable
         await Should.ThrowAsync<IOException>(() => file.MergeFromPeerAsync(remote, TestContext.Current.CancellationToken));
 
         update.Message.ShouldContain(RosterFile.FileName);
-        (await File.ReadAllTextAsync(Path.Combine(_appData, RosterFile.FileName), TestContext.Current.CancellationToken)).ShouldBe(json);
+        (await File.ReadAllTextAsync(Path.Combine(_appData, RosterFile.FileName), Encoding.Latin1, TestContext.Current.CancellationToken)).ShouldBe(json);
+    }
+
+    [Theory]
+    [InlineData("a@example.com", "a@example.com", true)]
+    [InlineData("a@example.com", "A@Example.COM", true)]
+    [InlineData("a@example.com", " a@example.com ", true)]
+    [InlineData("a@example.com", "a+ci@example.com", false)]
+    public async Task AnAccountIsListedTwiceWhenAnEditWouldReplaceBothEntries(string first, string second, bool twice)
+    {
+        await WriteRosterAsync($$"""{ "accounts": [ { "email": "b@example.com" }, { "email": "{{first}}" }, { "email": "{{second}}" } ] }""");
+        using RosterFile file = new(_appData);
+
+        string? problem = (await file.ReadWithProblemAsync(TestContext.Current.CancellationToken)).Problem;
+
+        (new Roster([new RosterEntry(Email(first))]).With(new RosterEntry(Email(second))).Entries.Count == 1).ShouldBe(twice);
+        (problem is not null).ShouldBe(twice);
+        if (twice)
+        {
+            problem.ShouldNotBeNull().ShouldContain("account 3 has the same email address as an account before it");
+            problem.ShouldNotContain("@");
+        }
     }
 
     [Fact]
@@ -118,7 +143,7 @@ public sealed class RosterFileTests : IDisposable
         await File.WriteAllTextAsync(
             Path.Combine(_appData, RosterFile.FileName),
             """{ "accounts": [ { "email": "a@example.com", "alias": "work" } ] }""",
-            System.Text.Encoding.UTF8,
+            Encoding.UTF8,
             TestContext.Current.CancellationToken);
         using RosterFile file = new(_appData);
 
