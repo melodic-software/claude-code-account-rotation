@@ -1,6 +1,6 @@
 # Review policy
 
-Repository-specific review policy for `melodic-software/claude-code-account-rotation` (public local .NET loopback executable for Claude Code account switching, quota visibility, and OS-store-backed CI credential assignment). Inherits the organization four-axis baseline and owner stop contract in [`standards/review/policy-defaults.md`](https://github.com/melodic-software/standards/blob/main/standards/review/policy-defaults.md).
+Repository-specific review policy for `melodic-software/claude-code-account-rotation` (public local .NET loopback executable for Claude Code account switching, quota visibility, and OS-store-backed CI credential assignment). Inherits the organization baseline and owner stop contract in [`standards/review/policy-defaults.md`](https://github.com/melodic-software/standards/blob/main/standards/review/policy-defaults.md).
 
 ## Risk
 
@@ -14,8 +14,3 @@ Repository-specific review policy for `melodic-software/claude-code-account-rota
 ## Decisions
 
 - Escalate any change to credential-storage semantics, auto-rotation scope or defaults, cross-volume journaling guarantees, or loopback security posture.
-
-## Break-glass
-
-- Red-`main` recovery reverts and urgent credential-handling or security hotfixes labeled `break-glass` may bypass non-security ceremony once the full Release test suite passes.
-- Break-glass never relaxes OS credential-store exclusivity, move-never-copy guarantees, non-fork auto-rotation guards, or `docs/review/policy.md` self-edit review.
