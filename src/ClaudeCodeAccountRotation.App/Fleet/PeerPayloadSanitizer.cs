@@ -4,8 +4,9 @@ namespace ClaudeCodeAccountRotation.App.Fleet;
 
 internal static class PeerPayloadSanitizer
 {
-    private static readonly HashSet<string> _forbiddenKeys = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly HashSet<string> _forbiddenKeys =
+    [
+        with(StringComparer.OrdinalIgnoreCase),
         "accessToken",
         "refreshToken",
         "claudeAiOauth",
@@ -16,7 +17,7 @@ internal static class PeerPayloadSanitizer
         "adminApiKey",
         "oauthToken",
         "tokenSecretValue",
-    };
+    ];
 
     private static readonly string[] _forbiddenValuePrefixes =
     [

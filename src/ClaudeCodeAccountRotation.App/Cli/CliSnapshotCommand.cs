@@ -186,7 +186,7 @@ internal static partial class CliSnapshotCommand
         string FallbackOrganization,
         Dictionary<string, List<string>> SecondaryHolders)
     {
-        public Dictionary<string, string> CustomProfiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, string> CustomProfiles { get; } = [with(StringComparer.OrdinalIgnoreCase)];
     }
 
     private static string PrimaryOrganization(JsonObject dashboard, Dictionary<string, string> orgMap) =>
@@ -224,7 +224,7 @@ internal static partial class CliSnapshotCommand
     private static List<SandboxBrowserProfileScenario> BrowserProfilesOf(List<SandboxAccountScenario> accounts)
     {
         List<SandboxBrowserProfileScenario> profiles = [];
-        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (SandboxAccountScenario account in accounts)
         {
             if (account.Browser is string browser
@@ -275,7 +275,7 @@ internal static partial class CliSnapshotCommand
                 .OfType<string>(),
             StringComparer.OrdinalIgnoreCase);
 
-        Dictionary<string, string> map = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> map = [with(StringComparer.OrdinalIgnoreCase)];
         int sequence = 1;
         foreach (string raw in rawEmails)
         {
@@ -298,7 +298,7 @@ internal static partial class CliSnapshotCommand
                 .OfType<string>(),
             StringComparer.OrdinalIgnoreCase);
 
-        Dictionary<string, string> map = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> map = [with(StringComparer.OrdinalIgnoreCase)];
         int sequence = 1;
         foreach (string raw in orgs)
         {
@@ -320,7 +320,7 @@ internal static partial class CliSnapshotCommand
                 .OfType<string>(),
             StringComparer.OrdinalIgnoreCase);
 
-        Dictionary<string, string> map = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> map = [with(StringComparer.OrdinalIgnoreCase)];
         int sequence = 1;
         foreach (string raw in prefixes)
         {
@@ -333,7 +333,7 @@ internal static partial class CliSnapshotCommand
 
     private static Dictionary<string, List<string>> CollectSecondaryHolders(JsonObject status, string localSide)
     {
-        Dictionary<string, List<string>> result = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, List<string>> result = [with(StringComparer.OrdinalIgnoreCase)];
         if (status["activeSides"] is not JsonArray sides)
         {
             return result;
@@ -434,7 +434,7 @@ internal static partial class CliSnapshotCommand
         IReadOnlyList<SandboxAccountScenario> accounts,
         DateTimeOffset capturedAt)
     {
-        Dictionary<string, SandboxOrgSecretScenario> secrets = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, SandboxOrgSecretScenario> secrets = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (SandboxCiRoleScenario role in accounts.SelectMany(static a => a.CiRoles))
         {
             if (string.IsNullOrWhiteSpace(role.Prefix))
@@ -471,7 +471,7 @@ internal static partial class CliSnapshotCommand
                 .OfType<string>(),
             StringComparer.OrdinalIgnoreCase);
 
-        Dictionary<string, string> map = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> map = [with(StringComparer.OrdinalIgnoreCase)];
         int sequence = 1;
         foreach (string raw in categories)
         {
@@ -536,7 +536,7 @@ internal static partial class CliSnapshotCommand
                 ["id"] = id + "-lane",
                 ["workflow"] = id + ".yml",
                 ["launcher"] = keyed ? "run-claude-cli" : "claude-code-action",
-                ["currentSecrets"] = keyed ? new JsonArray(tokenSecret, keySecret) : new JsonArray(tokenSecret),
+                ["currentSecrets"] = keyed ? new JsonArray(tokenSecret, keySecret) : [with(tokenSecret)],
             }),
         };
     }

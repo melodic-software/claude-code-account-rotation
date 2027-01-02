@@ -24,7 +24,8 @@ Forms:
 Output:
   Prints files/distinct/duplicates/unreadable, recovery, and quarantine counts.
   Exits 0 only when duplicates=0 and unreadable=0; recovery does not change the
-  exit code. A non-zero recovery names each file. For one directly in recovery/,
+  exit code. When a directory cannot be listed completely, it names the directory
+  and exits 1. A non-zero recovery names each file. For one directly in recovery/,
   restart the tool or click that account's own Refresh usage, then run the check
   again. Files in recovery/stale/ count too, and neither action removes them.
 EOF
@@ -86,23 +87,32 @@ else
 fi
 credential_file=".credentials.json"
 
+listing="$(mktemp)"
+trap 'rm -f "$listing"' EXIT
+
+append_found() {
+  local -n found="$1"
+  local directory="$2"
+  shift 2
+  if ! find "$directory" "$@" -print0 | sort -z >"$listing"; then
+    echo "error: cannot list $directory completely, so the sweep stops without a result" >&2
+    exit 1
+  fi
+  mapfile -d '' -t -O "${#found[@]}" found <"$listing"
+}
+
 collect_temps() {
-  local dir="$1" pattern="${2:-.*.tmp}" entry
-  local -n target="${3:-files}"
+  local dir="$1" pattern="${2:-.*.tmp}" target="${3:-files}"
   [[ -d "$dir" ]] || return 0
-  while IFS= read -r -d '' entry; do
-    target+=("$entry")
-  done < <(find "$dir" -maxdepth 1 -name "$pattern" -type f -print0 | sort -z)
+  append_found "$target" "$dir" -maxdepth 1 -name "$pattern" -type f
 }
 
 collect_root() {
-  local root="$1" entry
+  local root="$1"
   [[ -d "$root" ]] || return 0
-  while IFS= read -r -d '' entry; do
-    files+=("$entry")
-  done < <(find "$root" -type f \
+  append_found files "$root" -type f \
     \( -name "*$credential_file" -o -name '*.incoming' -o -name '.*.tmp' \) \
-    -not -path "*/recovery/*" -print0 | sort -z)
+    -not -path "*/recovery/*"
 }
 
 declare -a files=()
@@ -121,12 +131,12 @@ else
   fi
 
   if [[ -d "$profiles_root" ]]; then
-    while IFS= read -r -d '' file; do
-      files+=("$file")
-    done < <(find "$profiles_root" -mindepth 2 -maxdepth 2 -name "$credential_file" -type f -print0 | sort -z)
-    while IFS= read -r -d '' dir; do
+    append_found files "$profiles_root" -mindepth 2 -maxdepth 2 -name "$credential_file" -type f
+    declare -a profile_dirs=()
+    append_found profile_dirs "$profiles_root" -mindepth 1 -maxdepth 1 -type d
+    for dir in "${profile_dirs[@]}"; do
       collect_temps "$dir"
-    done < <(find "$profiles_root" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
+    done
   fi
 
 fi
@@ -138,11 +148,9 @@ declare -a quarantine_files=()
 for state_dir in "${state_dirs[@]}"; do
   directory="$state_dir/quarantine"
   [[ -d "$directory" ]] || continue
-  while IFS= read -r -d '' entry; do
-    quarantine_files+=("$entry")
-    [[ ${#roots[@]} -gt 0 ]] || files+=("$entry")
-  done < <(find "$directory" -type f -print0 | sort -z)
+  append_found quarantine_files "$directory" -type f
 done
+[[ ${#roots[@]} -gt 0 ]] || files+=("${quarantine_files[@]}")
 
 declare -A holders=()
 duplicates=0
@@ -176,9 +184,7 @@ done
 declare -a recovery_files=()
 for directory in "${recovery_roots[@]}"; do
   [[ -d "$directory" ]] || continue
-  while IFS= read -r -d '' entry; do
-    recovery_files+=("$entry")
-  done < <(find "$directory" -maxdepth 1 -name "*$credential_file" -type f -print0 | sort -z)
+  append_found recovery_files "$directory" -maxdepth 1 -name "*$credential_file" -type f
   collect_temps "$directory" '.*.tmp' recovery_files
 done
 for entry in "${recovery_files[@]}"; do

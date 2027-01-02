@@ -44,7 +44,7 @@ internal sealed partial class DashboardAssembler
 
     private readonly Lock _unreadableWarningGate = new();
 
-    private readonly HashSet<string> _unreadableFoldersWarned = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly HashSet<string> _unreadableFoldersWarned = [with(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)];
 
     private const string AdoptSentence = "Click Adopt to put the live account on the roster.";
 

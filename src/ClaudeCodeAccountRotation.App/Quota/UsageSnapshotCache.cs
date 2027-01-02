@@ -77,7 +77,7 @@ internal sealed partial class UsageSnapshotCache : IDisposable
         try
         {
             JsonObject entries = await ReadForMergeAsync(cancellationToken) ?? [];
-            List<UsageSnapshot> mergedSnapshots = new(snapshots.Count);
+            List<UsageSnapshot> mergedSnapshots = [with(snapshots.Count)];
             bool anyChanged = false;
 
             foreach (UsageSnapshot snapshot in snapshots)

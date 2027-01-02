@@ -216,7 +216,7 @@ internal sealed partial class StartupReconciliation(
         string profilesRoot,
         CancellationToken cancellationToken)
     {
-        HashSet<string> unacknowledgedSlots = new(_pathComparer);
+        HashSet<string> unacknowledgedSlots = [with(_pathComparer)];
         int restored = 0;
         foreach (ReserveSlot slot in LegacyReserveSlots(profilesRoot))
         {
@@ -273,7 +273,7 @@ internal sealed partial class StartupReconciliation(
 
     private static List<ReserveSlot> LegacyReserveSlots(string profilesRoot)
     {
-        Dictionary<string, ReserveSlot> bySlot = new(_pathComparer);
+        Dictionary<string, ReserveSlot> bySlot = [with(_pathComparer)];
         foreach (string transitFile in LegacyReserveDirectories(profilesRoot).SelectMany(Directory.EnumerateFiles))
         {
             if (!SessionFamilyStore.TryResolveMailboxSlot(profilesRoot, Path.GetFileName(transitFile), out string slotFolder, out AccountEmail email, out bool isExport))

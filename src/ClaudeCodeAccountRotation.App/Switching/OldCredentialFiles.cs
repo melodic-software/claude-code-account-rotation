@@ -55,7 +55,7 @@ internal sealed partial class OldCredentialFiles(
         ILookup<string, ListedFile> listed = Listed().ToLookup(static entry => entry.FullPath, _pathComparer);
 
         List<string> deleted = [];
-        HashSet<string> deletedPaths = new(_pathComparer);
+        HashSet<string> deletedPaths = [with(_pathComparer)];
         List<OldCredentialRefusal> refused = [];
         foreach (string name in names.Distinct(StringComparer.Ordinal))
         {

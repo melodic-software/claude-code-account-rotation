@@ -26,7 +26,7 @@ internal sealed class EcdsaEcdhPeerCrypto : IPeerCrypto
         ArgumentNullException.ThrowIfNull(localKeys);
         ArgumentNullException.ThrowIfNull(pinnedPeers);
         _keys = new Lazy<PeerKeyMaterial>(localKeys);
-        _staticPinnedPeers = new Dictionary<MachineId, PeerPublicKeyBundle>(pinnedPeers);
+        _staticPinnedPeers = [with(pinnedPeers)];
     }
 
     public EcdsaEcdhPeerCrypto(

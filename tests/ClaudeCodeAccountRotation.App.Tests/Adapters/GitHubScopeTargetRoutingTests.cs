@@ -320,7 +320,7 @@ public sealed class GitHubScopeTargetRoutingTests : IDisposable
     {
         public List<string> Paths { get; } = [];
 
-        public Dictionary<string, Result<JsonNode, GhApiFailure>> ByPath { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, Result<JsonNode, GhApiFailure>> ByPath { get; } = [with(StringComparer.Ordinal)];
 
         public Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
         {

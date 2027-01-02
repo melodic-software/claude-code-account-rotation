@@ -60,8 +60,9 @@ internal sealed class UiTelemetryStore
     private const int HexTraceIdLength = 32;
     private const int HexSpanIdLength = 16;
 
-    private static readonly HashSet<string> _allowedKinds = new(StringComparer.Ordinal)
-    {
+    private static readonly HashSet<string> _allowedKinds =
+    [
+        with(StringComparer.Ordinal),
         "ui.click",
         "ui.action",
         "ui.tab",
@@ -70,7 +71,7 @@ internal sealed class UiTelemetryStore
         "ui.error",
         "ui.assertion",
         "ui.state",
-    };
+    ];
 
     private readonly Lock _mutex = new();
     private readonly RingBuffer<UiTelemetryEvent> _events = new(DefaultEventCapacity);
@@ -378,7 +379,7 @@ internal sealed class UiTelemetryStore
 
     private static Dictionary<string, string> ExtractAttributes(JsonObject rawEvent)
     {
-        Dictionary<string, string> result = new(StringComparer.Ordinal);
+        Dictionary<string, string> result = [with(StringComparer.Ordinal)];
         if (rawEvent["data"] is not JsonObject dataObj)
         {
             return result;

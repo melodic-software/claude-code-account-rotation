@@ -29,7 +29,7 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
     private readonly Lock _stateLock = new();
     private readonly string _path;
     private readonly ILogger _logger;
-    private readonly Dictionary<string, AccountWatermark> _watermarks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, AccountWatermark> _watermarks = [with(StringComparer.OrdinalIgnoreCase)];
     private readonly Dictionary<(DateOnly Day, string Role), DailyBucket> _buckets = [];
     private bool _loaded;
     private int _disposed;
@@ -203,7 +203,7 @@ internal sealed partial class CiLaneAttributionStore : IDisposable
         var today = DateOnly.FromDateTime(now.UtcDateTime);
         DateOnly cutoff = today.AddDays(-(days - 1));
 
-        Dictionary<string, (double Delta, int Runs)> totals = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, (double Delta, int Runs)> totals = [with(StringComparer.OrdinalIgnoreCase)];
         lock (_stateLock)
         {
             foreach (((DateOnly day, string role), DailyBucket bucket) in _buckets)

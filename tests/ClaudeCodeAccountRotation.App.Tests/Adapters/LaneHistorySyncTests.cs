@@ -74,7 +74,7 @@ public sealed class LaneHistorySyncTests : IDisposable
 
         const int maxBytes = 500;
         DateTimeOffset? cursor = null;
-        HashSet<string> receivedKeys = new(StringComparer.Ordinal);
+        HashSet<string> receivedKeys = [with(StringComparer.Ordinal)];
         List<LaneHistoryEntry> collected = [];
         int pages = 0;
 

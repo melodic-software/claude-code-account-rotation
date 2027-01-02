@@ -149,8 +149,8 @@ internal sealed class PeerLocalTelemetryBuilder(
             .. parkedProfiles.Select(static profile => profile.Email),
             .. roster.Entries.Select(static entry => entry.Email),
         ];
-        HashSet<string> loggedIn = new(StringComparer.OrdinalIgnoreCase);
-        HashSet<string> pullable = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> loggedIn = [with(StringComparer.OrdinalIgnoreCase)];
+        HashSet<string> pullable = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (AccountEmail email in emails)
         {
             string accountFolder = localSources.Profiles.FolderPathFor(email);

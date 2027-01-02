@@ -177,7 +177,7 @@ internal sealed partial class CiFailoverExecutor(
         CancellationToken cancellationToken)
     {
         ConfigurationSwitchDefinition costGate = ConfigurationSwitchCatalog.Default.CostGate;
-        HashSet<string> runningOrgs = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> runningOrgs = [with(StringComparer.OrdinalIgnoreCase)];
         List<string> orgs =
         [
             .. keyRoles

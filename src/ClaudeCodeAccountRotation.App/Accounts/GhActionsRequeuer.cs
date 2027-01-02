@@ -34,15 +34,16 @@ internal sealed partial class GhActionsRequeuer(
     private const int MaxRunsRequeuedPerPass = 10;
     private const int MaxAnnotatedJobsPerRun = 5;
 
-    private static readonly HashSet<string> _trustedEvents = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly HashSet<string> _trustedEvents =
+    [
+        with(StringComparer.OrdinalIgnoreCase),
         "push",
         "schedule",
         "workflow_dispatch",
         "workflow_run",
         "merge_group",
         "pull_request",
-    };
+    ];
 
     private static readonly string[] _limitIndicators =
     [

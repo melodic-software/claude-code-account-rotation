@@ -119,7 +119,7 @@ internal sealed class ApiKeyAutoRotationStateFile : IDisposable
     };
 
     private static JsonArray ToJson(ImmutableHashSet<string> organizations) =>
-        new([.. organizations.Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)]);
+        [with([.. organizations.Order(StringComparer.OrdinalIgnoreCase).Select(static org => (JsonNode)org)])];
 
     private static ImmutableHashSet<string> Organizations(JsonNode? node) =>
         ImmutableHashSet.CreateRange(

@@ -954,7 +954,7 @@ public sealed partial class CiTokenRoleEndpointTests
 
     private sealed class PathReader : IGhApiReader
     {
-        public Dictionary<string, Result<JsonNode, GhApiFailure>> Answers { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, Result<JsonNode, GhApiFailure>> Answers { get; } = [with(StringComparer.Ordinal)];
 
         public List<string> Paths { get; } = [];
 

@@ -53,7 +53,7 @@ public sealed class CredentialPairTests
     [Fact]
     public void FromJsonRefusesAFileWithoutTheOauthObject()
     {
-        CredentialPair.FromJson(new JsonObject()).IsFailure.ShouldBeTrue();
+        CredentialPair.FromJson([]).IsFailure.ShouldBeTrue();
     }
 
     [Fact]

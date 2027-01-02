@@ -292,7 +292,7 @@ internal sealed partial class ApiKeyAutoRotator
 
         public List<string> Errors { get; } = [];
 
-        public HashSet<string> FailedStops { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> FailedStops { get; } = [with(StringComparer.OrdinalIgnoreCase)];
 
         public ApiKeyAutoRotationPassResult ToResult() => new(
             Skipped: false,

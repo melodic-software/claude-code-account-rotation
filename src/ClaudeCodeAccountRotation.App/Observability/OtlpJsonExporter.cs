@@ -523,7 +523,7 @@ internal sealed partial class OtlpJsonExporter : BackgroundService
 
     private static KeyValuePair<string, object?>[] CopyScrubbedTags(ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {
-        List<KeyValuePair<string, object?>> list = new(tags.Length);
+        List<KeyValuePair<string, object?>> list = [with(tags.Length)];
         foreach (KeyValuePair<string, object?> tag in tags)
         {
             if (tag.Value is not null && !IsSensitiveAttributeKey(tag.Key))

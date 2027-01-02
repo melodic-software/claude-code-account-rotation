@@ -321,7 +321,7 @@ internal static class ConfigurationFile
             : null;
 
     private static JsonArray? StringArrayToJson(IReadOnlyList<string>? values) =>
-        values is null ? null : new JsonArray([.. values.Select(static value => (JsonNode)value)]);
+        values is null ? null : [with([.. values.Select(static value => (JsonNode)value)])];
 
     private static ApiKeyAutoRotationConfiguration? ApiKeyAutoRotation(JsonNode node)
     {
@@ -656,7 +656,7 @@ internal static class ConfigurationFile
             return null;
         }
 
-        Dictionary<string, string> executables = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> executables = [with(StringComparer.OrdinalIgnoreCase)];
         foreach ((string browser, JsonNode? path) in overrides)
         {
             if (path is JsonValue value && value.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text))

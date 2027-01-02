@@ -276,7 +276,7 @@ internal sealed partial class PeerV2ImportSession
             active.Email,
             active.Side,
             active.IncomingFingerprint,
-            active.IncomingAccount?.DeepClone().AsObject() ?? new JsonObject(),
+            active.IncomingAccount?.DeepClone().AsObject() ?? [],
             active.Outgoing)
         {
             Caller = active.Caller,

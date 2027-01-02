@@ -535,7 +535,7 @@ internal static class PeerSyncJson
             return results;
         }
 
-        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (JsonNode? item in array)
         {
             if (item is JsonValue val && val.TryGetValue(out string? text) && !string.IsNullOrWhiteSpace(text))

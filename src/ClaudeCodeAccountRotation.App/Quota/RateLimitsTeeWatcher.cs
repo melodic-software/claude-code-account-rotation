@@ -61,7 +61,7 @@ internal sealed partial class RateLimitsTeeWatcher : BackgroundService
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         List<FileSystemWatcher> watchers = [];
-        HashSet<string> watchedLegacyDirs = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        HashSet<string> watchedLegacyDirs = [with(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)];
         try
         {
             TryWatchUsageStateDirectory(watchers);

@@ -165,7 +165,7 @@ public sealed class SubscriptionTierPolicy
     private static Result<List<string>, string> NormalizeEntries(IEnumerable<string> values, string fieldName)
     {
         List<string> normalized = [];
-        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (string raw in values)
         {
             if (string.IsNullOrWhiteSpace(raw))

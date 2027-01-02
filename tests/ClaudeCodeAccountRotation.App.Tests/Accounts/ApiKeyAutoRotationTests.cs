@@ -1360,9 +1360,9 @@ public sealed partial class ApiKeyAutoRotationTests
 
     private sealed class ScriptedReader : IGhApiReader
     {
-        public Dictionary<string, Func<Result<JsonNode, GhApiFailure>>> OnGet { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, Func<Result<JsonNode, GhApiFailure>>> OnGet { get; } = [with(StringComparer.Ordinal)];
 
-        public Dictionary<string, Func<Task<Result<JsonNode, GhApiFailure>>>> OnGetAsync { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, Func<Task<Result<JsonNode, GhApiFailure>>>> OnGetAsync { get; } = [with(StringComparer.Ordinal)];
         public List<string> RequestedPaths { get; } = [];
 
         public async Task<Result<JsonNode, GhApiFailure>> GetAsync(string path, CancellationToken cancellationToken)
@@ -1411,7 +1411,7 @@ public sealed partial class ApiKeyAutoRotationTests
 
         public Result<Unit, GhApiFailure>? NextResult { get; set; }
 
-        public HashSet<string> FailNames { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> FailNames { get; } = [with(StringComparer.Ordinal)];
 
         public async Task<Result<Unit, GhApiFailure>> SetOrganizationVariableAsync(
             string organization,

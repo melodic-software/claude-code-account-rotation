@@ -35,14 +35,15 @@ internal sealed class OperatorActionRing
     public const int MaxCapacity = 2000;
     private const int DurationRoundingDigits = 2;
 
-    private static readonly HashSet<string> _allowedActors = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly HashSet<string> _allowedActors =
+    [
+        with(StringComparer.OrdinalIgnoreCase),
         "ui",
         "mcp",
         "cli",
         "peer",
         "auto",
-    };
+    ];
 
     private readonly Lock _mutex = new();
     private readonly RingBuffer<OperatorActionEntry> _entries;

@@ -10,7 +10,7 @@ internal sealed class SpyReader : IGhApiReader
 {
     public List<string> Paths { get; } = [];
 
-    public Dictionary<string, Result<JsonNode, GhApiFailure>> ByPath { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, Result<JsonNode, GhApiFailure>> ByPath { get; } = [with(StringComparer.Ordinal)];
 
     public Queue<Result<JsonNode, GhApiFailure>> Answers { get; } = new();
 

@@ -37,7 +37,7 @@ internal sealed class RemotePeerRegistry
 {
     private readonly Lock _lock = new();
     private Dictionary<MachineId, RemotePeerConfiguration> _byMachine = [];
-    private Dictionary<string, RemotePeerConfiguration> _byKeyId = new(StringComparer.Ordinal);
+    private Dictionary<string, RemotePeerConfiguration> _byKeyId = [with(StringComparer.Ordinal)];
     private Dictionary<MachineId, PeerPublicKeyBundle> _bundlesByMachine = [];
     private IReadOnlyList<RemotePeerConfiguration> _all = [];
 
@@ -140,7 +140,7 @@ internal sealed class RemotePeerRegistry
     private void RebuildLocked(IReadOnlyList<RemotePeerConfiguration> peers)
     {
         Dictionary<MachineId, RemotePeerConfiguration> byMachine = [];
-        Dictionary<string, RemotePeerConfiguration> byKeyId = new(StringComparer.Ordinal);
+        Dictionary<string, RemotePeerConfiguration> byKeyId = [with(StringComparer.Ordinal)];
         Dictionary<MachineId, PeerPublicKeyBundle> bundles = [];
         List<RemotePeerConfiguration> valid = [];
         foreach (RemotePeerConfiguration peer in peers)

@@ -160,7 +160,7 @@ public sealed class AutomationSettingsTests
         AutomationSettings before = runtime.Automation;
         string file = await File.ReadAllTextAsync(factory.ConfigPath, Token);
         JsonObject patch = new() { ["rotateThresholdPercent"] = 83 };
-        JsonObject fields = section is null ? patch : new JsonObject();
+        JsonObject fields = section is null ? patch : [];
         if (section is not null)
         {
             patch[section] = fields;
