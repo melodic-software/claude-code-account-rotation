@@ -16,7 +16,10 @@ fi
 
 if dotnet --version >/dev/null 2>&1; then
   dotnet restore ClaudeCodeAccountRotation.slnx --locked-mode --nologo -v quiet
-  dotnet test ClaudeCodeAccountRotation.slnx -c Release --no-restore --nologo -v minimal
+  dotnet build ClaudeCodeAccountRotation.slnx -c Release --no-restore --nologo -v minimal -p:UseMicrosoftTestingPlatformRunner=true
+  for project in tests/*/*.Tests.csproj; do
+    dotnet run --project "$project" -c Release --no-build
+  done
 else
   echo "SKIP: pinned .NET SDK (global.json) unavailable; .NET build and test skipped (CI runs them)" >&2
 fi
