@@ -145,8 +145,8 @@ internal sealed class DashboardCardBuilder
             rosterOrder[context.Roster.Entries[index].Email] = index;
         }
 
-        List<BurnCandidate> candidates = new(enriched.Count);
-        Dictionary<BurnCandidate, AccountCardView> byCandidate = new(ReferenceEqualityComparer.Instance);
+        List<BurnCandidate> candidates = [with(enriched.Count)];
+        Dictionary<BurnCandidate, AccountCardView> byCandidate = [with(ReferenceEqualityComparer.Instance)];
         foreach ((BuiltCard card, AccountCardView shown) in enriched)
         {
             BurnCandidate candidate = ToBurnCandidate(card, shown, context.CapturedAt, rosterOrder, _quota);
@@ -161,7 +161,7 @@ internal sealed class DashboardCardBuilder
             context.CapturedAt,
             displayPolicy);
 
-        List<AccountCardView> cards = new(ranked.Count);
+        List<AccountCardView> cards = [with(ranked.Count)];
         for (int index = 0; index < ranked.Count; index++)
         {
             BurnRankedAccount item = ranked[index];

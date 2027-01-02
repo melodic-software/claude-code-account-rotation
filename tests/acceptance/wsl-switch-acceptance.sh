@@ -8,7 +8,7 @@ usage() {
 usage: wsl-switch-acceptance.sh --leader <win-dir> --follower <linux-dir-in-distro> [--distro D] [--switches N] [--keep]
 
 The only script under tests/acceptance/ that touches no real root and can run
-unattended (~40 minutes; nothing under tests/acceptance/ runs in CI). Drives a
+unattended (~40 minutes; it does not run in CI). Drives a
 real Windows leader and WSL follower over the real 9P mount on temp roots and
 fake credential pairs, with a non-existent claudeExecutable so no real CLI is
 ever started.

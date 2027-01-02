@@ -6,18 +6,20 @@ namespace ClaudeCodeAccountRotation.Core.Configuration;
 
 internal static partial class ConfigurationSwitchCatalogParser
 {
-    private static readonly HashSet<string> _rootProperties = new(StringComparer.Ordinal)
-    {
+    private static readonly HashSet<string> _rootProperties =
+    [
+        with(StringComparer.Ordinal),
         "$schema",
         "schemaVersion",
         "switches",
-    };
+    ];
 
-    private static readonly HashSet<string> _ignoredSyncedEntryProperties = new(StringComparer.Ordinal)
-    {
+    private static readonly HashSet<string> _ignoredSyncedEntryProperties =
+    [
+        with(StringComparer.Ordinal),
         "legacyAliases",
         "invertedLegacyAliases",
-    };
+    ];
 
     private static readonly HashSet<string> _entryProperties = new(
     [
@@ -34,14 +36,15 @@ internal static partial class ConfigurationSwitchCatalogParser
     ],
     StringComparer.Ordinal);
 
-    private static readonly HashSet<string> _allowedKinds = new(StringComparer.Ordinal)
-    {
+    private static readonly HashSet<string> _allowedKinds =
+    [
+        with(StringComparer.Ordinal),
         "safety-brake",
         "cost-gate",
         "capability-opt-in",
         "stage-opt-out",
         "kill-switch",
-    };
+    ];
 
     public static Result<ConfigurationSwitchCatalog, string> Parse(string json)
     {
@@ -81,7 +84,7 @@ internal static partial class ConfigurationSwitchCatalogParser
         }
 
         List<ConfigurationSwitchDefinition> definitions = [];
-        HashSet<string> allNames = new(StringComparer.Ordinal);
+        HashSet<string> allNames = [with(StringComparer.Ordinal)];
         foreach (JsonNode? item in items)
         {
             Result<ConfigurationSwitchDefinition, string> parsed = ParseEntry(item);

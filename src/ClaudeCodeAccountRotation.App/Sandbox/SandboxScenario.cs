@@ -782,7 +782,7 @@ internal sealed record SandboxScenario(
             return Result<List<string>?, string>.Success(null);
         }
 
-        List<string> values = new(array.Count);
+        List<string> values = [with(array.Count)];
         foreach (JsonNode? node in array)
         {
             if (node is not JsonValue value || !value.TryGetValue(out string? text))
@@ -828,7 +828,7 @@ internal sealed record SandboxScenario(
                     ["launcher"] = keyed ? "run-claude-cli" : "claude-code-action",
                     ["currentSecrets"] = keyed
                         ? new JsonArray(tokenSecret, keySecret)
-                        : new JsonArray(tokenSecret),
+                        : [with(tokenSecret)],
                 }),
             });
         }

@@ -410,7 +410,7 @@ internal sealed class AppFactory : WebApplicationFactory<Program>
         public string? Email { get; set; }
 
         public Dictionary<string, string?> EmailByDirectory { get; } =
-            new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            [with(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)];
 
         public string? SubscriptionType { get; set; } = "max";
 

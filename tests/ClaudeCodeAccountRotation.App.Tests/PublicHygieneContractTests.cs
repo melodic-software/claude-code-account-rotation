@@ -4,8 +4,9 @@ namespace ClaudeCodeAccountRotation.App.Tests;
 
 public sealed partial class PublicHygieneContractTests
 {
-    private static readonly HashSet<string> _textExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
+    private static readonly HashSet<string> _textExtensions =
+    [
+        with(StringComparer.OrdinalIgnoreCase),
         ".md",
         ".txt",
         ".sh",
@@ -23,7 +24,7 @@ public sealed partial class PublicHygieneContractTests
         ".csproj",
         ".slnx",
         ".config",
-    };
+    ];
 
     [Fact]
     public void TrackedDocsAndTestsContainNoPersonalEmailsOrPrivateFleetHostnames()

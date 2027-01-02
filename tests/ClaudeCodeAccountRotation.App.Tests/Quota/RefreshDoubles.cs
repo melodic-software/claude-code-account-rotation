@@ -122,7 +122,7 @@ internal sealed class ScriptedTokens : ITokenRefreshClient
 
 internal sealed class ScriptedLogins : ILoginSessionRunner
 {
-    public HashSet<string> Busy { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> Busy { get; } = [with(StringComparer.OrdinalIgnoreCase)];
 
     public Action<string>? OnAsk { get; set; }
 

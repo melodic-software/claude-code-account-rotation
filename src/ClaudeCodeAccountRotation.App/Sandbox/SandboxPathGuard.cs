@@ -142,7 +142,7 @@ internal static class SandboxPathGuard
         string? roamingAppDataDirectory,
         string? explicitConfigPath)
     {
-        HashSet<string> configPaths = new(StringComparer.FromComparison(PathComparison.Comparison));
+        HashSet<string> configPaths = [with(StringComparer.FromComparison(PathComparison.Comparison))];
 
         if (!string.IsNullOrWhiteSpace(explicitConfigPath))
         {

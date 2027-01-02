@@ -335,7 +335,7 @@ public sealed class SmartHybridCiDelegationTests
 
     private sealed class StubGhApiReader : IGhApiReader
     {
-        private readonly Dictionary<string, JsonNode> _responses = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, JsonNode> _responses = [with(StringComparer.OrdinalIgnoreCase)];
 
         public void SetSecretAccess(string organization, string secretName)
         {

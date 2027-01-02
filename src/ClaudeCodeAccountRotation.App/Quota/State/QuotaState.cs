@@ -18,7 +18,7 @@ internal sealed class QuotaState(AppEventBus? eventBus = null)
     private readonly Dictionary<AccountEmail, Dictionary<RefreshTokenFingerprint, DateTimeOffset?>> _deadLogins = [];
     private readonly Dictionary<AccountEmail, Dictionary<RefreshTokenFingerprint, int>> _badRequests = [];
     private readonly Dictionary<string, string> _recoveryWarnings =
-        new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        [with(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)];
 
     private AppEventBus? _eventBus = eventBus;
     private DateTimeOffset? _usageLockedUntil;

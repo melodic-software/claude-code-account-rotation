@@ -7,7 +7,7 @@ namespace ClaudeCodeAccountRotation.App.Tests.Accounts;
 
 internal sealed class ScriptedGhApiReader : IGhApiReader
 {
-    private readonly Dictionary<string, Result<JsonNode, GhApiFailure>> _responses = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Result<JsonNode, GhApiFailure>> _responses = [with(StringComparer.Ordinal)];
 
     public void Respond(string path, JsonNode body) =>
         _responses[path] = Result<JsonNode, GhApiFailure>.Success(body);

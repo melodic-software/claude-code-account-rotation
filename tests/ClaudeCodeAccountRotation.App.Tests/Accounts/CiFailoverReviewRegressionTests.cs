@@ -559,7 +559,7 @@ public sealed class CiFailoverReviewRegressionTests
 
         _ = quota.MergeSnapshot(WeeklySnapshot(curr, now.AddMinutes(1), 100.0, now.AddDays(2)));
 
-        _ = eventBus.Publish("test_barrier", new JsonObject());
+        _ = eventBus.Publish("test_barrier", []);
         await barrierReached.Task.WaitAsync(TimeSpan.FromSeconds(5), Token);
 
         IReadOnlyList<AppEvent> recent = eventBus.Recent(50);

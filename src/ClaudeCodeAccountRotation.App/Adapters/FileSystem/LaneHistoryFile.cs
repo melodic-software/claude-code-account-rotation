@@ -223,7 +223,7 @@ internal sealed partial class LaneHistoryFile : IDisposable
         DateTimeOffset? since,
         string? afterKey)
     {
-        HashSet<string> seen = new(StringComparer.Ordinal);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
         List<(LaneHistoryEntry Entry, string Key)> ordered = [];
         foreach (LaneHistoryEntry entry in entries)
         {

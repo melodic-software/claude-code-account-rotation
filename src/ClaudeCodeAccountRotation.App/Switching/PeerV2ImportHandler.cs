@@ -374,7 +374,7 @@ internal sealed class PeerV2ImportHandler : IAsyncDisposable
                 active.Email,
                 active.Side,
                 active.IncomingFingerprint,
-                active.IncomingAccount?.DeepClone().AsObject() ?? new JsonObject(),
+                active.IncomingAccount?.DeepClone().AsObject() ?? [],
                 active.Outgoing)
             {
                 Caller = active.Caller,

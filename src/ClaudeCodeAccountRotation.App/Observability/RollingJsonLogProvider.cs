@@ -101,7 +101,7 @@ internal sealed partial class RollingJsonLogProvider : ILoggerProvider
             filePaths = [.. files.Select(static file => file.FullName)];
         }
 
-        List<JsonObject> matches = new(boundedLimit);
+        List<JsonObject> matches = [with(boundedLimit)];
         long remainingBudget = MaxReadScanBytes;
         foreach (string filePath in filePaths)
         {

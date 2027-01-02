@@ -33,13 +33,13 @@ internal sealed class SandboxRuntime
 {
     private readonly Lock _gate = new();
     private readonly List<SandboxSideEffect> _sideEffects = [];
-    private readonly Dictionary<string, SandboxAccountScenario> _accountsByEmail = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _tokenToEmail = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, SandboxMutableSecret> _orgSecrets = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, SandboxMutableOrgVariable> _orgVariables = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _repoVariables = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _secrets = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _loggedOutDirectories = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+    private readonly Dictionary<string, SandboxAccountScenario> _accountsByEmail = [with(StringComparer.OrdinalIgnoreCase)];
+    private readonly Dictionary<string, string> _tokenToEmail = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, SandboxMutableSecret> _orgSecrets = [with(StringComparer.OrdinalIgnoreCase)];
+    private readonly Dictionary<string, SandboxMutableOrgVariable> _orgVariables = [with(StringComparer.OrdinalIgnoreCase)];
+    private readonly Dictionary<string, string> _repoVariables = [with(StringComparer.OrdinalIgnoreCase)];
+    private readonly Dictionary<string, string> _secrets = [with(StringComparer.OrdinalIgnoreCase)];
+    private readonly HashSet<string> _loggedOutDirectories = [with(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)];
     private readonly TimeProvider _clock;
 
     private SandboxScenario _scenario;
@@ -113,7 +113,7 @@ internal sealed class SandboxRuntime
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(kind);
         ArgumentException.ThrowIfNullOrWhiteSpace(target);
-        Dictionary<string, string?> recorded = new(StringComparer.Ordinal);
+        Dictionary<string, string?> recorded = [with(StringComparer.Ordinal)];
         foreach ((string key, string? value) in details)
         {
             recorded[key] = value;

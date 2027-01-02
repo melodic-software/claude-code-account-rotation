@@ -131,7 +131,7 @@ internal static class ObservabilityEndpoints
             return Results.BadRequest(new { error = validationError ?? "invalid UI telemetry payload" });
         }
 
-        List<UiTelemetryEvent> recorded = new(items.Count);
+        List<UiTelemetryEvent> recorded = [with(items.Count)];
         foreach (JsonObject item in items)
         {
             recorded.Add(uiTelemetry.RecordEvent(item));
@@ -240,7 +240,7 @@ internal static class ObservabilityEndpoints
             return (null, "events batch must contain between 1 and 50 items");
         }
 
-        List<JsonObject> items = new(batch.Count);
+        List<JsonObject> items = [with(batch.Count)];
         foreach (JsonNode? node in batch)
         {
             if (node is not JsonObject item)

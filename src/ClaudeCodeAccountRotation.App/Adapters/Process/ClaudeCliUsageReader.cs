@@ -292,7 +292,7 @@ internal sealed class ClaudeCliUsageReader : ILiveUsageReader
 
     private static Result<JsonObject, string> UsageBody(JsonElement limits)
     {
-        JsonObject body = new();
+        JsonObject body = [];
         if (limits.TryGetProperty("limits", out JsonElement generic) && generic.ValueKind == JsonValueKind.Array)
         {
             body["limits"] = JsonNode.Parse(generic.GetRawText());

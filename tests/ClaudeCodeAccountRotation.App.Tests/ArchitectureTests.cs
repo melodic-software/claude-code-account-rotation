@@ -81,7 +81,7 @@ public sealed class ArchitectureTests
 
     private static List<string> FindNamespaceCycles(Architecture architecture, string namespacePrefix)
     {
-        Dictionary<string, HashSet<string>> adjacency = new(StringComparer.Ordinal);
+        Dictionary<string, HashSet<string>> adjacency = [with(StringComparer.Ordinal)];
         foreach (IType type in architecture.Types)
         {
             string? sourceNs = type.Namespace?.FullName;
@@ -92,7 +92,7 @@ public sealed class ArchitectureTests
 
             if (!adjacency.TryGetValue(sourceNs!, out HashSet<string>? targets))
             {
-                targets = new HashSet<string>(StringComparer.Ordinal);
+                targets = [with(StringComparer.Ordinal)];
                 adjacency[sourceNs!] = targets;
             }
 
@@ -103,7 +103,7 @@ public sealed class ArchitectureTests
                     && !string.Equals(sourceNs, targetNs, StringComparison.Ordinal))
                 {
                     targets.Add(targetNs!);
-                    adjacency.TryAdd(targetNs!, new HashSet<string>(StringComparer.Ordinal));
+                    adjacency.TryAdd(targetNs!, [with(StringComparer.Ordinal)]);
                 }
             }
         }
@@ -135,10 +135,10 @@ public sealed class ArchitectureTests
     {
         private int _nextIndex;
         private readonly Stack<string> _stack = new();
-        private readonly HashSet<string> _onStack = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, int> _lowlinks = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _onStack = [with(StringComparer.Ordinal)];
+        private readonly Dictionary<string, int> _lowlinks = [with(StringComparer.Ordinal)];
 
-        public Dictionary<string, int> Indices { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, int> Indices { get; } = [with(StringComparer.Ordinal)];
 
         public List<List<string>> Components { get; } = [];
 

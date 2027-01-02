@@ -9,9 +9,9 @@ namespace ClaudeCodeAccountRotation.App.Accounts;
 internal sealed class CiFailoverLatchState : IDisposable
 {
     private readonly Lock _lock = new();
-    private readonly Dictionary<LatchKey, (DateTimeOffset? ResetsAt, string Level)> _emittedLatches = new(LatchKeyComparer.Instance);
-    private readonly Dictionary<LatchKey, (DateTimeOffset? ResetsAt, string? Refusal)> _failures = new(LatchKeyComparer.Instance);
-    private readonly Dictionary<LatchKey, (DateTimeOffset? ResetsAt, bool Succeeded, DateTimeOffset LastAttemptAt)> _rotationAttempts = new(LatchKeyComparer.Instance);
+    private readonly Dictionary<LatchKey, (DateTimeOffset? ResetsAt, string Level)> _emittedLatches = [with(LatchKeyComparer.Instance)];
+    private readonly Dictionary<LatchKey, (DateTimeOffset? ResetsAt, string? Refusal)> _failures = [with(LatchKeyComparer.Instance)];
+    private readonly Dictionary<LatchKey, (DateTimeOffset? ResetsAt, bool Succeeded, DateTimeOffset LastAttemptAt)> _rotationAttempts = [with(LatchKeyComparer.Instance)];
     private readonly IDisposable _rosterSubscription;
 
     public CiFailoverLatchState(RosterFile rosterFile, AppEventBus eventBus)

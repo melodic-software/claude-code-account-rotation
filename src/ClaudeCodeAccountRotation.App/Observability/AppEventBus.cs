@@ -55,8 +55,9 @@ internal static class AppEventTypes
     public const string CredentialsChanged = "credentials_changed";
     public const string ResyncRequired = "resync_required";
 
-    private static readonly HashSet<string> _webhookAllowed = new(StringComparer.Ordinal)
-    {
+    private static readonly HashSet<string> _webhookAllowed =
+    [
+        with(StringComparer.Ordinal),
         BurnNow,
         CiThresholdHit,
         CiExhausted,
@@ -69,7 +70,7 @@ internal static class AppEventTypes
         PeerOffline,
         CiRotated,
         AccountSwitched,
-    };
+    ];
 
     public static bool IsWebhookAllowed(string type) => _webhookAllowed.Contains(type);
 }

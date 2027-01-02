@@ -33,7 +33,7 @@ internal sealed partial class ParkedFamilyHandoverRecovery
     private readonly TimeProvider _clock;
     private readonly ILogger _logger;
     private readonly Lock _retiredLock = new();
-    private readonly Dictionary<string, (MachineId Requester, DateTimeOffset RetiredAt)> _retiredReceipts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (MachineId Requester, DateTimeOffset RetiredAt)> _retiredReceipts = [with(StringComparer.Ordinal)];
     private readonly ConcurrentDictionary<string, byte> _inFlightHandoffs = new(StringComparer.Ordinal);
     private bool _retiredReceiptsLoaded;
 

@@ -66,7 +66,7 @@ public static class UsageAlerts
         ArgumentNullException.ThrowIfNull(usage);
 
         IReadOnlyList<RosterEntry> entries = usage.Roster.Entries;
-        List<BurnCandidate> candidates = new(entries.Count);
+        List<BurnCandidate> candidates = [with(entries.Count)];
         for (int index = 0; index < entries.Count; index++)
         {
             RosterEntry entry = entries[index];

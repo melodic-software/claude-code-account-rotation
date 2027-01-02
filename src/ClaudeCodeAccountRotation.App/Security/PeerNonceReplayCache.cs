@@ -5,7 +5,7 @@ internal sealed class PeerNonceReplayCache
     public const int DefaultMaxEntries = 10_000;
 
     private readonly Lock _gate = new();
-    private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _seen = [with(StringComparer.Ordinal)];
     private readonly Queue<(string Key, DateTimeOffset ExpiresAt)> _expiryOrder = new();
     private readonly int _maxEntries;
 

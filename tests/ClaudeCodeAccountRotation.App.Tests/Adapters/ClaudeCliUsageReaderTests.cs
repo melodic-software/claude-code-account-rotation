@@ -55,7 +55,7 @@ public abstract class ClaudeCliUsageTest : ClaudeCliTestWorkspace
         string script = Path.Combine(Root, "claude.cjs");
         string answer = Path.Combine(Root, "answer.json");
         File.WriteAllText(script, Fake);
-        File.WriteAllText(answer, (usage ?? new JsonObject()).ToJsonString());
+        File.WriteAllText(answer, (usage ?? []).ToJsonString());
         return new ClaudeCliUsageReader(
             new ClaudeExecutable(node, [script, mode, answer, RecordPath]),
             ClaudeCliUsageReader.ConfigDirectoryFor(LiveDirectory, Path.Combine(LiveDirectory, ".claude.json"), Root),

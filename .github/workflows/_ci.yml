@@ -59,6 +59,7 @@ jobs:
               src/ClaudeCodeAccountRotation.App/leader-bridge.mjs
               src/ClaudeCodeAccountRotation.App/wwwroot/**
               tests/js/**
+              tests/acceptance/check-single-holder.sh
               CHANGELOG.md
               package.json
               .github/workflows/pr-require-checks.yml

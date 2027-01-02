@@ -1,5 +1,5 @@
 {
-  "safety": "Run these manual acceptance checks by hand on the desktop with the user present (requires the real CLI, real sessions, and a real browser). They use live credentials. Record each pass, in a comment on the pull request it was run for: date, machine, CLI version, check, outcome and notes, with no real account or host name. Nothing under tests/acceptance/ runs in CI. Only wsl-switch-acceptance.sh may run unattended; see its --help.",
+  "safety": "Run these manual acceptance checks by hand on the desktop with the user present (requires the real CLI, real sessions, and a real browser). They use live credentials. Record each pass, in a comment on the pull request it was run for: date, machine, CLI version, check, outcome and notes, with no real account or host name. Of the scripts under tests/acceptance/, CI runs only check-single-holder.sh, against made-up files. Only wsl-switch-acceptance.sh may run unattended; see its --help.",
   "checks": [
     {
       "name": "AC 1 (switch without a browser) and AC 9 (refresh lock respected)",

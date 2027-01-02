@@ -230,7 +230,7 @@ internal sealed class SandboxGhApiReader(SandboxRuntime runtime) : IGhApiReader
             "artifacts" => new JsonObject { ["artifacts"] = new JsonArray() },
             "runs" => new JsonObject { ["workflow_runs"] = new JsonArray() },
             "jobs" => new JsonObject { ["jobs"] = new JsonArray() },
-            _ => new JsonObject(),
+            _ => [],
         });
 
     private static Result<JsonNode, GhApiFailure> NotFound(string path) =>
@@ -245,7 +245,7 @@ internal sealed class SandboxGhApiReader(SandboxRuntime runtime) : IGhApiReader
         }
 
         string route = path[..queryStart];
-        Dictionary<string, string> query = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> query = [with(StringComparer.OrdinalIgnoreCase)];
         foreach (string pair in path[(queryStart + 1)..].Split('&', StringSplitOptions.RemoveEmptyEntries))
         {
             int eq = pair.IndexOf('=', StringComparison.Ordinal);

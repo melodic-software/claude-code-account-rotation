@@ -126,7 +126,7 @@ internal sealed class LocalSpanRingBuffer
 
     private static Dictionary<string, string> ToStringAttributes(IEnumerable<KeyValuePair<string, object?>> tags)
     {
-        Dictionary<string, string> result = new(StringComparer.Ordinal);
+        Dictionary<string, string> result = [with(StringComparer.Ordinal)];
         foreach ((string key, object? value) in tags)
         {
             if (value is not null)
@@ -140,7 +140,7 @@ internal sealed class LocalSpanRingBuffer
 
     private static Dictionary<string, string> ScrubAttributes(IReadOnlyDictionary<string, string> attributes)
     {
-        Dictionary<string, string> result = new(StringComparer.Ordinal);
+        Dictionary<string, string> result = [with(StringComparer.Ordinal)];
         foreach ((string key, string value) in attributes)
         {
             if (OtlpJsonExporter.IsSensitiveAttributeKey(key))
@@ -156,7 +156,7 @@ internal sealed class LocalSpanRingBuffer
 
     private static List<LocalSpanEvent> ScrubEvents(IReadOnlyList<LocalSpanEvent> events)
     {
-        List<LocalSpanEvent> result = new(events.Count);
+        List<LocalSpanEvent> result = [with(events.Count)];
         foreach (LocalSpanEvent evt in events)
         {
             result.Add(new LocalSpanEvent(
